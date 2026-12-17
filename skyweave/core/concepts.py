@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from .geometry import G0, clamp, unit_vector, wrap_angle
+from .geometry import G0, clamp, forward_vector, gun_lead_solution, unit_vector, wrap_angle
 from .state import AircraftState
 
 
@@ -25,6 +25,13 @@ class TacticalConfig:
     min_safe_altitude_m: float = 600.0
     fuel_reserve_fraction: float = 0.15
     decision_interval_s: float = 0.5
+    gun_muzzle_speed_mps: float = 1000.0
+    gun_dispersion_mrad: float = 2.0
+    gun_hit_radius_m: float = 8.0
+    gun_burst_rounds: int = 25
+    gun_total_rounds: int = 250
+    gun_max_time_of_flight_s: float = 3.0
+    gun_fire_extra_tolerance_deg: float = 0.7
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,7 @@ class TacticalConcepts:
     range_km: float
     closure_mps: float
     angle_off_deg: float
+    gun_lead_error_deg: float
     target_aspect_deg: float
     own_energy_height_m: float
     target_energy_height_m: float
@@ -57,6 +65,7 @@ class TacticalConcepts:
     missile_inbound: bool
     within_bvr_envelope: bool
     within_gun_envelope: bool
+    gun_solution_ready: bool
     enemy_gun_threat: bool
     engagement_active: bool
     mission_status: str
@@ -140,16 +149,51 @@ def extract_concepts(
         and range_km <= config.gun_range_km
         and angle_off_deg <= config.gun_angle_deg
     )
+    own_lead_heading, _, _, own_lead_fpa = gun_lead_solution(
+        own.position_ned_m,
+        own.velocity_ned_mps,
+        target.position_ned_m,
+        target.velocity_ned_mps,
+        config.gun_muzzle_speed_mps,
+    )
+    own_lead_forward = forward_vector(0.0, own_lead_fpa, own_lead_heading)
+    own_forward = unit_vector(own.forward())
+    gun_lead_error_deg = math.degrees(
+        math.acos(clamp(float(np.dot(own_forward, own_lead_forward)), -1.0, 1.0))
+    )
+    lead_tolerance_rad = (
+        math.atan2(config.gun_hit_radius_m, max(range_m, 1e-6))
+        + math.radians(config.gun_fire_extra_tolerance_deg)
+    )
+    gun_solution_ready = bool(
+        within_gun and math.radians(gun_lead_error_deg) <= lead_tolerance_rad
+    )
+
+    red_lead_heading, _, _, red_lead_fpa = gun_lead_solution(
+        target.position_ned_m,
+        target.velocity_ned_mps,
+        own.position_ned_m,
+        own.velocity_ned_mps,
+        config.gun_muzzle_speed_mps,
+    )
+    red_lead_forward = forward_vector(0.0, red_lead_fpa, red_lead_heading)
+    enemy_lead_error_deg = math.degrees(
+        math.acos(
+            clamp(float(np.dot(unit_vector(target.forward()), red_lead_forward)), -1.0, 1.0)
+        )
+    )
     enemy_gun_threat = bool(
         engagement_active
         and range_km <= config.gun_range_km
         and target_aspect_deg <= config.gun_angle_deg
+        and math.radians(enemy_lead_error_deg) <= lead_tolerance_rad
     )
 
     return TacticalConcepts(
         range_km=range_km,
         closure_mps=closure_mps,
         angle_off_deg=angle_off_deg,
+        gun_lead_error_deg=gun_lead_error_deg,
         target_aspect_deg=target_aspect_deg,
         own_energy_height_m=own_energy,
         target_energy_height_m=target_energy,
@@ -167,6 +211,7 @@ def extract_concepts(
         missile_inbound=sensor.missile_inbound,
         within_bvr_envelope=within_bvr,
         within_gun_envelope=within_gun,
+        gun_solution_ready=gun_solution_ready,
         enemy_gun_threat=enemy_gun_threat,
         engagement_active=engagement_active,
         mission_status=own.mission_status,

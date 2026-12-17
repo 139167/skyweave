@@ -7,7 +7,13 @@ from typing import Protocol
 
 from .concepts import TacticalConfig, TacticalConcepts
 from .decision import FlightTarget, MissionContext, SkillProposal, SkillSpec
-from .geometry import bearing_to_points, clamp, lead_pursuit_heading, wrap_angle
+from .geometry import (
+    bearing_to_points,
+    clamp,
+    gun_lead_solution,
+    lead_pursuit_heading,
+    wrap_angle,
+)
 from .state import AircraftState
 
 
@@ -139,25 +145,39 @@ class WvrSkill:
         mission: MissionContext,
         config: TacticalConfig,
     ) -> SkillProposal:
-        heading = bearing_to_points(own.position_ned_m, target.position_ned_m)
+        heading, aim_altitude, time_of_flight, flight_path_angle = gun_lead_solution(
+            own.position_ned_m,
+            own.velocity_ned_mps,
+            target.position_ned_m,
+            target.velocity_ned_mps,
+            config.gun_muzzle_speed_mps,
+        )
         altitude = clamp(
-            max(target.altitude_m, config.min_safe_altitude_m + 300.0),
+            max(aim_altitude, config.min_safe_altitude_m + 300.0),
             config.min_safe_altitude_m + 300.0,
             15000.0,
         )
-        speed = clamp(max(own.speed_mps, 200.0), 200.0, 320.0)
+        speed = clamp(max(own.speed_mps + 5.0, 220.0), 220.0, 300.0)
         rationale = [
             f"Range {concepts.range_km:.2f} km and angle-off {concepts.angle_off_deg:.1f} deg.",
             f"Energy advantage {concepts.energy_advantage_m:.0f} m.",
-            "Pure pursuit is used to minimize instantaneous angle-off for the gun envelope.",
-            "Preserve current speed to retain turn capability and energy.",
+            (
+                f"Gun lead uses muzzle speed {config.gun_muzzle_speed_mps:.0f} m/s "
+                f"and {time_of_flight:.2f} s time of flight."
+            ),
+            "Command a small speed increase to offset induced drag in turns.",
         ]
-        if concepts.within_gun_envelope:
-            rationale.append("Gun envelope satisfied.")
+        if concepts.gun_solution_ready:
+            rationale.append("Gun envelope and lead alignment satisfied.")
         return SkillProposal(
             skill_name=self.spec.name,
-            target=FlightTarget(heading_rad=heading, altitude_m=altitude, speed_mps=speed),
-            fire_gun=concepts.within_gun_envelope and own.ammo_fraction > 0.0,
+            target=FlightTarget(
+                heading_rad=heading,
+                altitude_m=altitude,
+                speed_mps=speed,
+                flight_path_angle_rad=flight_path_angle,
+            ),
+            fire_gun=concepts.gun_solution_ready and own.ammo_fraction > 0.0,
             confidence=0.9,
             rationale=tuple(rationale),
             referenced_concepts=(
@@ -165,6 +185,7 @@ class WvrSkill:
                 "angle_off_deg",
                 "energy_advantage_m",
                 "within_gun_envelope",
+                "gun_solution_ready",
             ),
         )
 

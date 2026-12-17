@@ -36,6 +36,8 @@ class JSBSimF16FDM:
         self.physics_hz = physics_hz
         self._fdm = None
         self._initial_fuel_lbs = 1.0
+        self._initial_north_m = 0.0
+        self._initial_east_m = 0.0
 
     def reset(self, state: AircraftState) -> AircraftState:
         fdm = jsbsim.FGFDMExec(None)
@@ -61,6 +63,8 @@ class JSBSimF16FDM:
 
         total_fuel = float(fdm.get_property_value("propulsion/total-fuel-lbs"))
         self._initial_fuel_lbs = max(total_fuel, 1.0)
+        self._initial_north_m = float(state.position_ned_m[0])
+        self._initial_east_m = float(state.position_ned_m[1])
         if state.fuel_fraction < 0.999:
             fdm.set_property_value(
                 "propulsion/total-fuel-lbs",
@@ -90,7 +94,9 @@ class JSBSimF16FDM:
         assert fdm is not None
 
         roll = float(fdm.get_property_value("attitude/roll-rad"))
+        pitch = float(fdm.get_property_value("attitude/pitch-rad"))
         heading = wrap_angle(float(fdm.get_property_value("attitude/psi-rad")))
+        pitch_rate = float(fdm.get_property_value("velocities/q-rad_sec"))
         altitude_m = float(fdm.get_property_value("position/h-sl-ft")) * FT_TO_M
         speed_mps = float(fdm.get_property_value("velocities/vt-fps")) * FT_TO_M
         climb_rate_mps = -float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
@@ -106,13 +112,21 @@ class JSBSimF16FDM:
         )
         aileron = clamp(2.5 * (bank_command - roll), -1.0, 1.0)
 
-        altitude_error = target.altitude_m - altitude_m
-        climb_command = clamp(0.08 * altitude_error, -60.0, 60.0)
         # Nz > 1 pulls the nose up. In the JSBSim F-16 model, negative
         # elevator command increases Nz, hence the minus sign.
         bounded_roll = min(abs(roll), math.radians(80.0))
-        nz_command = 1.0 / max(0.15, math.cos(bounded_roll))
-        nz_command += 0.002 * altitude_error + 0.02 * (climb_command - climb_rate_mps)
+        coordinated_nz = 1.0 / max(0.15, math.cos(bounded_roll))
+        if target.flight_path_angle_rad is not None:
+            pitch_error = clamp(target.flight_path_angle_rad - pitch, -0.5, 0.5)
+            nz_command = coordinated_nz + 2.0 * pitch_error - 0.25 * pitch_rate
+        else:
+            altitude_error = target.altitude_m - altitude_m
+            climb_command = clamp(0.08 * altitude_error, -60.0, 60.0)
+            nz_command = (
+                coordinated_nz
+                + 0.002 * altitude_error
+                + 0.02 * (climb_command - climb_rate_mps)
+            )
         nz_command = clamp(nz_command, 0.2, 7.0)
         elevator = clamp(-0.35 * (nz_command - nz), -1.0, 0.44)
 
@@ -127,8 +141,12 @@ class JSBSimF16FDM:
     def _read_state(self, template: AircraftState) -> AircraftState:
         fdm = self._fdm
         assert fdm is not None
-        north_m = float(fdm.get_property_value("position/distance-from-start-lat-mt"))
-        east_m = float(fdm.get_property_value("position/distance-from-start-lon-mt"))
+        north_m = self._initial_north_m + float(
+            fdm.get_property_value("position/distance-from-start-lat-mt")
+        )
+        east_m = self._initial_east_m + float(
+            fdm.get_property_value("position/distance-from-start-lon-mt")
+        )
         altitude_m = float(fdm.get_property_value("position/h-sl-ft")) * FT_TO_M
         velocity_ned_mps = np.array(
             [
@@ -145,7 +163,7 @@ class JSBSimF16FDM:
         return AircraftState(
             entity_id=template.entity_id,
             team=template.team,
-            position_ned_m=[north_m, east_m, -altitude_m],
+            position_ned_m=np.array([north_m, east_m, -altitude_m], dtype=float),
             velocity_ned_mps=velocity_ned_mps,
             roll_rad=float(fdm.get_property_value("attitude/roll-rad")),
             pitch_rad=float(fdm.get_property_value("attitude/pitch-rad")),
@@ -156,5 +174,6 @@ class JSBSimF16FDM:
             ammo_fraction=template.ammo_fraction,
             flares=template.flares,
             missiles=template.missiles,
+            load_factor=float(fdm.get_property_value("accelerations/Nz")),
         )
 

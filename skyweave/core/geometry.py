@@ -91,3 +91,58 @@ def lead_pursuit_heading(
         return fallback
     return math.atan2(float(aim_point[1]), float(aim_point[0]))
 
+
+def gun_lead_solution(
+    own_position_ned: np.ndarray,
+    own_velocity_ned: np.ndarray,
+    target_position_ned: np.ndarray,
+    target_velocity_ned: np.ndarray,
+    muzzle_speed_mps: float,
+) -> tuple[float, float, float, float]:
+    """Solve a gun lead heading considering inherited shooter velocity.
+
+    For a nose-forward aircraft, bullet velocity is
+    ``forward * (own_speed + muzzle_speed)``. The intercept equation is solved
+    in the world frame against target velocity. Returns
+    ``(heading_rad, aim_altitude_m, time_of_flight_s, flight_path_angle_rad)``;
+    falls back to direct bearing if no positive intercept solution exists.
+    """
+    relative_position = target_position_ned - own_position_ned
+    bullet_speed = vector_norm(own_velocity_ned) + muzzle_speed_mps
+    horizontal_distance = max(math.hypot(float(relative_position[0]), float(relative_position[1])), 1e-6)
+    fallback = (
+        bearing_to_points(own_position_ned, target_position_ned),
+        float(-target_position_ned[2]),
+        0.0,
+        math.atan2(-float(relative_position[2]), horizontal_distance),
+    )
+    a = float(np.dot(target_velocity_ned, target_velocity_ned)) - bullet_speed**2
+    b = 2.0 * float(np.dot(relative_position, target_velocity_ned))
+    c = float(np.dot(relative_position, relative_position))
+
+    candidates: list[float] = []
+    if abs(a) < 1e-6:
+        if abs(b) > 1e-6:
+            candidates.append(-c / b)
+    else:
+        discriminant = b * b - 4.0 * a * c
+        if discriminant >= 0.0:
+            root = math.sqrt(discriminant)
+            candidates.extend(((-b - root) / (2.0 * a), (-b + root) / (2.0 * a)))
+    positive_times = [t for t in candidates if t > 0.0]
+    if not positive_times:
+        return fallback
+
+    time_of_flight = min(positive_times)
+    aim_vector = relative_position + target_velocity_ned * time_of_flight
+    if vector_norm(aim_vector) < 1e-6:
+        return fallback
+    heading = math.atan2(float(aim_vector[1]), float(aim_vector[0]))
+    aim_altitude = float(-(own_position_ned[2] + aim_vector[2]))
+    aim_horizontal = max(
+        math.hypot(float(aim_vector[0]), float(aim_vector[1])),
+        1e-6,
+    )
+    flight_path_angle = math.atan2(-float(aim_vector[2]), aim_horizontal)
+    return heading, aim_altitude, time_of_flight, flight_path_angle
+

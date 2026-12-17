@@ -53,15 +53,21 @@ class KinematicFDM:
         heading_rate = clamp(heading_error / max(dt, 0.25), -turn_rate_limit, turn_rate_limit)
         heading = wrap_angle(state.yaw_rad + heading_rate * dt)
 
-        desired_climb_rate = clamp(
-            0.15 * (target.altitude_m - state.altitude_m),
-            -self.max_climb_rate_mps,
-            self.max_climb_rate_mps,
-        )
-        pitch = math.asin(clamp(desired_climb_rate / speed, -0.45, 0.45))
+        if target.flight_path_angle_rad is not None:
+            pitch = clamp(target.flight_path_angle_rad, -0.7, 0.7)
+        else:
+            desired_climb_rate = clamp(
+                0.15 * (target.altitude_m - state.altitude_m),
+                -self.max_climb_rate_mps,
+                self.max_climb_rate_mps,
+            )
+            pitch = math.asin(clamp(desired_climb_rate / speed, -0.45, 0.45))
 
+        load_factor = math.sqrt(1.0 + (heading_rate * speed / G0) ** 2)
+        induced_decel = 0.2 * max(load_factor**2 - 1.0, 0.0)
         target_speed = clamp(target.speed_mps, 80.0, 400.0)
-        accel = clamp(0.8 * (target_speed - speed), -25.0, self.max_accel_mps2)
+        accel_command = clamp(0.8 * (target_speed - speed), -25.0, self.max_accel_mps2)
+        accel = clamp(accel_command - induced_decel, -30.0, self.max_accel_mps2)
         next_speed = clamp(speed + accel * dt, 80.0, 400.0)
 
         velocity = forward_vector(0.0, pitch, heading) * next_speed
@@ -76,6 +82,7 @@ class KinematicFDM:
         next_state.yaw_rad = heading
         next_state.pitch_rad = pitch
         next_state.roll_rad = bank
+        next_state.load_factor = load_factor
         next_state.fuel_fraction = max(0.0, state.fuel_fraction - 0.00002 * dt)
         return next_state
 

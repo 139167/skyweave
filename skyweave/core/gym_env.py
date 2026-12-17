@@ -21,12 +21,13 @@ from .opponent import ReactiveTargetPolicy
 from .simulation import SCENARIOS, AirCombatWorld, Scenario, sample_wvr_scenario
 
 DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
-DEFAULT_MAX_ALTITUDE_DELTA_M = 40.0
+DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD = 0.25
 DEFAULT_MAX_SPEED_DELTA_MPS = 10.0
 
 OBSERVATION_NAMES: tuple[str, ...] = (
     "roll_norm",
     "pitch_norm",
+    "load_factor_norm",
     "yaw_sin",
     "yaw_cos",
     "altitude_norm",
@@ -42,6 +43,7 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "speed_error_norm",
     "closure_norm",
     "angle_off_norm",
+    "gun_lead_error_norm",
     "target_aspect_norm",
     "energy_advantage_norm",
     "target_detected",
@@ -50,6 +52,7 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "missile_inbound",
     "within_bvr_envelope",
     "within_gun_envelope",
+    "gun_solution_ready",
     "enemy_gun_threat",
     "engagement_active",
 )
@@ -61,7 +64,7 @@ OBSERVATION_INDEX: dict[str, int] = {
 class AirCombatEnv(gym.Env):
     """1v1 environment whose action is a physical flight-target increment.
 
-    Action: [heading_delta, altitude_delta, speed_delta] in [-1, 1].
+    Action: [heading_delta, flight_path_delta, speed_delta] in [-1, 1].
     The normalized action is converted into an interpretable `FlightTarget`.
     """
 
@@ -72,24 +75,26 @@ class AirCombatEnv(gym.Env):
         scenario: Scenario | None = None,
         *,
         backend: str = "kinematic",
+        target_backend: str | None = None,
         randomize: bool = False,
         max_heading_delta_rad: float = DEFAULT_MAX_HEADING_DELTA_RAD,
-        max_altitude_delta_m: float = DEFAULT_MAX_ALTITUDE_DELTA_M,
+        max_flight_path_delta_rad: float = DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
         max_speed_delta_mps: float = DEFAULT_MAX_SPEED_DELTA_MPS,
     ) -> None:
         super().__init__()
         self.backend = backend
+        self.target_backend = target_backend or backend
         self.randomize = randomize
         self._base_scenario = scenario or SCENARIOS["wvr"]
         self.scenario = self._base_scenario
         self.world = AirCombatWorld(
             self.scenario,
             own_backend=backend,
-            target_backend="kinematic",
+            target_backend=self.target_backend,
         )
         self.opponent = ReactiveTargetPolicy()
         self.max_heading_delta_rad = max_heading_delta_rad
-        self.max_altitude_delta_m = max_altitude_delta_m
+        self.max_flight_path_delta_rad = max_flight_path_delta_rad
         self.max_speed_delta_mps = max_speed_delta_mps
 
         self.action_space = spaces.Box(
@@ -119,9 +124,9 @@ class AirCombatEnv(gym.Env):
             self.world = AirCombatWorld(
                 self.scenario,
                 own_backend=self.backend,
-                target_backend="kinematic",
+                target_backend=self.target_backend,
             )
-        self.world.reset()
+        self.world.reset(seed=seed)
         self.opponent.reset()
         self._last_termination_reason = None
         concepts = self.world.concepts()
@@ -146,7 +151,7 @@ class AirCombatEnv(gym.Env):
         target = FlightTarget(
             heading_rad=wrap_angle(own.heading_rad + action_array[0] * self.max_heading_delta_rad),
             altitude_m=clamp(
-                own.altitude_m + action_array[1] * self.max_altitude_delta_m,
+                own.altitude_m,
                 self.scenario.tactical.min_safe_altitude_m + 150.0,
                 15000.0,
             ),
@@ -154,6 +159,11 @@ class AirCombatEnv(gym.Env):
                 own.speed_mps + action_array[2] * self.max_speed_delta_mps,
                 100.0,
                 380.0,
+            ),
+            flight_path_angle_rad=clamp(
+                own.pitch_rad + action_array[1] * self.max_flight_path_delta_rad,
+                -0.7,
+                0.7,
             ),
         )
         target_target = None
@@ -177,10 +187,12 @@ class AirCombatEnv(gym.Env):
             "time_s": step_result.time_s,
             "termination_reason": step_result.termination_reason,
             "reward_terms": reward_terms,
+            "gun_event": step_result.gun_event,
             "action_target": {
                 "heading_rad": target.heading_rad,
                 "altitude_m": target.altitude_m,
                 "speed_mps": target.speed_mps,
+                "flight_path_angle_rad": target.flight_path_angle_rad,
             },
         }
         return self._observation(concepts), float(reward), terminated, truncated, info
@@ -203,17 +215,24 @@ class AirCombatEnv(gym.Env):
                     -3000.0,
                     3000.0,
                 )
-            if self.scenario.objective == "wvr_guns" and concepts.within_gun_envelope:
-                terms["gun_envelope"] = 10.0
+            if (
+                self.scenario.objective == "wvr_guns"
+                and step_result.gun_event is not None
+                and step_result.gun_event.get("blue_fired")
+            ):
+                terms["gun_envelope"] = 2.0
         if step_result.terminal:
             if (
                 concepts.engagement_active
-                and step_result.termination_reason == "gun_envelope_reached"
+                and step_result.termination_reason in {"gun_hit", "gun_envelope_reached"}
             ):
                 terms["terminal"] = 100.0
             elif step_result.termination_reason == "blue_shot_down":
                 terms["terminal"] = -100.0
-            elif step_result.termination_reason == "mutual_gun_solution":
+            elif step_result.termination_reason in {
+                "mutual_gun_hit",
+                "mutual_gun_solution",
+            }:
                 terms["terminal"] = -50.0
             elif step_result.termination_reason in {"own_altitude_loss", "target_altitude_loss"}:
                 terms["terminal"] = -100.0
@@ -231,6 +250,7 @@ class AirCombatEnv(gym.Env):
         values = [
             own.roll_rad / np.pi,
             own.pitch_rad / (np.pi / 2.0),
+            own.load_factor / 9.0,
             np.sin(own.yaw_rad),
             np.cos(own.yaw_rad),
             own.altitude_m / 15000.0,
@@ -246,6 +266,7 @@ class AirCombatEnv(gym.Env):
             (target.speed_mps - own.speed_mps) / 200.0,
             concepts.closure_mps / 500.0,
             concepts.angle_off_deg / 180.0,
+            concepts.gun_lead_error_deg / 180.0,
             concepts.target_aspect_deg / 180.0,
             concepts.energy_advantage_m / 10000.0,
             float(concepts.target_detected),
@@ -254,6 +275,7 @@ class AirCombatEnv(gym.Env):
             float(concepts.missile_inbound),
             float(concepts.within_bvr_envelope),
             float(concepts.within_gun_envelope),
+            float(concepts.gun_solution_ready),
             float(concepts.enemy_gun_threat),
             float(concepts.engagement_active),
         ]

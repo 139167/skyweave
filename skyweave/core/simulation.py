@@ -24,6 +24,7 @@ from .opponent import ReactiveTargetPolicy
 from .router import RuleBasedRouter
 from .skills import SkillLibrary
 from .state import AircraftState
+from .weapons import fire_burst
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ class WorldStep:
     concepts: TacticalConcepts
     terminal: bool
     termination_reason: str | None
+    gun_event: dict[str, Any] | None = None
 
 
 class AirCombatWorld:
@@ -80,13 +82,16 @@ class AirCombatWorld:
         self.engagement_active = not scenario.require_merge
         self.merge_time_s: float | None = 0.0 if self.engagement_active else None
         self._initial_los_unit = np.array([1.0, 0.0, 0.0], dtype=float)
+        self.rng = np.random.default_rng(0)
         self._reset_called = False
 
     @property
     def own_fidelity(self) -> str:
         return self.own_fdm.fidelity
 
-    def reset(self) -> None:
+    def reset(self, seed: int | None = None) -> None:
+        if seed is not None:
+            self.rng = np.random.default_rng(seed)
         self.own = self.own_fdm.reset(self.scenario.own.copy())
         self.target = self.target_fdm.reset(self.scenario.target.copy())
         self.time_s = 0.0
@@ -150,6 +155,10 @@ class AirCombatWorld:
                 ),
             )
 
+        # Gun bursts are resolved at the start of the decision interval so
+        # bullet lead geometry matches the aircraft's current aim and position.
+        gun_event = self._resolve_gunfire(self.concepts())
+
         self.own = self.own_fdm.step(self.own, own_target.normalized(), step_dt)
         self.target = self.target_fdm.step(self.target, target_target.normalized(), step_dt)
         self.time_s += step_dt
@@ -157,18 +166,9 @@ class AirCombatWorld:
 
         self._update_merge_state()
         self._check_termination()
+        if gun_event is not None:
+            self._apply_gun_termination(gun_event)
         concepts = self.concepts()
-        if (
-            self.scenario.objective == "wvr_guns"
-            and self.engagement_active
-            and not self.done
-        ):
-            if concepts.within_gun_envelope and concepts.enemy_gun_threat:
-                self._terminate("mutual_gun_solution")
-            elif concepts.enemy_gun_threat:
-                self._terminate("blue_shot_down")
-            elif concepts.within_gun_envelope:
-                self._terminate("gun_envelope_reached")
 
         return WorldStep(
             time_s=self.time_s,
@@ -177,7 +177,69 @@ class AirCombatWorld:
             concepts=concepts,
             terminal=self.done,
             termination_reason=self.termination_reason,
+            gun_event=gun_event,
         )
+
+    def _resolve_gunfire(
+        self,
+        concepts: TacticalConcepts,
+    ) -> dict[str, Any] | None:
+        if (
+            self.scenario.objective != "wvr_guns"
+            or not self.engagement_active
+            or self.done
+        ):
+            return None
+        blue_outcome = None
+        red_outcome = None
+        if concepts.gun_solution_ready and self.own.ammo_fraction > 0.0:
+            blue_outcome = fire_burst(
+                self.own,
+                self.target,
+                self.own.ammo_fraction,
+                self.scenario.tactical,
+                self.rng,
+            )
+            if blue_outcome.fired:
+                self.own.ammo_fraction = blue_outcome.ammo_fraction_after
+        if concepts.enemy_gun_threat and self.target.ammo_fraction > 0.0:
+            red_outcome = fire_burst(
+                self.target,
+                self.own,
+                self.target.ammo_fraction,
+                self.scenario.tactical,
+                self.rng,
+            )
+            if red_outcome.fired:
+                self.target.ammo_fraction = red_outcome.ammo_fraction_after
+        if blue_outcome is None and red_outcome is None:
+            return None
+        return {
+            "blue_fired": bool(blue_outcome and blue_outcome.fired),
+            "blue_hit": bool(blue_outcome and blue_outcome.hit),
+            "blue_miss_distance_m": (
+                blue_outcome.miss_distance_m if blue_outcome else None
+            ),
+            "blue_time_of_flight_s": (
+                blue_outcome.time_of_flight_s if blue_outcome else None
+            ),
+            "red_fired": bool(red_outcome and red_outcome.fired),
+            "red_hit": bool(red_outcome and red_outcome.hit),
+            "red_miss_distance_m": (
+                red_outcome.miss_distance_m if red_outcome else None
+            ),
+            "red_time_of_flight_s": (
+                red_outcome.time_of_flight_s if red_outcome else None
+            ),
+        }
+
+    def _apply_gun_termination(self, gun_event: dict[str, Any]) -> None:
+        if gun_event["blue_hit"] and gun_event["red_hit"]:
+            self._terminate("mutual_gun_hit")
+        elif gun_event["blue_hit"]:
+            self._terminate("gun_hit")
+        elif gun_event["red_hit"]:
+            self._terminate("blue_shot_down")
 
     def _update_merge_state(self) -> None:
         if self.engagement_active or not self.scenario.require_merge:

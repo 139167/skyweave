@@ -24,12 +24,14 @@ class FlightTarget:
     heading_rad: float
     altitude_m: float
     speed_mps: float
+    flight_path_angle_rad: float | None = None
 
     def normalized(self) -> "FlightTarget":
         return FlightTarget(
             heading_rad=wrap_angle(self.heading_rad),
             altitude_m=self.altitude_m,
             speed_mps=self.speed_mps,
+            flight_path_angle_rad=self.flight_path_angle_rad,
         )
 
 

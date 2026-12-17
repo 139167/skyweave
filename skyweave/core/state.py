@@ -27,6 +27,7 @@ class AircraftState:
     ammo_fraction: float = 1.0
     flares: int = 30
     missiles: int = 4
+    load_factor: float = 1.0
 
     def copy(self) -> "AircraftState":
         return AircraftState(
@@ -43,6 +44,7 @@ class AircraftState:
             ammo_fraction=self.ammo_fraction,
             flares=self.flares,
             missiles=self.missiles,
+            load_factor=self.load_factor,
         )
 
     @property
