@@ -42,3 +42,20 @@ def test_gym_env_randomization_is_seeded() -> None:
     assert not np.allclose(env.world.own.position_ned_m, first_own)
     assert env.scenario.name == "wvr_randomized"
 
+
+def test_gym_env_action_history_and_smoothness_penalty() -> None:
+    pytest.importorskip("gymnasium")
+    env = AirCombatEnv(SCENARIOS["bvr"], backend="kinematic")
+    observation, _ = env.reset(seed=0)
+    assert np.allclose(observation[-3:], np.zeros(3))
+
+    action = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    observation, _, _, _, info = env.step(action)
+    assert np.allclose(observation[-3:], action)
+    assert info["reward_terms"]["action_smoothness"] == pytest.approx(0.0)
+
+    opposite = -action
+    observation, _, _, _, info = env.step(opposite)
+    assert np.allclose(observation[-3:], opposite)
+    assert info["reward_terms"]["action_smoothness"] < 0.0
+

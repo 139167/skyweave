@@ -55,6 +55,9 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "gun_solution_ready",
     "enemy_gun_threat",
     "engagement_active",
+    "previous_heading_action",
+    "previous_flight_path_action",
+    "previous_speed_action",
 )
 OBSERVATION_INDEX: dict[str, int] = {
     name: index for index, name in enumerate(OBSERVATION_NAMES)
@@ -110,6 +113,9 @@ class AirCombatEnv(gym.Env):
             dtype=np.float32,
         )
         self._last_termination_reason: str | None = None
+        self._last_action = np.zeros(3, dtype=np.float32)
+        self._has_last_action = False
+        self.action_smoothness_coef = 0.02
 
     def reset(
         self,
@@ -129,6 +135,8 @@ class AirCombatEnv(gym.Env):
         self.world.reset(seed=seed)
         self.opponent.reset()
         self._last_termination_reason = None
+        self._last_action = np.zeros(3, dtype=np.float32)
+        self._has_last_action = False
         concepts = self.world.concepts()
         info = {
             "concepts": concepts.to_dict(),
@@ -146,6 +154,11 @@ class AirCombatEnv(gym.Env):
         if action_array.shape != (3,):
             raise ValueError(f"Expected action shape (3,), got {action_array.shape}")
         action_array = np.clip(action_array, -1.0, 1.0)
+        previous_action = (
+            self._last_action.copy() if self._has_last_action else None
+        )
+        self._last_action = action_array.astype(np.float32)
+        self._has_last_action = True
 
         own = self.world.own
         target = FlightTarget(
@@ -177,7 +190,11 @@ class AirCombatEnv(gym.Env):
             dt=self.scenario.decision_interval_s,
         )
         concepts = step_result.concepts
-        reward_terms = self.reward_components(step_result)
+        reward_terms = self.reward_components(
+            step_result,
+            action=action_array,
+            previous_action=previous_action,
+        )
         reward = sum(reward_terms.values())
 
         terminated = bool(step_result.terminal and step_result.termination_reason != "timeout")
@@ -199,7 +216,13 @@ class AirCombatEnv(gym.Env):
         }
         return self._observation(concepts), float(reward), terminated, truncated, info
 
-    def reward_components(self, step_result: Any) -> dict[str, float]:
+    def reward_components(
+        self,
+        step_result: Any,
+        *,
+        action: np.ndarray | None = None,
+        previous_action: np.ndarray | None = None,
+    ) -> dict[str, float]:
         concepts = step_result.concepts
         terms = {
             "range": 0.0,
@@ -207,8 +230,13 @@ class AirCombatEnv(gym.Env):
             "energy": 0.0,
             "gun_lead_alignment": 0.0,
             "gun_envelope": 0.0,
+            "action_smoothness": 0.0,
             "terminal": 0.0,
         }
+        if action is not None and previous_action is not None:
+            terms["action_smoothness"] = -self.action_smoothness_coef * float(
+                np.mean((np.asarray(action) - np.asarray(previous_action)) ** 2)
+            )
         if concepts.engagement_active:
             terms["range"] = -0.05 * concepts.range_km
             terms["nose_alignment"] = -0.5 * (concepts.angle_off_deg / 180.0)
@@ -284,6 +312,9 @@ class AirCombatEnv(gym.Env):
             float(concepts.gun_solution_ready),
             float(concepts.enemy_gun_threat),
             float(concepts.engagement_active),
+            float(self._last_action[0]),
+            float(self._last_action[1]),
+            float(self._last_action[2]),
         ]
         return np.asarray(values, dtype=np.float32)
 
