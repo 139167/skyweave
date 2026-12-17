@@ -217,7 +217,7 @@ def transfer_policy_checkpoint(
     """Load a checkpoint into a policy with equal or expanded observations.
 
     When the destination observation vector is wider (for example, transferring
-    a 33-dim 1v1 WVR policy into the 66-dim FFA observation), the first-layer
+    a 33-dim 1v1 WVR policy into the 68-dim FFA observation), the first-layer
     columns for the old features are copied exactly and new-feature columns are
     initialized to zero.  The resulting policy starts functionally identical to
     the source policy until PPO learns to rely on the new situational features.
@@ -269,5 +269,129 @@ def transfer_policy_checkpoint(
             f"to {tuple(destination_tensor.shape)}."
         )
     policy.load_state_dict(transferred)
+    return metadata
+
+
+def _expand_tensor_columns(
+    source: torch.Tensor,
+    destination: torch.Tensor,
+    source_input_dim: int,
+    destination_input_dim: int,
+) -> torch.Tensor:
+    if source.shape == destination.shape:
+        return source.clone()
+    if (
+        source.ndim == 2
+        and destination.ndim == 2
+        and source.shape[0] == destination.shape[0]
+        and source.shape[1] == source_input_dim
+        and destination.shape[1] == destination_input_dim
+    ):
+        expanded = torch.zeros_like(destination)
+        expanded[:, :source_input_dim] = source
+        return expanded
+    raise ValueError(
+        f"Cannot expand tensor from {tuple(source.shape)} to "
+        f"{tuple(destination.shape)} for input dims "
+        f"{source_input_dim} -> {destination_input_dim}."
+    )
+
+
+def _copy_mlp_expanded(
+    source_mlp: nn.Module,
+    destination_mlp: nn.Module,
+    *,
+    source_input_dim: int,
+    destination_input_dim: int,
+) -> None:
+    source_state = source_mlp.state_dict()
+    destination_state = destination_mlp.state_dict()
+    transferred: dict[str, torch.Tensor] = {}
+    for key, destination_tensor in destination_state.items():
+        if key not in source_state:
+            raise ValueError(f"Source MLP is missing parameter {key!r}.")
+        transferred[key] = _expand_tensor_columns(
+            source_state[key],
+            destination_tensor,
+            source_input_dim,
+            destination_input_dim,
+        )
+    destination_mlp.load_state_dict(transferred)
+
+
+def initialize_policy_from_checkpoint(
+    policy: ActorCritic,
+    path: str | Path,
+    *,
+    residual_start: int,
+    wrap_residual: bool,
+    map_location: str = "cpu",
+) -> dict[str, Any]:
+    """Initialize standard or residual FFA policy from a narrower checkpoint.
+
+    Supports 33-dim 1v1 checkpoints, 66-dim FFA checkpoints and residual
+    checkpoints, expanding input columns with zero weights for new features.
+    """
+    source, metadata = load_policy_checkpoint(path, map_location=map_location)
+    if source.action_dim != policy.action_dim:
+        raise ValueError(
+            f"Checkpoint action_dim={source.action_dim}, expected {policy.action_dim}."
+        )
+    if source.hidden_sizes != policy.hidden_sizes:
+        raise ValueError(
+            f"Checkpoint hidden_sizes={source.hidden_sizes}, "
+            f"expected {policy.hidden_sizes}."
+        )
+    if source.observation_dim > policy.observation_dim:
+        raise ValueError(
+            f"Checkpoint observation_dim={source.observation_dim} is wider than "
+            f"destination observation_dim={policy.observation_dim}."
+        )
+    source_is_residual = isinstance(source.actor, ResidualActor)
+    if source_is_residual and not wrap_residual:
+        raise ValueError(
+            "Cannot initialize a non-residual actor from a residual checkpoint."
+        )
+    source_base_actor = (
+        source.actor.base_actor if source_is_residual else source.actor
+    )
+    _copy_mlp_expanded(
+        source_base_actor,
+        policy.actor,
+        source_input_dim=source.observation_dim,
+        destination_input_dim=policy.observation_dim,
+    )
+    _copy_mlp_expanded(
+        source.critic,
+        policy.critic,
+        source_input_dim=source.observation_dim,
+        destination_input_dim=policy.observation_dim,
+    )
+    with torch.no_grad():
+        policy.log_std.copy_(source.log_std)
+
+    if wrap_residual:
+        device = next(policy.parameters()).device
+        policy.actor = ResidualActor(
+            policy.actor,
+            residual_start=residual_start,
+            observation_dim=policy.observation_dim,
+            action_dim=policy.action_dim,
+        ).to(device)
+        if source_is_residual:
+            source_residual = source.actor.residual
+            destination_residual = policy.actor.residual
+            source_context_dim = source.observation_dim - residual_start
+            destination_context_dim = policy.observation_dim - residual_start
+            with torch.no_grad():
+                destination_residual.weight.copy_(
+                    _expand_tensor_columns(
+                        source_residual.weight,
+                        destination_residual.weight,
+                        source_context_dim,
+                        destination_context_dim,
+                    )
+                )
+                destination_residual.bias.copy_(source_residual.bias)
     return metadata
 

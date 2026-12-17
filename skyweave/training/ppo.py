@@ -74,6 +74,7 @@ class RolloutBatch:
     dones: np.ndarray
     advantages: np.ndarray
     returns: np.ndarray
+    mask: np.ndarray | None = None
 
 
 @dataclass
@@ -274,7 +275,21 @@ def _ppo_update(
         dtype=torch.float32,
         device=device,
     )
-    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    if batch.mask is not None:
+        mask = torch.as_tensor(
+            batch.mask.reshape(total_batch),
+            dtype=torch.float32,
+            device=device,
+        )
+    else:
+        mask = torch.ones(total_batch, dtype=torch.float32, device=device)
+    active_advantages = advantages[mask > 0.5]
+    if active_advantages.numel() > 1:
+        advantages = (
+            advantages - active_advantages.mean()
+        ) / (active_advantages.std() + 1e-8)
+    else:
+        advantages = advantages * 0.0
 
     policy_losses: list[float] = []
     value_losses: list[float] = []
@@ -289,11 +304,15 @@ def _ppo_update(
         permutation = torch.randperm(total_batch, device=device)
         for start in range(0, total_batch, minibatch_size):
             indices = permutation[start : start + minibatch_size]
+            minibatch_mask = mask[indices]
+            active_count = minibatch_mask.sum().clamp(min=1.0)
             new_log_probs, entropy, new_values = policy.evaluate_actions(
                 observations[indices],
                 raw_actions[indices],
             )
-            value_loss = 0.5 * (returns[indices] - new_values).pow(2).mean()
+            value_loss = 0.5 * (
+                (returns[indices] - new_values).pow(2) * minibatch_mask
+            ).sum() / active_count
             if train_actor:
                 log_ratio = new_log_probs - old_log_probs[indices]
                 ratio = log_ratio.exp()
@@ -302,16 +321,22 @@ def _ppo_update(
                     torch.clamp(ratio, 1.0 - config.clip_ratio, 1.0 + config.clip_ratio)
                     * advantages[indices]
                 )
-                policy_loss = -torch.min(surrogate_1, surrogate_2).mean()
-                entropy_mean = entropy.mean()
+                policy_loss = -(
+                    torch.min(surrogate_1, surrogate_2) * minibatch_mask
+                ).sum() / active_count
+                entropy_mean = (
+                    entropy * minibatch_mask
+                ).sum() / active_count
                 predicted_mean = torch.tanh(policy.actor(observations[indices]))
                 if reference_actor is not None and config.behavior_coef > 0.0:
                     with torch.no_grad():
                         expert_action = torch.tanh(reference_actor(observations[indices]))
-                    behavior_loss = torch.nn.functional.mse_loss(
-                        predicted_mean,
-                        expert_action,
-                    )
+                    behavior_errors = (
+                        predicted_mean - expert_action
+                    ).pow(2).mean(dim=-1)
+                    behavior_loss = (
+                        behavior_errors * minibatch_mask
+                    ).sum() / active_count
                 else:
                     behavior_loss = torch.zeros((), device=device)
                 loss = (
@@ -344,10 +369,17 @@ def _ppo_update(
             optimizer.step()
 
             with torch.no_grad():
-                approximate_kl = ((ratio - 1.0) - log_ratio).mean().item()
+                kl_values = (ratio - 1.0) - log_ratio
+                approximate_kl = (
+                    (kl_values * minibatch_mask).sum() / active_count
+                ).item()
                 clip_fraction = (
-                    ((ratio - 1.0).abs() > config.clip_ratio).float().mean().item()
-                )
+                    (
+                        ((ratio - 1.0).abs() > config.clip_ratio).float()
+                        * minibatch_mask
+                    ).sum()
+                    / active_count
+                ).item()
             policy_losses.append(float(policy_loss.item()))
             value_losses.append(float(value_loss.item()))
             entropies.append(float(entropy_mean.item()))

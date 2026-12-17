@@ -13,19 +13,25 @@ import numpy as np
 import torch
 from torch import nn
 
-from ..core.ffa import FFAEnv, FFA_OBSERVATION_NAMES, FFARewardConfig
+from ..core.ffa import (
+    FFAEnv,
+    FFA_OBSERVATION_NAMES,
+    FFARewardConfig,
+    get_ffa_reward_config,
+)
 from ..core.gym_env import OBSERVATION_NAMES
 from .policy import (
     ActorCritic,
     ResidualActor,
-    load_policy_checkpoint,
+    initialize_policy_from_checkpoint,
     save_policy_checkpoint,
-    transfer_policy_checkpoint,
 )
 from .ppo import (
     PPOConfig,
+    RolloutBatch,
     _collect_rollout,
     _ppo_update,
+    compute_gae,
     set_global_seed,
 )
 
@@ -43,7 +49,7 @@ class FFATrainResult:
 class FFASelfPlayEnv:
     """Single-learner view whose other aircraft mix frozen policy and rules.
 
-    The opponent policy is evaluated with the same 66-dim per-agent
+    The opponent policy is evaluated with the same 68-dim per-agent
     observation, and all aircraft act simultaneously through ``step_all``.
     Mixing deterministic policy copies with rule pilots avoids a closed
     self-play loop while preserving the multi-agent pressure of the furball.
@@ -120,14 +126,179 @@ class FFASelfPlayEnv:
         self.env.close()
 
 
+def _collect_fleet_rollout(
+    envs: list[FFAEnv],
+    current_observations: np.ndarray,
+    policy: ActorCritic,
+    config: PPOConfig,
+    device: torch.device,
+) -> tuple[RolloutBatch, np.ndarray, dict[str, float]]:
+    """Collect simultaneous shared-policy transitions for every fleet agent."""
+    if not envs:
+        raise ValueError("fleet rollout requires at least one environment.")
+    num_envs = len(envs)
+    n_agents = envs[0].n_agents
+    if any(env.n_agents != n_agents for env in envs):
+        raise ValueError("All fleet environments must use the same n_agents.")
+    streams = num_envs * n_agents
+    steps = config.rollout_steps
+    observation_dim = current_observations.shape[-1]
+    action_dim = envs[0].action_space.shape[0]
+
+    observations = np.zeros(
+        (steps, streams, observation_dim),
+        dtype=np.float32,
+    )
+    raw_actions = np.zeros((steps, streams, action_dim), dtype=np.float32)
+    log_probs = np.zeros((steps, streams), dtype=np.float32)
+    values = np.zeros((steps, streams), dtype=np.float32)
+    rewards = np.zeros((steps, streams), dtype=np.float32)
+    dones = np.zeros((steps, streams), dtype=np.float32)
+    masks = np.zeros((steps, streams), dtype=np.float32)
+
+    episode_returns = np.zeros((num_envs, n_agents), dtype=np.float64)
+    episode_lengths = np.zeros(num_envs, dtype=np.int64)
+    completed_returns: list[float] = []
+    completed_lengths: list[int] = []
+    completed_success: list[float] = []
+    active_reward_sum = 0.0
+    active_reward_count = 0
+
+    current = np.asarray(current_observations, dtype=np.float32).copy()
+    for t in range(steps):
+        current_alive = np.stack(
+            [env.alive_mask.copy() for env in envs]
+        ).astype(bool)
+        flat_observations = current.reshape(streams, observation_dim)
+        observations[t] = flat_observations
+        observation_tensor = torch.as_tensor(
+            flat_observations,
+            dtype=torch.float32,
+            device=device,
+        )
+        with torch.no_grad():
+            env_action, raw_action, log_prob, _, value = policy.act(
+                observation_tensor
+            )
+        env_actions_np = env_action.cpu().numpy().reshape(
+            num_envs,
+            n_agents,
+            action_dim,
+        )
+        raw_actions[t] = raw_action.cpu().numpy()
+        log_probs[t] = log_prob.cpu().numpy()
+        values[t] = value.cpu().numpy()
+        masks[t] = current_alive.reshape(streams).astype(np.float32)
+
+        for env_index, env in enumerate(envs):
+            next_obs, reward_vector, terminated, truncated, info = env.step_all(
+                env_actions_np[env_index]
+            )
+            alive_after = env.alive_mask.copy()
+            done_env = bool(terminated or truncated)
+            start = env_index * n_agents
+            end = start + n_agents
+            rewards[t, start:end] = reward_vector
+            dones[t, start:end] = (
+                (~alive_after) | done_env | (~current_alive[env_index])
+            ).astype(np.float32)
+            episode_returns[env_index] += reward_vector
+            episode_lengths[env_index] += 1
+            active = current_alive[env_index]
+            active_reward_sum += float(reward_vector[active].sum())
+            active_reward_count += int(active.sum())
+
+            if done_env:
+                completed_returns.append(
+                    float(episode_returns[env_index].mean())
+                )
+                completed_lengths.append(int(episode_lengths[env_index]))
+                completed_success.append(
+                    float(info.get("termination_reason") != "ffa_timeout")
+                )
+                env.reset()
+                next_obs = env.agent_observations()
+                episode_returns[env_index] = 0.0
+                episode_lengths[env_index] = 0
+            current[env_index] = next_obs.astype(np.float32)
+
+    final_observations = current.reshape(streams, observation_dim)
+    with torch.no_grad():
+        last_values = (
+            policy.value(
+                torch.as_tensor(
+                    final_observations,
+                    dtype=torch.float32,
+                    device=device,
+                )
+            )
+            .cpu()
+            .numpy()
+        )
+    advantages, returns = compute_gae(
+        rewards,
+        values,
+        dones,
+        last_values,
+        config.gamma,
+        config.gae_lambda,
+    )
+    stats = {
+        "mean_episode_return": (
+            float(np.mean(completed_returns))
+            if completed_returns
+            else float(episode_returns.mean())
+        ),
+        "mean_episode_length": (
+            float(np.mean(completed_lengths))
+            if completed_lengths
+            else float(episode_lengths.mean())
+        ),
+        "success_rate": (
+            float(np.mean(completed_success)) if completed_success else 0.0
+        ),
+        "completed_episodes": float(len(completed_returns)),
+        "mean_step_reward": (
+            active_reward_sum / max(active_reward_count, 1)
+        ),
+        "agent_transitions": float(steps * streams),
+    }
+    return (
+        RolloutBatch(
+            observations=observations,
+            raw_actions=raw_actions,
+            log_probs=log_probs,
+            values=values,
+            rewards=rewards,
+            dones=dones,
+            advantages=advantages,
+            returns=returns,
+            mask=masks,
+        ),
+        current,
+        stats,
+    )
+
+
 def _evaluate_ffa(
     *,
     action_fn: Callable[[FFAEnv, np.ndarray], np.ndarray],
     episodes: int,
     seed: int,
     n_agents: int,
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
 ) -> dict[str, Any]:
-    env = FFAEnv(n_agents=n_agents, seed=seed)
+    env = FFAEnv(
+        n_agents=n_agents,
+        seed=seed,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_config=get_ffa_reward_config(reward_mode),
+    )
     env.action_space.seed(seed)
     returns: list[float] = []
     lengths: list[int] = []
@@ -203,6 +374,10 @@ def evaluate_ffa_policy(
     seed: int = 10_000,
     n_agents: int = 4,
     deterministic: bool = True,
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
 ) -> dict[str, Any]:
     device = next(policy.parameters()).device
 
@@ -220,6 +395,10 @@ def evaluate_ffa_policy(
         episodes=episodes,
         seed=seed,
         n_agents=n_agents,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_mode=reward_mode,
     )
 
 
@@ -228,6 +407,10 @@ def evaluate_ffa_rule(
     episodes: int = 100,
     seed: int = 10_000,
     n_agents: int = 4,
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
 ) -> dict[str, Any]:
     def action_fn(env: FFAEnv, observation: np.ndarray) -> np.ndarray:
         del observation
@@ -238,6 +421,10 @@ def evaluate_ffa_rule(
         episodes=episodes,
         seed=seed,
         n_agents=n_agents,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_mode=reward_mode,
     )
 
 
@@ -246,6 +433,10 @@ def evaluate_ffa_random(
     episodes: int = 100,
     seed: int = 10_000,
     n_agents: int = 4,
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
 ) -> dict[str, Any]:
     def action_fn(env: FFAEnv, observation: np.ndarray) -> np.ndarray:
         del observation
@@ -256,6 +447,10 @@ def evaluate_ffa_random(
         episodes=episodes,
         seed=seed,
         n_agents=n_agents,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_mode=reward_mode,
     )
 
 
@@ -271,19 +466,27 @@ def train_ffa(
     duel_fraction: float = 0.0,
     residual_actor: bool = False,
     opponent_load_factor_range: tuple[float, float] = (7.0, 7.0),
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    fleet_selfplay: bool = False,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> FFATrainResult:
     """Fine-tune one learned ego against independent FFA opponents.
 
-    The shared actor observes the 66-dim FFA observation. Opponents are
-    independent rule pilots by default; ``selfplay_fraction`` can mix in
-    deterministic snapshots of the current policy. With ``residual_actor``,
-    the pretrained 1v1 actor is frozen and only a small FFA-context residual
-    head is trained, preserving the established BFM controller.
+    The shared actor observes the 68-dim FFA observation. Opponents are
+    independent rule pilots by default; ``selfplay_fraction`` mixes in policy
+    snapshots, while ``fleet_selfplay`` drives every aircraft with the same
+    learner in a true multi-agent rollout. With ``residual_actor``, the
+    pretrained 1v1 actor is frozen and only a small FFA-context residual head
+    is trained, preserving the established BFM controller.
     """
     set_global_seed(config.seed)
     if not 0.0 <= duel_fraction <= 1.0:
         raise ValueError("duel_fraction must lie in [0, 1].")
+    if fleet_selfplay and duel_fraction > 0.0:
+        raise ValueError("fleet_selfplay requires duel_fraction=0.")
     device = torch.device(config.device)
     batch_size = config.num_envs * config.rollout_steps
     iterations = max(1, config.total_steps // batch_size)
@@ -294,6 +497,7 @@ def train_ffa(
 
     observation_dim = len(FFA_OBSERVATION_NAMES)
     action_dim = 3
+    reward_config = get_ffa_reward_config(reward_mode)
     policy = ActorCritic(
         observation_dim,
         action_dim,
@@ -301,30 +505,16 @@ def train_ffa(
     ).to(device)
     reference_actor: nn.Module | None = None
     if init_checkpoint is not None:
-        source_policy, _ = load_policy_checkpoint(init_checkpoint)
-        if isinstance(source_policy.actor, ResidualActor):
-            if not residual_actor:
-                raise ValueError(
-                    "Cannot initialize a non-residual actor from a residual "
-                    "checkpoint."
-                )
-            if source_policy.observation_dim != observation_dim:
-                raise ValueError(
-                    f"Init checkpoint observation_dim="
-                    f"{source_policy.observation_dim}, expected {observation_dim}."
-                )
-            if source_policy.hidden_sizes != tuple(config.hidden_sizes):
-                raise ValueError(
-                    f"Init checkpoint hidden_sizes={source_policy.hidden_sizes}, "
-                    f"expected {tuple(config.hidden_sizes)}."
-                )
-            policy = source_policy.to(device)
-            reference_actor = copy.deepcopy(
-                source_policy.actor.base_actor
-            ).to(device)
-        else:
-            transfer_policy_checkpoint(policy, init_checkpoint)
-            reference_actor = copy.deepcopy(policy.actor).to(device)
+        initialize_policy_from_checkpoint(
+            policy,
+            init_checkpoint,
+            residual_start=len(OBSERVATION_NAMES),
+            wrap_residual=residual_actor,
+        )
+        reference_base = (
+            policy.actor.base_actor if residual_actor else policy.actor
+        )
+        reference_actor = copy.deepcopy(reference_base).to(device)
         reference_actor.eval()
         for parameter in reference_actor.parameters():
             parameter.requires_grad_(False)
@@ -350,11 +540,16 @@ def train_ffa(
             seed=config.seed + env_index,
             start_mode="turning_duel" if env_index < duel_envs else "merge",
             opponent_load_factor_range=opponent_load_factor_range,
+            control_mode=control_mode,
+            turn_rate_gain=turn_rate_gain,
+            termination_mode="last_alive" if fleet_selfplay else "learner",
+            target_selection_mode=target_selection_mode,
+            reward_config=reward_config,
         )
         for env_index in range(config.num_envs)
     ]
     opponent_policy: ActorCritic | None = None
-    if selfplay_fraction > 0.0:
+    if selfplay_fraction > 0.0 and not fleet_selfplay:
         opponent_policy = copy.deepcopy(policy).to(device)
         opponent_policy.eval()
         for parameter in opponent_policy.parameters():
@@ -374,6 +569,8 @@ def train_ffa(
     initial_observations = []
     for env_index, env in enumerate(envs):
         observation, _ = env.reset(seed=config.seed + env_index)
+        if fleet_selfplay:
+            observation = env.agent_observations()
         initial_observations.append(observation)
     current_observations = np.stack(initial_observations).astype(np.float32)
 
@@ -395,7 +592,12 @@ def train_ffa(
     config_payload["duel_fraction"] = duel_fraction
     config_payload["residual_actor"] = residual_actor
     config_payload["opponent_load_factor_range"] = list(opponent_load_factor_range)
-    config_payload["ffa_reward"] = asdict(FFARewardConfig())
+    config_payload["control_mode"] = control_mode
+    config_payload["turn_rate_gain"] = turn_rate_gain
+    config_payload["fleet_selfplay"] = fleet_selfplay
+    config_payload["target_selection_mode"] = target_selection_mode
+    config_payload["reward_mode"] = reward_mode
+    config_payload["ffa_reward"] = asdict(reward_config)
     (output_path / "config.json").write_text(
         json.dumps(config_payload, indent=2),
         encoding="utf-8",
@@ -408,6 +610,10 @@ def train_ffa(
         episodes=config.eval_episodes,
         seed=config.seed + 10_000,
         n_agents=n_agents,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_mode=reward_mode,
     )
     history: list[dict[str, Any]] = []
     best_eval_win = -1.0
@@ -419,7 +625,7 @@ def train_ffa(
         "config": asdict(config),
         "observation_names": list(FFA_OBSERVATION_NAMES),
         "n_agents": n_agents,
-        "ffa_reward": asdict(FFARewardConfig()),
+        "ffa_reward": asdict(reward_config),
         "init_checkpoint": (
             str(init_checkpoint) if init_checkpoint is not None else None
         ),
@@ -429,16 +635,30 @@ def train_ffa(
         "duel_fraction": duel_fraction,
         "residual_actor": residual_actor,
         "opponent_load_factor_range": list(opponent_load_factor_range),
+        "control_mode": control_mode,
+        "turn_rate_gain": turn_rate_gain,
+        "fleet_selfplay": fleet_selfplay,
+        "target_selection_mode": target_selection_mode,
+        "reward_mode": reward_mode,
     }
 
     for iteration in range(1, iterations + 1):
-        batch, current_observations, stats = _collect_rollout(
-            envs,
-            current_observations,
-            policy,
-            config,
-            device,
-        )
+        if fleet_selfplay:
+            batch, current_observations, stats = _collect_fleet_rollout(
+                envs,
+                current_observations,
+                policy,
+                config,
+                device,
+            )
+        else:
+            batch, current_observations, stats = _collect_rollout(
+                envs,
+                current_observations,
+                policy,
+                config,
+                device,
+            )
         train_actor = iteration > config.critic_warmup_iterations
         update_metrics = _ppo_update(
             policy,
@@ -450,7 +670,8 @@ def train_ffa(
             reference_actor=reference_actor,
         )
         if (
-            opponent_policy is not None
+            not fleet_selfplay
+            and opponent_policy is not None
             and snapshot_interval > 0
             and iteration % snapshot_interval == 0
         ):
@@ -474,6 +695,10 @@ def train_ffa(
                 episodes=config.eval_episodes,
                 seed=config.seed + 10_000,
                 n_agents=n_agents,
+                control_mode=control_mode,
+                turn_rate_gain=turn_rate_gain,
+                target_selection_mode=target_selection_mode,
+                reward_mode=reward_mode,
             )
             row["eval"] = latest_eval
             if latest_eval["win_rate"] > best_eval_win or (

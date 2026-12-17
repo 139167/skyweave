@@ -15,6 +15,7 @@ from .concepts import TacticalConfig, TacticalConcepts, extract_concepts
 from .decision import FlightTarget, MissionContext
 from .fdm.kinematic import KinematicFDM
 from .geometry import (
+    G0,
     bearing_to_points,
     clamp,
     forward_vector,
@@ -63,6 +64,8 @@ FFA_OBSERVATION_NAMES: tuple[str, ...] = OBSERVATION_NAMES + (
             f"other{slot + 1}_altitude_diff_norm",
         )
     ),
+    "steer_heading_cue",
+    "steer_fpa_cue",
 )
 
 
@@ -115,6 +118,28 @@ class FFARewardConfig:
     hit_damage: float = 1.0
 
 
+def get_ffa_reward_config(mode: str = "combat") -> FFARewardConfig:
+    """Return a named, auditable reward preset."""
+    if mode == "combat":
+        return FFARewardConfig()
+    if mode == "win":
+        # Winning dominates kill trading: one-kill win is worth ~520 while a
+        # two-kill death nets roughly zero after penalties.
+        return FFARewardConfig(
+            kill_bonus=100.0,
+            hit_bonus=20.0,
+            death_penalty=-200.0,
+            damage_taken_penalty=-30.0,
+            last_alive_bonus=400.0,
+            timeout_survival_bonus=-50.0,
+            time_step_penalty=-0.01,
+            potential_coef=0.25,
+            orbit_stall_penalty=-0.50,
+            orbit_grace_steps=3,
+        )
+    raise ValueError(f"Unknown FFA reward mode {mode!r}.")
+
+
 class FFAEnv(gym.Env):
     """Four-way free-for-all environment.
 
@@ -134,6 +159,10 @@ class FFAEnv(gym.Env):
         max_time_s: float = 240.0,
         tactical: TacticalConfig | None = None,
         reward_config: FFARewardConfig | None = None,
+        control_mode: str = "heading",
+        turn_rate_gain: float = 1.0,
+        termination_mode: str = "learner",
+        target_selection_mode: str = "nearest",
         start_mode: str = "merge",
         target_lock_steps: int = 12,
         threat_override_threshold: float = 0.70,
@@ -145,6 +174,24 @@ class FFAEnv(gym.Env):
         super().__init__()
         if n_agents < 2:
             raise ValueError("FFAEnv requires at least two agents.")
+        if control_mode not in {"heading", "rate"}:
+            raise ValueError("control_mode must be 'heading' or 'rate'.")
+        if turn_rate_gain <= 0.0:
+            raise ValueError("turn_rate_gain must be positive.")
+        if termination_mode not in {"learner", "last_alive"}:
+            raise ValueError(
+                "termination_mode must be 'learner' or 'last_alive'."
+            )
+        if target_selection_mode not in {
+            "nearest",
+            "vulnerable",
+            "third_party",
+            "energy",
+        }:
+            raise ValueError(
+                "target_selection_mode must be nearest, vulnerable, "
+                "third_party or energy."
+            )
         if start_mode not in {"merge", "turning_duel"}:
             raise ValueError("start_mode must be 'merge' or 'turning_duel'.")
         if start_mode == "turning_duel" and n_agents != 2:
@@ -159,6 +206,10 @@ class FFAEnv(gym.Env):
         self.rng = np.random.default_rng(seed)
         self.max_time_s = float(max_time_s)
         self.start_mode = start_mode
+        self.control_mode = control_mode
+        self.turn_rate_gain = float(turn_rate_gain)
+        self.termination_mode = termination_mode
+        self.target_selection_mode = target_selection_mode
         self.target_lock_steps = int(target_lock_steps)
         self.threat_override_threshold = float(threat_override_threshold)
         self.target_switch_far_km = float(target_switch_far_km)
@@ -435,7 +486,7 @@ class FFAEnv(gym.Env):
             if not self.alive_mask[index]:
                 continue
             if index == 0:
-                target = self._action_to_flight_target(self.agents[0], action_array)
+                target = self._action_to_flight_target(0, action_array)
                 actions_this_step[0] = action_array.astype(np.float32)
             else:
                 target, rule_action = self._rule_agent_decision(
@@ -477,7 +528,7 @@ class FFAEnv(gym.Env):
         for index in range(self.n_agents):
             if self.alive_mask[index]:
                 flight_targets[index] = self._action_to_flight_target(
-                    self.agents[index],
+                    index,
                     action_matrix[index],
                 ).normalized()
         return self._finish_step(
@@ -568,20 +619,32 @@ class FFAEnv(gym.Env):
 
         alive_count = int(alive_after.sum())
         timeout = self.time_s >= self.max_time_s
-        if not alive_after[0]:
-            self.done = True
-            if hits_by_target[0]:
-                self.termination_reason = "ego_shot_down"
-            elif 0 in crashed:
-                self.termination_reason = "ego_altitude_loss"
-            else:
-                self.termination_reason = "ego_dead"
-        elif alive_count <= 1:
-            self.done = True
-            self.termination_reason = "ffa_win" if alive_after[0] else "ffa_draw"
-        elif timeout:
-            self.done = True
-            self.termination_reason = "ffa_timeout"
+        if self.termination_mode == "last_alive":
+            if alive_count <= 1:
+                self.done = True
+                self.termination_reason = (
+                    "ffa_win" if alive_count == 1 else "ffa_draw"
+                )
+            elif timeout:
+                self.done = True
+                self.termination_reason = "ffa_timeout"
+        else:
+            if not alive_after[0]:
+                self.done = True
+                if hits_by_target[0]:
+                    self.termination_reason = "ego_shot_down"
+                elif 0 in crashed:
+                    self.termination_reason = "ego_altitude_loss"
+                else:
+                    self.termination_reason = "ego_dead"
+            elif alive_count <= 1:
+                self.done = True
+                self.termination_reason = (
+                    "ffa_win" if alive_after[0] else "ffa_draw"
+                )
+            elif timeout:
+                self.done = True
+                self.termination_reason = "ffa_timeout"
 
         targets_next = self._update_targets(pair_after, alive_after)
         self._update_orbit_counters(pair_after, targets_next, alive_after)
@@ -698,7 +761,7 @@ class FFAEnv(gym.Env):
             target_index,
             pair[(index, target_index)],
         )
-        return self._flight_target_to_action(self.agents[index], target)
+        return self._flight_target_to_action(index, target)
 
     def rule_ego_action(self) -> NDArray[np.float32]:
         """Return the normalized action of the same rule opponent used by others."""
@@ -734,7 +797,7 @@ class FFAEnv(gym.Env):
             )
         if target is None:
             target = self._hold_flight_target(self.agents[index])
-        action = self._flight_target_to_action(self.agents[index], target)
+        action = self._flight_target_to_action(index, target)
         return target, action
 
     def _sync_health(self) -> None:
@@ -807,6 +870,52 @@ class FFAEnv(gym.Env):
             return 0.20
         return 0.0
 
+    def _target_score(
+        self,
+        index: int,
+        opponent: int,
+        pair: dict[tuple[int, int], TacticalConcepts],
+    ) -> float:
+        concepts = pair[(index, opponent)]
+        mode = self.target_selection_mode
+        if mode == "nearest":
+            return -concepts.range_km
+        if mode == "vulnerable":
+            incoming = pair.get((opponent, index))
+            aiming_at_me = (
+                1.0
+                if incoming is not None
+                and incoming.range_km < 3.0
+                and incoming.angle_off_deg < 40.0
+                else 0.0
+            )
+            return (
+                -0.20 * concepts.range_km
+                + 0.70 * (concepts.target_aspect_deg / 180.0)
+                - 0.50 * aiming_at_me
+            )
+        if mode == "third_party":
+            distracted = (
+                1.0
+                if self.targets[opponent] not in {-1, index}
+                else 0.0
+            )
+            return (
+                -0.20 * concepts.range_km
+                + 0.90 * distracted
+                + 0.40 * (concepts.target_aspect_deg / 180.0)
+            )
+        # Low-energy opponent: target easier to out-turn and finish.
+        energy_margin = (
+            self.agents[index].energy_height_m()
+            - self.agents[opponent].energy_height_m()
+        )
+        return (
+            -0.20 * concepts.range_km
+            + 0.50 * (concepts.target_aspect_deg / 180.0)
+            + 0.60 * math.tanh(energy_margin / 1500.0)
+        )
+
     def _update_targets(
         self,
         pair: dict[tuple[int, int], TacticalConcepts],
@@ -844,10 +953,16 @@ class FFAEnv(gym.Env):
 
             if not current_valid:
                 candidates = immediate_threats if immediate_threats else opponents
-                new_target = max(
-                    candidates,
-                    key=lambda j: (threat_levels[j], -pair[(i, j)].range_km),
-                )
+                if immediate_threats:
+                    new_target = max(
+                        candidates,
+                        key=lambda j: (threat_levels[j], -pair[(i, j)].range_km),
+                    )
+                else:
+                    new_target = max(
+                        candidates,
+                        key=lambda j: self._target_score(i, j, pair),
+                    )
                 targets[i] = new_target
                 self.target_lock_remaining[i] = self.target_lock_steps
                 self.target_age[i] = 0
@@ -877,19 +992,35 @@ class FFAEnv(gym.Env):
 
             self.target_age[i] += 1
             if self.target_lock_remaining[i] <= 0:
-                nearest = min(opponents, key=lambda j: pair[(i, j)].range_km)
                 current_range = pair[(i, current)].range_km
-                # Commit to a dogfight unless the current target is far away or
-                # another opponent is dramatically closer.
-                if (
-                    current_range > self.target_switch_far_km
-                    or pair[(i, nearest)].range_km
-                    < self.target_switch_range_ratio * current_range
-                ):
-                    targets[i] = nearest
+                if self.target_selection_mode == "nearest":
+                    nearest = min(
+                        opponents,
+                        key=lambda j: pair[(i, j)].range_km,
+                    )
+                    should_switch = (
+                        current_range > self.target_switch_far_km
+                        or pair[(i, nearest)].range_km
+                        < self.target_switch_range_ratio * current_range
+                    )
+                    best = nearest
+                    switch_reason = "nearest_reacquire"
+                else:
+                    best = max(
+                        opponents,
+                        key=lambda j: self._target_score(i, j, pair),
+                    )
+                    should_switch = (
+                        current_range > self.target_switch_far_km
+                        or self._target_score(i, best, pair)
+                        > self._target_score(i, current, pair) + 0.25
+                    )
+                    switch_reason = "best_geometry_reacquire"
+                if should_switch:
+                    targets[i] = best
                     self.target_age[i] = 0
                     self.target_switched[i] = True
-                    self.target_selection_reasons[i] = "nearest_reacquire"
+                    self.target_selection_reasons[i] = switch_reason
                 else:
                     self.target_selection_reasons[i] = "lock_extended"
                 self.target_lock_remaining[i] = self.target_lock_steps
@@ -1011,15 +1142,32 @@ class FFAEnv(gym.Env):
         )
         return proposal.target
 
+    def _max_turn_rate(self, index: int) -> float:
+        fdm = self.fdms[index]
+        speed = max(self.agents[index].speed_mps, 80.0)
+        load_limited_rate = (
+            G0 * math.sqrt(max(fdm.max_load_factor**2 - 1.0, 0.0)) / speed
+        )
+        return min(fdm.max_heading_rate_rad_s, load_limited_rate)
+
     def _action_to_flight_target(
         self,
-        own: AircraftState,
+        index: int,
         action: np.ndarray,
     ) -> FlightTarget:
+        own = self.agents[index]
+        dt = self.tactical.decision_interval_s
+        if self.control_mode == "rate":
+            heading_delta = (
+                float(action[0])
+                * self.turn_rate_gain
+                * self._max_turn_rate(index)
+                * dt
+            )
+        else:
+            heading_delta = float(action[0]) * DEFAULT_MAX_HEADING_DELTA_RAD
         return FlightTarget(
-            heading_rad=wrap_angle(
-                own.heading_rad + float(action[0]) * DEFAULT_MAX_HEADING_DELTA_RAD
-            ),
+            heading_rad=wrap_angle(own.heading_rad + heading_delta),
             altitude_m=clamp(
                 own.altitude_m,
                 self.tactical.min_safe_altitude_m + 150.0,
@@ -1047,9 +1195,10 @@ class FFAEnv(gym.Env):
 
     def _flight_target_to_action(
         self,
-        own: AircraftState,
+        index: int,
         target: FlightTarget,
     ) -> NDArray[np.float32]:
+        own = self.agents[index]
         if target.flight_path_angle_rad is not None:
             desired_fpa = target.flight_path_angle_rad
         else:
@@ -1058,10 +1207,23 @@ class FFAEnv(gym.Env):
             desired_fpa = math.asin(
                 clamp(desired_climb / max(own.speed_mps, 80.0), -0.45, 0.45)
             )
+        if self.control_mode == "rate":
+            desired_rate = wrap_angle(
+                target.heading_rad - own.heading_rad
+            ) / max(self.tactical.decision_interval_s, 1e-6)
+            rate_scale = max(
+                self.turn_rate_gain * self._max_turn_rate(index),
+                1e-6,
+            )
+            heading_action = desired_rate / rate_scale
+        else:
+            heading_action = (
+                wrap_angle(target.heading_rad - own.heading_rad)
+                / DEFAULT_MAX_HEADING_DELTA_RAD
+            )
         action = np.array(
             [
-                wrap_angle(target.heading_rad - own.heading_rad)
-                / DEFAULT_MAX_HEADING_DELTA_RAD,
+                heading_action,
                 (desired_fpa - own.pitch_rad) / DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
                 (target.speed_mps - own.speed_mps) / DEFAULT_MAX_SPEED_DELTA_MPS,
             ],
@@ -1379,6 +1541,7 @@ class FFAEnv(gym.Env):
                     ),
                 ]
             )
+        values.extend(self._steering_cue_features(agent_index, own, target))
         return np.asarray(values, dtype=np.float32)
 
     def _lead_error_features(
@@ -1415,6 +1578,18 @@ class FFAEnv(gym.Env):
         target: AircraftState,
     ) -> list[float]:
         """Return signed line-of-sight angular rates for BFM lead feed-forward."""
+        yaw_rate, fpa_rate = self._los_angular_rates(own, target)
+        reference_rate = 0.60
+        return [
+            float(clamp(yaw_rate / reference_rate, -1.0, 1.0)),
+            float(clamp(fpa_rate / reference_rate, -1.0, 1.0)),
+        ]
+
+    @staticmethod
+    def _los_angular_rates(
+        own: AircraftState,
+        target: AircraftState,
+    ) -> tuple[float, float]:
         relative = target.position_ned_m - own.position_ned_m
         relative_velocity = target.velocity_ned_mps - own.velocity_ned_mps
         north, east, down = (float(value) for value in relative)
@@ -1434,11 +1609,47 @@ class FFAEnv(gym.Env):
         fpa_rate = (
             horizontal * (-vel_down) - up * horizontal_rate
         ) / max(horizontal_sq + up * up, 1e-6)
+        return yaw_rate, fpa_rate
 
-        reference_rate = 0.60
+    def _steering_cue_features(
+        self,
+        agent_index: int,
+        own: AircraftState,
+        target: AircraftState,
+    ) -> list[float]:
+        """Return signed flight-director cues in the active control units."""
+        lead_heading, _, _, lead_fpa = gun_lead_solution(
+            own.position_ned_m,
+            own.velocity_ned_mps,
+            target.position_ned_m,
+            target.velocity_ned_mps,
+            self.tactical.gun_muzzle_speed_mps,
+        )
+        heading_error = wrap_angle(lead_heading - own.yaw_rad)
+        fpa_error = lead_fpa - own.pitch_rad
+        yaw_rate, fpa_rate = self._los_angular_rates(own, target)
+        dt = self.tactical.decision_interval_s
+        desired_heading = heading_error + clamp(yaw_rate * dt, -0.25, 0.25)
+        if self.control_mode == "rate":
+            heading_scale = max(
+                self.turn_rate_gain * self._max_turn_rate(agent_index) * dt,
+                1e-6,
+            )
+        else:
+            heading_scale = DEFAULT_MAX_HEADING_DELTA_RAD
+        heading_cue = clamp(desired_heading / heading_scale, -1.0, 1.0)
+        fpa_cue = clamp(
+            (
+                fpa_error
+                + clamp(fpa_rate * dt, -0.15, 0.15)
+            )
+            / DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
+            -1.0,
+            1.0,
+        )
         return [
-            float(clamp(yaw_rate / reference_rate, -1.0, 1.0)),
-            float(clamp(fpa_rate / reference_rate, -1.0, 1.0)),
+            float(heading_cue),
+            float(fpa_cue),
         ]
 
     def _info(

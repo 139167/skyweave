@@ -5,7 +5,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from skyweave.core.ffa import FFAEnv, FFA_OBSERVATION_NAMES
+from skyweave.core.ffa import (
+    FFAEnv,
+    FFA_OBSERVATION_NAMES,
+    get_ffa_reward_config,
+)
 from skyweave.core.gym_env import OBSERVATION_NAMES
 from skyweave.training.ffa import (
     evaluate_ffa_rule,
@@ -14,6 +18,7 @@ from skyweave.training.ffa import (
 from skyweave.training.policy import (
     ActorCritic,
     ResidualActor,
+    initialize_policy_from_checkpoint,
     load_policy_checkpoint,
     save_policy_checkpoint,
     transfer_policy_checkpoint,
@@ -27,7 +32,7 @@ def test_ffa_reset_and_step() -> None:
     observation, info = env.reset(seed=0)
     assert observation.shape == (len(FFA_OBSERVATION_NAMES),)
     assert len(OBSERVATION_NAMES) == 33
-    assert len(FFA_OBSERVATION_NAMES) == 66
+    assert len(FFA_OBSERVATION_NAMES) == 68
     assert np.isfinite(observation).all()
     assert info["alive_count"] == 4
     assert info["pre_merge_time_s"] > 0.0
@@ -75,6 +80,50 @@ def test_ffa_step_all_returns_every_aircraft_observation() -> None:
     assert rewards.shape == (3,)
     assert not (terminated and truncated)
     assert len(info["gun_events_all"]) <= 3
+
+
+def test_ffa_rate_control_maps_full_heading_action_to_load_limit() -> None:
+    env = FFAEnv(
+        n_agents=2,
+        seed=2,
+        control_mode="rate",
+        turn_rate_gain=1.0,
+    )
+    env.reset(seed=2)
+    own = env.agents[0]
+    target = env._action_to_flight_target(
+        0,
+        np.array([1.0, 0.0, 0.0], dtype=np.float32),
+    )
+    expected_delta = (
+        env._max_turn_rate(0) * env.tactical.decision_interval_s
+    )
+    actual_delta = float(
+        np.arctan2(
+            np.sin(target.heading_rad - own.heading_rad),
+            np.cos(target.heading_rad - own.heading_rad),
+        )
+    )
+    assert np.isclose(actual_delta, expected_delta, atol=1e-6)
+    recovered = env._flight_target_to_action(0, target)
+    assert np.isclose(recovered[0], 1.0, atol=1e-5)
+
+
+def test_win_reward_prioritizes_survival_and_target_modes_construct() -> None:
+    combat = get_ffa_reward_config("combat")
+    win = get_ffa_reward_config("win")
+    assert win.last_alive_bonus > combat.last_alive_bonus
+    assert win.death_penalty < combat.death_penalty
+    assert win.timeout_survival_bonus < combat.timeout_survival_bonus
+    for mode in ("nearest", "vulnerable", "third_party", "energy"):
+        env = FFAEnv(
+            n_agents=3,
+            seed=0,
+            target_selection_mode=mode,
+            reward_config=win,
+        )
+        observation, _ = env.reset(seed=0)
+        assert observation.shape == (len(FFA_OBSERVATION_NAMES),)
 
 
 def test_ffa_rule_baseline_evaluation() -> None:
@@ -171,3 +220,76 @@ def test_residual_ffa_training_smoke(tmp_path: Path) -> None:
     )
     policy, _ = load_policy_checkpoint(result.checkpoint_path)
     assert isinstance(policy.actor, ResidualActor)
+
+
+def test_fleet_selfplay_training_smoke(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    base = ActorCritic(len(OBSERVATION_NAMES), 3, hidden_sizes=(16, 16))
+    base_path = tmp_path / "base_wvr.pt"
+    save_policy_checkpoint(base_path, base, {})
+    config = PPOConfig(
+        total_steps=8,
+        num_envs=1,
+        rollout_steps=8,
+        epochs=1,
+        minibatch_size=8,
+        hidden_sizes=(16, 16),
+        eval_interval=8,
+        eval_episodes=1,
+        save_interval=8,
+        seed=0,
+        behavior_coef=0.0,
+        critic_warmup_iterations=0,
+    )
+    result = train_ffa(
+        config,
+        tmp_path / "fleet_run",
+        n_agents=3,
+        init_checkpoint=base_path,
+        residual_actor=False,
+        fleet_selfplay=True,
+    )
+    assert Path(result.checkpoint_path).exists()
+    assert result.history[0]["agent_transitions"] == 24.0
+
+
+def test_expand_residual_checkpoint_preserves_old_features(
+    tmp_path: Path,
+) -> None:
+    torch = pytest.importorskip("torch")
+    base = ActorCritic(len(OBSERVATION_NAMES), 3, hidden_sizes=(16, 16))
+    base_path = tmp_path / "base33.pt"
+    save_policy_checkpoint(base_path, base, {})
+
+    narrower_dim = len(FFA_OBSERVATION_NAMES) - 2
+    narrower = ActorCritic(narrower_dim, 3, hidden_sizes=(16, 16))
+    initialize_policy_from_checkpoint(
+        narrower,
+        base_path,
+        residual_start=len(OBSERVATION_NAMES),
+        wrap_residual=True,
+    )
+    narrower_path = tmp_path / "residual66.pt"
+    save_policy_checkpoint(narrower_path, narrower, {})
+
+    wider = ActorCritic(
+        len(FFA_OBSERVATION_NAMES),
+        3,
+        hidden_sizes=(16, 16),
+    )
+    initialize_policy_from_checkpoint(
+        wider,
+        narrower_path,
+        residual_start=len(OBSERVATION_NAMES),
+        wrap_residual=True,
+    )
+    old_features = torch.randn(5, narrower_dim)
+    expanded_features = torch.cat(
+        [old_features, torch.zeros(5, 2)],
+        dim=1,
+    )
+    assert torch.allclose(
+        narrower.actor(old_features),
+        wider.actor(expanded_features),
+        atol=1e-6,
+    )
