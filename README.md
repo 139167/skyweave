@@ -14,6 +14,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - JSONL 决策日志与 1v1 `Gymnasium` 环境接口
 - 可复现的 WVR 机炮 PPO 训练：规则行为克隆预热、critic 预热、规则动作正则、checkpoint 与指标日志
 - 统一评测：PPO、规则专家、随机策略在同一随机场景集上的对比
+- 仿真复盘视频：真实状态记录、战术地图/HUD、决策依据和 MP4 输出
 
 ## 环境
 
@@ -21,6 +22,8 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 
 ```bash
 conda create -p ./.venv python=3.12 pip -y
+# macOS 上 Miniconda 可能给 .venv 打 hidden 标志，导致 .pth 被 Python 3.12.13 跳过
+chflags -R nohidden .venv
 ./.venv/bin/python -m pip install -e ".[all]" \
   -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
@@ -68,14 +71,35 @@ JSBSim 6DoF 演示：
   --seed 10000
 ```
 
+生成真实对局的复盘视频：
+
+```bash
+./.venv/bin/python -m skyweave.cli replay \
+  --policy ppo \
+  --checkpoint artifacts/ppo_wvr_100k_seed0.pt \
+  --scenario wvr \
+  --backend kinematic \
+  --randomize \
+  --seed 10004 \
+  --fps 20 \
+  --output artifacts/videos/wvr_ppo_seed10004.mp4 \
+  --poster artifacts/videos/wvr_ppo_seed10004.png
+```
+
+当前示例复盘：[wvr_ppo_seed10004.mp4](artifacts/videos/wvr_ppo_seed10004.mp4)。
+
 ## 结构
 
 ```text
 skyweave/
   core/        状态、几何、概念层、技能/Router、飞行动力学与环境
+  replay/      回合记录、插值渲染和 ffmpeg 视频编码
+  training/    PPO、行为克隆、checkpoint 和统一评测
   cli.py       可运行的演示入口
 docs/
   architecture.md
+  replay.md
+  experiments/
 tests/
 ```
 
@@ -83,7 +107,9 @@ tests/
 
 WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个实验结果见 [docs/experiments/0001-wvr-ppo.md](docs/experiments/0001-wvr-ppo.md)。
 
-当前 3DoF 500 局聚合结果：PPO 成功率 41.6%±1.6%，规则专家 37.8%±2.1%，随机策略约 3–4%。这是方向性基线，下一步要在 JSBSim 6DoF 和传感器受限观测上验证。
+复盘视频说明见 [docs/replay.md](docs/replay.md)，JSBSim 6DoF 初步迁移检查见 [docs/experiments/0002-6dof-transfer-check.md](docs/experiments/0002-6dof-transfer-check.md)。
+
+当前 3DoF 500 局聚合结果：PPO 成功率 41.6%±1.6%，规则专家 37.8%±2.1%，随机策略约 3–4%。初步 6DoF 检查显示 3DoF 策略不能零样本迁移，下一步需要在 JSBSim 内重新训练并接入传感器受限观测。
 
 ## 下一阶段
 
