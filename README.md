@@ -20,6 +20,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 3D 控制动作：航向、航迹角和速度，蓝红双方共享同一机炮与反杀判定
 - WVR 战术：角点速度管理、防御破转、高 Yo-Yo、150 m 最小射程和提前量跟踪奖励
 - DAgger 训练优化：在线聚合策略访问状态上的规则教师标签，并自动保存最佳 checkpoint
+- 动作历史与平滑约束：观测包含上一控制量，奖励惩罚相邻步大幅抖动
 
 ## 环境
 
@@ -63,15 +64,15 @@ JSBSim 6DoF 演示：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli train \
-  --config configs/ppo_wvr_dagger_50k_seed0.json \
-  --output runs/ppo_wvr_dagger_50k
+  --config configs/ppo_wvr_smooth_50k_seed0.json \
+  --output runs/ppo_wvr_smooth_50k
 ```
 
 评测已提交的基线模型：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli eval \
-  --checkpoint artifacts/ppo_wvr_dagger_20k.pt \
+  --checkpoint artifacts/ppo_wvr_smooth_best.pt \
   --episodes 100 \
   --seed 20000
 ```
@@ -81,17 +82,17 @@ JSBSim 6DoF 演示：
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_dagger_20k.pt \
+  --checkpoint artifacts/ppo_wvr_smooth_best.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10024 \
+  --seed 10011 \
   --fps 20 \
-  --output artifacts/videos/wvr_dagger_3d.mp4 \
-  --poster artifacts/videos/wvr_dagger_3d.png
+  --output artifacts/videos/wvr_smooth_3d.mp4 \
+  --poster artifacts/videos/wvr_smooth_3d.png
 ```
 
-当前示例复盘：[wvr_dagger_3d.mp4](artifacts/videos/wvr_dagger_3d.mp4)。
+当前示例复盘：[wvr_smooth_3d.mp4](artifacts/videos/wvr_smooth_3d.mp4)。
 
 ## 结构
 
@@ -120,7 +121,9 @@ WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个历史实�
 
 上一阶段 WVR BFM 真实感实验见 [docs/experiments/0005-wvr-bfm-realism.md](docs/experiments/0005-wvr-bfm-realism.md)。
 
-最新 DAgger 策略优化实验见 [docs/experiments/0006-dagger-policy-optimization.md](docs/experiments/0006-dagger-policy-optimization.md)：DAgger 将 BC 验证集从 65% 提到 90%，20k PPO 三种子平均成功率 88.3%，规则教师 89.3%，相较上一版 PPO 提升 4.6 个百分点；仍未完成 6DoF 重训与传感器观测替换。
+上一阶段 DAgger 策略优化实验见 [docs/experiments/0006-dagger-policy-optimization.md](docs/experiments/0006-dagger-policy-optimization.md)。
+
+最新动作历史与平滑约束实验见 [docs/experiments/0007-wvr-action-history-smoothing.md](docs/experiments/0007-wvr-action-history-smoothing.md)：平滑策略三 3 种子平均成功率 90.0%，规则教师 89.3%，已略微超过教师；仍未完成 6DoF 重训与传感器观测替换。
 
 ## 下一阶段
 

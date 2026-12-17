@@ -1,0 +1,37 @@
+{
+  "experiment": "0007-wvr-action-history-smoothing",
+  "checkpoint": "artifacts/ppo_wvr_smooth_best.pt",
+  "training_steps": 49664,
+  "selected_checkpoint_step": 10240,
+  "observation_dim": 33,
+  "three_seed_100_episodes_each": {
+    "seeds": [10000, 20000, 30000],
+    "ppo_smooth_best": {
+      "success_by_seed": [0.87, 0.88, 0.95],
+      "success_mean": 0.9,
+      "mean_return_by_seed": [67.51, 69.43, 78.58],
+      "mean_return": 71.84
+    },
+    "rule": {
+      "success_by_seed": [0.88, 0.92, 0.88],
+      "success_mean": 0.8933,
+      "mean_return_by_seed": [70.67, 74.88, 68.75],
+      "mean_return": 71.43
+    }
+  },
+  "action_activity": {
+    "episodes_checked": 20,
+    "ppo_mean_abs_action_change": 0.117,
+    "rule_mean_abs_action_change": 0.1169
+  },
+  "replay_episode": {
+    "seed": 10011,
+    "duration_s": 51.0,
+    "termination_reason": "gun_hit",
+    "altitude_range_m": 175.1,
+    "speed_range_mps": 47.5,
+    "bank_sign_changes": 2,
+    "blue_shots": 2,
+    "mean_abs_action_change": 0.103
+  }
+}

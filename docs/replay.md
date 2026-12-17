@@ -43,15 +43,15 @@
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_dagger_20k.pt \
+  --checkpoint artifacts/ppo_wvr_smooth_best.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10024 \
+  --seed 10011 \
   --fps 20 \
-  --output artifacts/videos/wvr_dagger_3d.mp4 \
-  --poster artifacts/videos/wvr_dagger_3d.png \
-  --title "Skyweave | WVR DAgger+PPO | 3D Gun Tracking | 20k"
+  --output artifacts/videos/wvr_smooth_3d.mp4 \
+  --poster artifacts/videos/wvr_smooth_3d.png \
+  --title "Skyweave | WVR Smooth Policy (Action History) | DAgger+PPO"
 ```
 
 渲染规则策略（带 Router/技能依据）：
@@ -78,10 +78,10 @@
 
 ## 当前示例
 
-- 视频：[wvr_dagger_3d.mp4](../artifacts/videos/wvr_dagger_3d.mp4)
-- 封面：[wvr_dagger_3d.png](../artifacts/videos/wvr_dagger_3d.png)
+- 视频：[wvr_smooth_3d.mp4](../artifacts/videos/wvr_smooth_3d.mp4)
+- 封面：[wvr_smooth_3d.png](../artifacts/videos/wvr_smooth_3d.png)
 
-这是 `ppo_wvr_dagger_20k` 在随机 WVR 场景、种子 10024 下的一次真实成功对局（43.5 秒，1280×720，20fps，H.264）。对局中高度变化 160.9 m、速度变化 61.3 m/s、5 次滚转方向变化、3 次点射，最终机炮命中。
+这是 `ppo_wvr_smooth_best` 在随机 WVR 场景、种子 10011 下的一次真实成功对局（51.0 秒，1280×720，20fps，H.264）。对局中高度变化 175.1 m、速度变化 47.5 m/s、2 次滚转方向变化、2 次点射，最终机炮命中。
 
 ## 后续扩展
 
