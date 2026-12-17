@@ -25,7 +25,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 68 维可解释混战观测：1v1 基础特征 + 有符号炮口向量 + LOS 角速度 + 第三方威胁槽位 + 飞行指引杆量
 - combat / win-focused 两套奖励：后者让最后存活显著高于换命，近距无射击解僵持持续扣分
 - 冻结 1v1 BFM 主干 + FFA 残差头：保持 90% 的 WVR 能力，同时学习多人态势修正
-- 对手联赛与自博弈接口：支持单学习机混合快照、4 机共享策略 fleet self-play（含死亡 mask）和近距残局课程
+- 对手联赛与自博弈接口：支持多历史快照 + 规则混合、4 机共享策略 fleet self-play（含死亡 mask）和近距残局课程
 - 多目标管理与控制消融：nearest/vulnerable/third-party/energy 目标策略，以及 heading/rate 控制模式
 
 ## 环境
@@ -136,6 +136,11 @@ JSBSim 6DoF 演示：
 [ffa_eval.json](artifacts/ffa_eval.json)。4 机 3D 复盘见
 [ffa_residual_3d.mp4](artifacts/videos/ffa_residual_3d.mp4)。
 
+多快照 league 版保存为 [ppo_ffa_league.pt](artifacts/ppo_ffa_league.pt)：
+3 机公平 7g 胜率 57%、4 机公平 7g 平均 52.3%，但异构对手 51% 且阵亡率较高，
+因此作为可选模型保留，默认仍使用通用版。设计与负向结论见
+[0010-ffa-snapshot-league.md](docs/experiments/0010-ffa-snapshot-league.md)。
+
 ## 结构
 
 ```text
@@ -168,6 +173,8 @@ WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个历史实�
 动作历史与平滑约束实验见 [docs/experiments/0007-wvr-action-history-smoothing.md](docs/experiments/0007-wvr-action-history-smoothing.md)：平滑策略三 3 种子平均成功率 90.0%，规则教师 89.3%，已略微超过教师；仍未完成 6DoF 重训与传感器观测替换。
 
 WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/experiments/0009-wvr-ffa-v2-win-reward.md)：68 维混战观测、win-focused 奖励、真实 fleet self-play 接口与 checkpoint 自动扩展；通用版 4 机公平 7g 平均 51.0%、异构对手 59%，7g 专精版公平 7g 54.0%（公平份额 25%）。
+
+多快照 league 实验见 [docs/experiments/0010-ffa-snapshot-league.md](docs/experiments/0010-ffa-snapshot-league.md)：用通用版、7g 专精版和 0008 基线初始化对手池，训练中滚动追加历史快照；3 机提升到 57%，4 机公平 7g 52.3%，但异构鲁棒性下降，说明固定规则族上的 WVR 微调边际收益已接近平台。
 
 ## 下一阶段
 

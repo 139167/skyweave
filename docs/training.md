@@ -164,10 +164,13 @@ runs/<experiment>/
 专属态势特征的残差头，从而避免稀疏多人胜负信号破坏已经验证的 WVR 控制能力。
 奖励支持 `combat` 与 `win`（最后存活 +400、阵亡 −200）两种预设；控制支持
 `heading` / `rate`，目标支持 `nearest` / `vulnerable` / `third_party` / `energy`。
-`fleet_selfplay` 让 4 架飞机共享当前策略并用 mask 排除死亡后的 PPO 转移，
-`selfplay_fraction` 则保留单学习机与策略快照/规则对手混合的模式。
+`fleet_selfplay` 让 4 架飞机共享当前策略并用 mask 排除死亡后的 PPO 转移；
+`selfplay_fraction` 让每个对手从 `league_checkpoints` 与训练中滚动追加的历史快照
+中独立采样，未选中的对手继续使用规则飞行员。`league_size` 控制快照池大小。
 
 完整奖励公式、正向/负向消融、评测和复现命令见
 [0008-ffa-wvr.md](experiments/0008-ffa-wvr.md) 与
-[0009-wvr-ffa-v2-win-reward.md](experiments/0009-wvr-ffa-v2-win-reward.md)。
+[0009-wvr-ffa-v2-win-reward.md](experiments/0009-wvr-ffa-v2-win-reward.md)；
+多快照 league 的配置与结果见
+[0010-ffa-snapshot-league.md](experiments/0010-ffa-snapshot-league.md)。
 

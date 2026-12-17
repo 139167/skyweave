@@ -97,6 +97,52 @@
       "death_rate": 0.16
     }
   },
+  "snapshot_league_model": {
+    "checkpoint": "artifacts/ppo_ffa_league.pt",
+    "selected_env_steps": 20480,
+    "league_size_at_selection": 5,
+    "training_opponent_load_factor_range": [5.5, 7.0],
+    "selfplay_fraction": 0.5,
+    "equal_g_4_agents": {
+      "seeds": [10000, 20000, 30000],
+      "episodes_per_seed": 100,
+      "win_rate_by_seed": [0.49, 0.58, 0.5],
+      "mean_win_rate": 0.5233,
+      "fair_share_win_rate": 0.25,
+      "mean_kills": 1.33,
+      "mean_death_rate": 0.11
+    },
+    "equal_g_scaling_seed_10000": {
+      "2_agents": {
+        "episodes": 100,
+        "win_rate": 0.98,
+        "mean_kills": 0.98,
+        "death_rate": 0.0,
+        "mean_return": 365.6567
+      },
+      "3_agents": {
+        "episodes": 100,
+        "win_rate": 0.57,
+        "mean_kills": 0.94,
+        "death_rate": 0.24,
+        "mean_return": 259.7988
+      },
+      "4_agents": {
+        "episodes": 100,
+        "win_rate": 0.49,
+        "mean_kills": 1.23,
+        "death_rate": 0.12
+      }
+    },
+    "mixed_opponent_g_4_agents": {
+      "opponent_load_factor_range": [5.5, 6.5],
+      "seed": 10000,
+      "episodes": 100,
+      "win_rate": 0.51,
+      "mean_kills": 1.39,
+      "death_rate": 0.19
+    }
+  },
   "previous_ffa_baseline": {
     "checkpoint": "experiment 0008",
     "equal_g_4_agents": {
