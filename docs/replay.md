@@ -22,6 +22,7 @@
 - 3D 透视场景：定时相机、地面参考网格、垂直高度桩、双方 3D 航迹和朝向
 - 3D 机炮包线球：本机高度水平环 + 两个垂直截面环，高度方向显示放大 2.5 倍
 - 机炮点射 3D 曳光线（蓝/红实际开火时显示）
+- 飞机机翼随真实滚转角倾斜，便于观察机动姿态
 - 方向标：东/北/高度三轴投影
 - 任务信息：仿真时间、策略、后端（3DoF/6DoF）和场景
 - 阶段信息：`HEAD-ON MERGE` 与 `ENGAGED`
@@ -42,15 +43,15 @@
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_ballistics_30k.pt \
+  --checkpoint artifacts/ppo_wvr_bfm_10k.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10031 \
+  --seed 10022 \
   --fps 20 \
-  --output artifacts/videos/wvr_ballistics_3d.mp4 \
-  --poster artifacts/videos/wvr_ballistics_3d.png \
-  --title "Skyweave | WVR 3D + Ballistics + Reactive Red | PPO 30k"
+  --output artifacts/videos/wvr_bfm_3d.mp4 \
+  --poster artifacts/videos/wvr_bfm_3d.png \
+  --title "Skyweave | WVR BFM: Energy + Yo-Yo + Reactive Red | PPO 10k"
 ```
 
 渲染规则策略（带 Router/技能依据）：
@@ -77,10 +78,10 @@
 
 ## 当前示例
 
-- 视频：[wvr_ballistics_3d.mp4](../artifacts/videos/wvr_ballistics_3d.mp4)
-- 封面：[wvr_ballistics_3d.png](../artifacts/videos/wvr_ballistics_3d.png)
+- 视频：[wvr_bfm_3d.mp4](../artifacts/videos/wvr_bfm_3d.mp4)
+- 封面：[wvr_bfm_3d.png](../artifacts/videos/wvr_bfm_3d.png)
 
-这是 `ppo_wvr_ballistics_30k` 在“对头交汇 + 红方反制 + 能量损耗 + 机炮弹道”随机 WVR 场景、种子 10031 下的一次真实成功对局（35.5 秒，1280×720，20fps，H.264）。26.0 s 第一次射击偏 16.2 m，33.5 s 第二次射击偏 5.4 m 并命中。
+这是 `ppo_wvr_bfm_10k` 在“对头交汇 + 红方反制 + 能量管理 + 机炮弹道 + BFM”随机 WVR 场景、种子 10022 下的一次真实成功对局（49.5 秒，1280×720，20fps，H.264）。对局中高度变化 854.6 m、速度变化 69.3 m/s、9 次滚转方向变化，最终机炮命中。
 
 ## 后续扩展
 
