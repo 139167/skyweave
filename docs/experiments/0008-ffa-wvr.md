@@ -1,5 +1,8 @@
 # 0008：4 机各自为战 FFA 与炮口导向奖励
 
+> 后续实验 0009 将观测扩展到 68 维（末尾新增两维飞行指引杆量），并新增
+> win-focused 奖励。本文件记录的是 66 维、combat 奖励下的历史结果。
+
 ## 目标
 
 在已训练好的 1v1 WVR/BFM 策略之上加入多人混战训练，验证三件事：
@@ -221,16 +224,16 @@ seed 10000，每种 100 局：
 
 ## 产物
 
-- 模型：[ppo_ffa_residual.pt](../../artifacts/ppo_ffa_residual.pt)
+- 模型（历史基线）：[ppo_ffa_0008_baseline.pt](../../artifacts/ppo_ffa_0008_baseline.pt)
 - 评测汇总：[ffa_eval.json](../../artifacts/ffa_eval.json)
-- 3D 复盘：[ffa_residual_3d.mp4](../../artifacts/videos/ffa_residual_3d.mp4)
-- 复盘封面：[ffa_residual_3d.png](../../artifacts/videos/ffa_residual_3d.png)
+- 3D 复盘已由实验 0009 使用通用模型重新生成，见 0009 的产物列表。
 - 训练配置：[ppo_ffa_residual_100k_seed10.json](../../configs/ppo_ffa_residual_100k_seed10.json)
 - 环境：`skyweave/core/ffa.py`
 - 训练与评测：`skyweave/training/ffa.py`
 - 残差策略与 checkpoint 支持：`skyweave/training/policy.py`
 
-复现命令：
+当前代码已扩展到 68 维；下面的命令以向后兼容方式重跑该阶段，精确的 66 维原始
+权重见 `ppo_ffa_0008_baseline.pt` 与提交 `a050c91`：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli ffa-train \
@@ -243,6 +246,9 @@ seed 10000，每种 100 局：
   --duel-fraction 0 \
   --opponent-min-g 7.0 \
   --opponent-max-g 7.0 \
+  --control-mode heading \
+  --target-selection-mode nearest \
+  --reward-mode combat \
   --output runs/ffa_repro
 ```
 

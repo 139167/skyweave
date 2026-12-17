@@ -22,10 +22,11 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - DAgger 训练优化：在线聚合策略访问状态上的规则教师标签，并自动保存最佳 checkpoint
 - 动作历史与平滑约束：观测包含上一控制量，奖励惩罚相邻步大幅抖动
 - 4 机各自为战 FFA：独立目标、独立威胁、独立奖励、对头交汇、第三方抢攻和目标锁定
-- 66 维可解释混战观测：1v1 基础特征 + 有符号炮口向量 + LOS 角速度 + 最多 3 个第三方威胁槽位
-- 势函数塑形与绕圈终止奖励：击杀/存活/命中主导，近距无射击解僵持会持续扣分
+- 68 维可解释混战观测：1v1 基础特征 + 有符号炮口向量 + LOS 角速度 + 第三方威胁槽位 + 飞行指引杆量
+- combat / win-focused 两套奖励：后者让最后存活显著高于换命，近距无射击解僵持持续扣分
 - 冻结 1v1 BFM 主干 + FFA 残差头：保持 90% 的 WVR 能力，同时学习多人态势修正
-- FFA 自博弈和残距课程接口：可混合策略快照、规则对手与近距转折残局
+- 对手联赛与自博弈接口：支持单学习机混合快照、4 机共享策略 fleet self-play（含死亡 mask）和近距残局课程
+- 多目标管理与控制消融：nearest/vulnerable/third-party/energy 目标策略，以及 heading/rate 控制模式
 
 ## 环境
 
@@ -103,12 +104,15 @@ JSBSim 6DoF 演示：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli ffa-train \
-  --config configs/ppo_ffa_residual_100k_seed10.json \
-  --init-checkpoint artifacts/ppo_wvr_smooth_best.pt \
+  --config configs/ppo_ffa_winreward_mixed_40k_seed50.json \
+  --init-checkpoint artifacts/ppo_ffa_0008_baseline.pt \
   --residual \
   --selfplay-fraction 0 \
   --duel-fraction 0 \
-  --opponent-min-g 7.0 \
+  --control-mode heading \
+  --target-selection-mode nearest \
+  --reward-mode win \
+  --opponent-min-g 5.5 \
   --opponent-max-g 7.0 \
   --output runs/ffa_ppo
 ```
@@ -123,10 +127,12 @@ JSBSim 6DoF 演示：
   --n-agents 4
 ```
 
-在 240 秒、2 Hz、所有飞机均 7g、对手为独立反应型/BFM 规则飞行员的公平设置下，
-最终残差模型在 2/3/4 机混战中的胜率分别为 99% / 60% / 53%（4 机三组 100 局
-平均 49.7%，公平份额 25%）。详细设置、奖励公式、消融和局限见
-[0008-ffa-wvr.md](docs/experiments/0008-ffa-wvr.md)，评测汇总见
+在 240 秒、2 Hz 的公平 7g 设置下，通用残差模型在 2/3/4 机混战中的胜率为
+100% / 53% / 51.0%（4 机三组 100 局平均，公平份额 25%）；对 5.5–6.5g 异构
+对手为 59% / 1.49 击杀 / 5% 阵亡。公平 7g 专精版在四机三组 100 局中平均
+**54.0%**。详细设置、奖励公式、正向/负向消融见
+[0009-wvr-ffa-v2-win-reward.md](docs/experiments/0009-wvr-ffa-v2-win-reward.md)
+与 [0008-ffa-wvr.md](docs/experiments/0008-ffa-wvr.md)，评测汇总见
 [ffa_eval.json](artifacts/ffa_eval.json)。4 机 3D 复盘见
 [ffa_residual_3d.mp4](artifacts/videos/ffa_residual_3d.mp4)。
 
@@ -161,7 +167,7 @@ WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个历史实�
 
 动作历史与平滑约束实验见 [docs/experiments/0007-wvr-action-history-smoothing.md](docs/experiments/0007-wvr-action-history-smoothing.md)：平滑策略三 3 种子平均成功率 90.0%，规则教师 89.3%，已略微超过教师；仍未完成 6DoF 重训与传感器观测替换。
 
-最新 4 机各自为战 FFA 实验见 [docs/experiments/0008-ffa-wvr.md](docs/experiments/0008-ffa-wvr.md)：66 维混战观测、势函数奖励、绕圈终止与残差 PPO；4 机公平 7g 下 3 个 100 局种子平均胜率 49.7%（公平份额 25%），2 机 99%、3 机 60%。
+WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/experiments/0009-wvr-ffa-v2-win-reward.md)：68 维混战观测、win-focused 奖励、真实 fleet self-play 接口与 checkpoint 自动扩展；通用版 4 机公平 7g 平均 51.0%、异构对手 59%，7g 专精版公平 7g 54.0%（公平份额 25%）。
 
 ## 下一阶段
 

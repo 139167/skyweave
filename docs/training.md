@@ -159,9 +159,15 @@ runs/<experiment>/
 
 ## 4 机 FFA 扩展
 
-4 机各自为战环境 `FFAEnv` 使用同一动作语义，但每架飞机拥有独立的 66 维观测、
+4 机各自为战环境 `FFAEnv` 使用同一动作语义，但每架飞机拥有独立的 68 维观测、
 目标、威胁、生命值和奖励。训练默认冻结本文的 1v1 BFM 主干，只训练读取 FFA
 专属态势特征的残差头，从而避免稀疏多人胜负信号破坏已经验证的 WVR 控制能力。
-完整奖励公式、对手、评测和复现命令见
-[0008-ffa-wvr.md](experiments/0008-ffa-wvr.md)。
+奖励支持 `combat` 与 `win`（最后存活 +400、阵亡 −200）两种预设；控制支持
+`heading` / `rate`，目标支持 `nearest` / `vulnerable` / `third_party` / `energy`。
+`fleet_selfplay` 让 4 架飞机共享当前策略并用 mask 排除死亡后的 PPO 转移，
+`selfplay_fraction` 则保留单学习机与策略快照/规则对手混合的模式。
+
+完整奖励公式、正向/负向消融、评测和复现命令见
+[0008-ffa-wvr.md](experiments/0008-ffa-wvr.md) 与
+[0009-wvr-ffa-v2-win-reward.md](experiments/0009-wvr-ffa-v2-win-reward.md)。
 

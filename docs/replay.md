@@ -97,11 +97,11 @@ FFA 复盘记录四架飞机的真实状态、动作、目标、奖励和所有�
 ```bash
 ./.venv/bin/python -m skyweave.cli ffa-replay \
   --checkpoint artifacts/ppo_ffa_residual.pt \
-  --seed 10037 \
+  --seed 10023 \
   --fps 10 \
   --output artifacts/videos/ffa_residual_3d.mp4 \
   --poster artifacts/videos/ffa_residual_3d.png \
-  --title "Skyweave | 4-Way FFA | Residual BFM Policy"
+  --title "Skyweave | 4-Way FFA | Win-Focused Residual BFM"
 ```
 
 当前示例：
@@ -109,8 +109,8 @@ FFA 复盘记录四架飞机的真实状态、动作、目标、奖励和所有�
 - 视频：[ffa_residual_3d.mp4](../artifacts/videos/ffa_residual_3d.mp4)
 - 封面：[ffa_residual_3d.png](../artifacts/videos/ffa_residual_3d.png)
 
-该回合（seed 10037）持续 65.5 秒，残差模型完成 2 次击杀并成为最后存活者，
-最终回报 628.4；视频为 1280×720、10 fps、670 帧。
+该回合（seed 10023）持续 44.0 秒，通用残差模型完成 2 次击杀并成为最后存活者，
+最终回报 638.4；视频为 1280×720、10 fps、455 帧（45.5 秒，含 1.5 秒定格）。
 
 ## 后续扩展
 
