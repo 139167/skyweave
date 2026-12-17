@@ -20,13 +20,14 @@ def test_record_episode_with_rule_policy() -> None:
         max_steps=3,
         title="test",
     )
-    assert 1 <= len(episode.segments) <= 3
+    assert len(episode.segments) == 3
     assert episode.backend == "3dof"
     assert episode.segments[0].decision is not None
     assert episode.segments[0].decision["selected_skill"] == "WVR"
     assert episode.segments[0].action.shape == (3,)
     assert episode.segments[0].end_time_s > episode.segments[0].start_time_s
-    assert episode.segments[-1].end_termination_reason == "gun_envelope_reached"
+    assert episode.segments[-1].end_termination_reason is None
+    assert episode.segments[-1].end_concepts["engagement_active"] is False
 
 
 def test_render_replay_mp4_and_poster(tmp_path: Path) -> None:

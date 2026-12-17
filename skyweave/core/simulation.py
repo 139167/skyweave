@@ -19,7 +19,8 @@ from .concepts import (
 )
 from .decision import DecisionTrace, FlightTarget, MissionContext
 from .fdm import FlightDynamicsBackend, make_backend
-from .geometry import forward_vector, wrap_angle
+from .geometry import forward_vector, unit_vector, wrap_angle
+from .opponent import ReactiveTargetPolicy
 from .router import RuleBasedRouter
 from .skills import SkillLibrary
 from .state import AircraftState
@@ -45,6 +46,8 @@ class Scenario:
     target_behavior: TargetBehavior = field(default_factory=TargetBehavior)
     external_missile_inbound: bool = False
     external_rwr_warning: bool | None = None
+    require_merge: bool = False
+    reactive_target: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,9 @@ class AirCombatWorld:
         self.step_count = 0
         self.done = False
         self.termination_reason: str | None = None
+        self.engagement_active = not scenario.require_merge
+        self.merge_time_s: float | None = 0.0 if self.engagement_active else None
+        self._initial_los_unit = np.array([1.0, 0.0, 0.0], dtype=float)
         self._reset_called = False
 
     @property
@@ -87,6 +93,10 @@ class AirCombatWorld:
         self.step_count = 0
         self.done = False
         self.termination_reason = None
+        relative = self.target.position_ned_m - self.own.position_ned_m
+        self._initial_los_unit = unit_vector(relative)
+        self.engagement_active = not self.scenario.require_merge
+        self.merge_time_s = 0.0 if self.engagement_active else None
         self._reset_called = True
 
     def sensor_picture(self) -> SensorPicture:
@@ -104,6 +114,7 @@ class AirCombatWorld:
             self.target,
             self.scenario.tactical,
             self.sensor_picture(),
+            engagement_active=self.engagement_active,
         )
 
     def step(
@@ -144,14 +155,20 @@ class AirCombatWorld:
         self.time_s += step_dt
         self.step_count += 1
 
+        self._update_merge_state()
         self._check_termination()
         concepts = self.concepts()
         if (
             self.scenario.objective == "wvr_guns"
-            and concepts.within_gun_envelope
+            and self.engagement_active
             and not self.done
         ):
-            self._terminate("gun_envelope_reached")
+            if concepts.within_gun_envelope and concepts.enemy_gun_threat:
+                self._terminate("mutual_gun_solution")
+            elif concepts.enemy_gun_threat:
+                self._terminate("blue_shot_down")
+            elif concepts.within_gun_envelope:
+                self._terminate("gun_envelope_reached")
 
         return WorldStep(
             time_s=self.time_s,
@@ -161,6 +178,14 @@ class AirCombatWorld:
             terminal=self.done,
             termination_reason=self.termination_reason,
         )
+
+    def _update_merge_state(self) -> None:
+        if self.engagement_active or not self.scenario.require_merge:
+            return
+        relative = self.target.position_ned_m - self.own.position_ned_m
+        if float(np.dot(relative, self._initial_los_unit)) <= 0.0:
+            self.engagement_active = True
+            self.merge_time_s = self.time_s
 
     def _terminate(self, reason: str) -> None:
         self.done = True
@@ -211,6 +236,8 @@ def run_episode(
     world.reset()
     router = RuleBasedRouter(scenario.tactical)
     skills = SkillLibrary()
+    opponent = ReactiveTargetPolicy()
+    opponent_rng = np.random.default_rng(0)
     traces: list[DecisionTrace] = []
 
     for step_index in range(steps):
@@ -236,7 +263,14 @@ def run_episode(
             active_constraints=routing.active_constraints,
         )
         traces.append(trace)
-        world.step(proposal.target, dt=scenario.decision_interval_s)
+        target_target = None
+        if scenario.reactive_target and world.engagement_active:
+            target_target = opponent.target(world, opponent_rng)
+        world.step(
+            proposal.target,
+            target_target=target_target,
+            dt=scenario.decision_interval_s,
+        )
 
     final_concepts = world.concepts()
     if trace_path is not None:
@@ -322,18 +356,18 @@ def scenario_wvr() -> Scenario:
         north_m=0.0,
         east_m=0.0,
         altitude_m=4000.0,
-        speed_mps=220.0,
+        speed_mps=230.0,
         heading_rad=0.0,
         fuel_fraction=0.85,
     )
     target = _make_aircraft(
         entity_id="red-1",
         team="red",
-        north_m=1800.0,
-        east_m=450.0,
-        altitude_m=3900.0,
-        speed_mps=210.0,
-        heading_rad=np.pi - 0.2,
+        north_m=5500.0,
+        east_m=300.0,
+        altitude_m=4200.0,
+        speed_mps=225.0,
+        heading_rad=np.pi - 0.03,
         fuel_fraction=0.8,
     )
     return Scenario(
@@ -344,12 +378,14 @@ def scenario_wvr() -> Scenario:
             task="wvr_dogfight",
             cruise_heading_rad=0.0,
             cruise_altitude_m=4000.0,
-            cruise_speed_mps=240.0,
+            cruise_speed_mps=230.0,
             base_heading_rad=np.pi,
         ),
         decision_interval_s=0.5,
         max_time_s=90.0,
         objective="wvr_guns",
+        require_merge=True,
+        reactive_target=True,
     )
 
 
@@ -378,36 +414,32 @@ def sample_wvr_scenario(
     base: Scenario | None,
     rng: np.random.Generator,
 ) -> Scenario:
-    """Sample a randomized 1v1 WVR guns scenario.
-
-    The sampled states stay inside a reachable envelope for the kinematic
-    backend while covering head-on, beam and tail-chase geometry.
-    """
+    """Sample a randomized head-on merge WVR guns scenario."""
     base = base or SCENARIOS["wvr"]
-    own_heading = float(rng.uniform(-0.25, 0.25))
+    own_heading = float(rng.uniform(-0.15, 0.15))
     target_bearing = float(
-        wrap_angle(own_heading + rng.uniform(-math.pi / 6.0, math.pi / 6.0))
+        wrap_angle(own_heading + rng.uniform(-0.20, 0.20))
     )
-    range_m = float(rng.uniform(1500.0, 7000.0))
+    range_m = float(rng.uniform(4000.0, 6500.0))
     north_m = range_m * math.cos(target_bearing)
     east_m = range_m * math.sin(target_bearing)
 
     own_altitude_m = float(rng.uniform(2500.0, 6000.0))
     target_altitude_m = float(
         np.clip(
-            own_altitude_m + rng.uniform(-800.0, 800.0),
+            own_altitude_m + rng.uniform(-600.0, 600.0),
             base.tactical.min_safe_altitude_m + 500.0,
             12000.0,
         )
     )
-    own_speed_mps = float(rng.uniform(200.0, 280.0))
+    own_speed_mps = float(rng.uniform(210.0, 280.0))
     target_speed_mps = float(
-        np.clip(own_speed_mps - rng.uniform(0.0, 40.0), 170.0, 280.0)
+        np.clip(own_speed_mps + rng.uniform(-20.0, 20.0), 190.0, 285.0)
     )
 
-    aspect_rad = float(rng.uniform(0.0, math.pi))
-    side = 1.0 if rng.random() < 0.5 else -1.0
-    target_heading = float(wrap_angle(target_bearing + math.pi + side * aspect_rad))
+    target_heading = float(
+        wrap_angle(target_bearing + math.pi + rng.uniform(-0.12, 0.12))
+    )
 
     own = _make_aircraft(
         entity_id="blue-1",
@@ -443,8 +475,10 @@ def sample_wvr_scenario(
         ),
         tactical=base.tactical,
         decision_interval_s=0.5,
-        max_time_s=60.0,
+        max_time_s=90.0,
         objective="wvr_guns",
+        require_merge=True,
+        reactive_target=True,
     )
 
 

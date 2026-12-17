@@ -17,6 +17,7 @@ except ImportError as exc:  # pragma: no cover
 
 from .decision import FlightTarget
 from .geometry import bearing_to_points, clamp, wrap_angle
+from .opponent import ReactiveTargetPolicy
 from .simulation import SCENARIOS, AirCombatWorld, Scenario, sample_wvr_scenario
 
 DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
@@ -49,6 +50,8 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "missile_inbound",
     "within_bvr_envelope",
     "within_gun_envelope",
+    "enemy_gun_threat",
+    "engagement_active",
 )
 OBSERVATION_INDEX: dict[str, int] = {
     name: index for index, name in enumerate(OBSERVATION_NAMES)
@@ -84,6 +87,7 @@ class AirCombatEnv(gym.Env):
             own_backend=backend,
             target_backend="kinematic",
         )
+        self.opponent = ReactiveTargetPolicy()
         self.max_heading_delta_rad = max_heading_delta_rad
         self.max_altitude_delta_m = max_altitude_delta_m
         self.max_speed_delta_mps = max_speed_delta_mps
@@ -118,6 +122,7 @@ class AirCombatEnv(gym.Env):
                 target_backend="kinematic",
             )
         self.world.reset()
+        self.opponent.reset()
         self._last_termination_reason = None
         concepts = self.world.concepts()
         info = {
@@ -151,8 +156,12 @@ class AirCombatEnv(gym.Env):
                 380.0,
             ),
         )
+        target_target = None
+        if self.scenario.reactive_target and self.world.engagement_active:
+            target_target = self.opponent.target(self.world, self.np_random)
         step_result = self.world.step(
             target,
+            target_target=target_target,
             dt=self.scenario.decision_interval_s,
         )
         concepts = step_result.concepts
@@ -179,23 +188,33 @@ class AirCombatEnv(gym.Env):
     def reward_components(self, step_result: Any) -> dict[str, float]:
         concepts = step_result.concepts
         terms = {
-            "range": -0.05 * concepts.range_km,
-            "nose_alignment": -0.5 * (concepts.angle_off_deg / 180.0),
+            "range": 0.0,
+            "nose_alignment": 0.0,
             "energy": 0.0,
             "gun_envelope": 0.0,
             "terminal": 0.0,
         }
-        if concepts.range_km <= self.scenario.tactical.visual_range_km:
-            terms["energy"] = 0.00002 * clamp(
-                concepts.energy_advantage_m,
-                -3000.0,
-                3000.0,
-            )
-        if self.scenario.objective == "wvr_guns" and concepts.within_gun_envelope:
-            terms["gun_envelope"] = 10.0
+        if concepts.engagement_active:
+            terms["range"] = -0.05 * concepts.range_km
+            terms["nose_alignment"] = -0.5 * (concepts.angle_off_deg / 180.0)
+            if concepts.range_km <= self.scenario.tactical.visual_range_km:
+                terms["energy"] = 0.00002 * clamp(
+                    concepts.energy_advantage_m,
+                    -3000.0,
+                    3000.0,
+                )
+            if self.scenario.objective == "wvr_guns" and concepts.within_gun_envelope:
+                terms["gun_envelope"] = 10.0
         if step_result.terminal:
-            if step_result.termination_reason == "gun_envelope_reached":
+            if (
+                concepts.engagement_active
+                and step_result.termination_reason == "gun_envelope_reached"
+            ):
                 terms["terminal"] = 100.0
+            elif step_result.termination_reason == "blue_shot_down":
+                terms["terminal"] = -100.0
+            elif step_result.termination_reason == "mutual_gun_solution":
+                terms["terminal"] = -50.0
             elif step_result.termination_reason in {"own_altitude_loss", "target_altitude_loss"}:
                 terms["terminal"] = -100.0
             elif step_result.termination_reason == "timeout":
@@ -235,6 +254,8 @@ class AirCombatEnv(gym.Env):
             float(concepts.missile_inbound),
             float(concepts.within_bvr_envelope),
             float(concepts.within_gun_envelope),
+            float(concepts.enemy_gun_threat),
+            float(concepts.engagement_active),
         ]
         return np.asarray(values, dtype=np.float32)
 

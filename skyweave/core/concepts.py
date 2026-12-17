@@ -57,6 +57,8 @@ class TacticalConcepts:
     missile_inbound: bool
     within_bvr_envelope: bool
     within_gun_envelope: bool
+    enemy_gun_threat: bool
+    engagement_active: bool
     mission_status: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +103,8 @@ def extract_concepts(
     target: AircraftState,
     config: TacticalConfig,
     sensor: SensorPicture | None = None,
+    *,
+    engagement_active: bool = True,
 ) -> TacticalConcepts:
     relative = target.position_ned_m - own.position_ned_m
     range_m = float(np.linalg.norm(relative))
@@ -132,7 +136,14 @@ def extract_concepts(
         and target_aspect_deg <= 75.0
     )
     within_gun = bool(
-        range_km <= config.gun_range_km and angle_off_deg <= config.gun_angle_deg
+        engagement_active
+        and range_km <= config.gun_range_km
+        and angle_off_deg <= config.gun_angle_deg
+    )
+    enemy_gun_threat = bool(
+        engagement_active
+        and range_km <= config.gun_range_km
+        and target_aspect_deg <= config.gun_angle_deg
     )
 
     return TacticalConcepts(
@@ -156,6 +167,8 @@ def extract_concepts(
         missile_inbound=sensor.missile_inbound,
         within_bvr_envelope=within_bvr,
         within_gun_envelope=within_gun,
+        enemy_gun_threat=enemy_gun_threat,
+        engagement_active=engagement_active,
         mission_status=own.mission_status,
     )
 
