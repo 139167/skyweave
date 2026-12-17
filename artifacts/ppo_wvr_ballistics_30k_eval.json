@@ -1,0 +1,68 @@
+{
+  "experiment": "0004-energy-ballistics-fpa",
+  "checkpoint": "artifacts/ppo_wvr_ballistics_30k.pt",
+  "training_steps": 49664,
+  "selected_checkpoint_step": 30208,
+  "environment": {
+    "start": "head-on merge at 4.0-6.5 km",
+    "engagement": "active after crossing the initial line-of-sight plane",
+    "red": "randomized break turns plus pure-pursuit counter-attack",
+    "energy_model": "induced-drag speed bleed 0.2 * (n^2 - 1) m/s^2",
+    "gun_model": {
+      "inherits_shooter_velocity": true,
+      "muzzle_speed_mps": 1000.0,
+      "dispersion_mrad": 2.0,
+      "hit_radius_m": 8.0,
+      "burst_rounds": 25,
+      "total_rounds": 250,
+      "max_time_of_flight_s": 3.0
+    },
+    "action": "[heading_delta, flight_path_delta, speed_delta]",
+    "observation_dim": 30,
+    "backend": "kinematic-3dof"
+  },
+  "three_seed_100_episodes_each": {
+    "seeds": [10000, 20000, 30000],
+    "ppo_30k": {
+      "success_by_seed": [0.84, 0.92, 0.84],
+      "success_mean": 0.8667,
+      "mean_return_by_seed": [64.21, 75.37, 62.50],
+      "mean_return": 67.36,
+      "blue_shot_down_total": 1,
+      "episodes": 300
+    },
+    "rule": {
+      "success_by_seed": [0.86, 0.90, 0.91],
+      "success_mean": 0.89,
+      "mean_return_by_seed": [68.91, 75.68, 76.35],
+      "mean_return": 73.65,
+      "blue_shot_down_total": 1,
+      "episodes": 300
+    },
+    "random": {
+      "success_by_seed": [0.0, 0.01, 0.01],
+      "success_mean": 0.0067,
+      "mean_return_by_seed": [-119.55, -118.31, -120.29],
+      "mean_return": -119.38,
+      "blue_shot_down_total": 24,
+      "episodes": 300
+    }
+  },
+  "replay_episode": {
+    "seed": 10031,
+    "duration_s": 35.5,
+    "termination_reason": "gun_hit",
+    "shots": [
+      {
+        "time_s": 26.0,
+        "hit": false,
+        "miss_distance_m": 16.2
+      },
+      {
+        "time_s": 33.5,
+        "hit": true,
+        "miss_distance_m": 5.4
+      }
+    ]
+  }
+}

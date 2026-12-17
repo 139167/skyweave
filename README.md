@@ -16,6 +16,8 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 统一评测：PPO、规则专家、随机策略在同一随机场景集上的对比
 - 对头交汇后才激活交战的 WVR 场景，红方具备随机破转与反打反制
 - 3D 仿真复盘视频：透视场景、3D 轨迹、高度桩、机炮包线球、HUD 和 MP4 输出
+- 能量损耗与机炮弹道：高 G 转弯掉速，子弹继承机速、TOF/散布/有限弹药和提前量开火条件
+- 3D 控制动作：航向、航迹角和速度，蓝红双方共享同一机炮与反杀判定
 
 ## 环境
 
@@ -59,15 +61,15 @@ JSBSim 6DoF 演示：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli train \
-  --config configs/ppo_wvr_merge_red_50k_seed0.json \
-  --output runs/ppo_wvr_merge_red_50k
+  --config configs/ppo_wvr_ballistics_50k_seed0.json \
+  --output runs/ppo_wvr_ballistics_50k
 ```
 
 评测已提交的基线模型：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli eval \
-  --checkpoint artifacts/ppo_wvr_merge_red_40k.pt \
+  --checkpoint artifacts/ppo_wvr_ballistics_30k.pt \
   --episodes 100 \
   --seed 20000
 ```
@@ -77,17 +79,17 @@ JSBSim 6DoF 演示：
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_merge_red_40k.pt \
+  --checkpoint artifacts/ppo_wvr_ballistics_30k.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10020 \
+  --seed 10031 \
   --fps 20 \
-  --output artifacts/videos/wvr_ppo_merge_red_3d.mp4 \
-  --poster artifacts/videos/wvr_ppo_merge_red_3d.png
+  --output artifacts/videos/wvr_ballistics_3d.mp4 \
+  --poster artifacts/videos/wvr_ballistics_3d.png
 ```
 
-当前示例复盘：[wvr_ppo_merge_red_3d.mp4](artifacts/videos/wvr_ppo_merge_red_3d.mp4)。
+当前示例复盘：[wvr_ballistics_3d.mp4](artifacts/videos/wvr_ballistics_3d.mp4)。
 
 ## 结构
 
@@ -110,7 +112,9 @@ WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个历史实�
 
 复盘视频说明见 [docs/replay.md](docs/replay.md)，JSBSim 6DoF 初步迁移检查见 [docs/experiments/0002-6dof-transfer-check.md](docs/experiments/0002-6dof-transfer-check.md)。
 
-最新对头交汇+红方反制实验见 [docs/experiments/0003-merge-reactive-red-3d.md](docs/experiments/0003-merge-reactive-red-3d.md)：3 个种子、每种策略 300 局，PPO 成功率 97.7%，规则 93.3%；红方击落蓝方次数分别为 4 和 18。初步 6DoF 检查显示 3DoF 策略不能零样本迁移，下一步需要在 JSBSim 内重新训练并接入传感器受限观测。
+上一阶段“对头交汇+红方反制”实验见 [docs/experiments/0003-merge-reactive-red-3d.md](docs/experiments/0003-merge-reactive-red-3d.md)。
+
+最新“能量损耗+机炮弹道+FPA”实验见 [docs/experiments/0004-energy-ballistics-fpa.md](docs/experiments/0004-energy-ballistics-fpa.md)：3 个种子、每种策略 300 局，PPO 成功率 86.7%，规则 89.0%，随机策略 0.7%。由于任务更真实，PPO 已接近强规则教师但尚未超过。双方 JSBSim 6DoF 下仍为 0% 命中，下一步要在 6DoF 内重新训练并接入传感器受限观测。
 
 ## 下一阶段
 
