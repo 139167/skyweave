@@ -103,155 +103,376 @@ def _format_time(seconds: float) -> str:
     return f"{minutes:02d}:{remainder:04.1f}"
 
 
-class _MapGeometry:
+ALTITUDE_EXAGGERATION = 2.5
+
+
+def _enu_position(state: AircraftState) -> np.ndarray:
+    """Convert NED state position to render coordinates: east, north, altitude."""
+    return np.array(
+        [
+            float(state.position_ned_m[1]),
+            float(state.position_ned_m[0]),
+            float(state.altitude_m),
+        ],
+        dtype=float,
+    )
+
+
+def _enu_forward(state: AircraftState) -> np.ndarray:
+    ned = state.forward()
+    return np.array([float(ned[1]), float(ned[0]), float(-ned[2])], dtype=float)
+
+
+class _Scene3D:
+    """Perspective camera and projected tactical volume."""
+
     def __init__(self, episode: ReplayEpisode, map_rect: tuple[int, int, int, int]) -> None:
-        positions = []
+        positions: list[np.ndarray] = []
         for segment in episode.segments:
-            positions.extend(
-                [
-                    segment.start_own.position_ned_m,
-                    segment.end_own.position_ned_m,
-                    segment.start_target.position_ned_m,
-                    segment.end_target.position_ned_m,
-                ]
-            )
+            for state in (
+                segment.start_own,
+                segment.end_own,
+                segment.start_target,
+                segment.end_target,
+            ):
+                enu = _enu_position(state)
+                positions.append(
+                    np.array(
+                        [enu[0], enu[1], enu[2] * ALTITUDE_EXAGGERATION],
+                        dtype=float,
+                    )
+                )
         stack = np.stack(positions)
-        norths = stack[:, 0]
-        easts = stack[:, 1]
-        self.center_north = float((norths.min() + norths.max()) / 2.0)
-        self.center_east = float((easts.min() + easts.max()) / 2.0)
-        half_span = max(
-            float((norths.max() - norths.min()) / 2.0),
-            float((easts.max() - easts.min()) / 2.0),
-            2500.0,
-        )
-        self.half_extent = half_span * 1.25
+        min_xyz = stack.min(axis=0)
+        max_xyz = stack.max(axis=0)
+        horizontal_pad = max(700.0, 0.20 * max(max_xyz[0] - min_xyz[0], max_xyz[1] - min_xyz[1]))
+        vertical_pad = max(250.0, 0.20 * max(max_xyz[2] - min_xyz[2], 1.0))
+        min_xyz[0] -= horizontal_pad
+        max_xyz[0] += horizontal_pad
+        min_xyz[1] -= horizontal_pad
+        max_xyz[1] += horizontal_pad
+        min_xyz[2] -= vertical_pad
+        max_xyz[2] += vertical_pad
+
+        self.min_scaled = min_xyz
+        self.max_scaled = max_xyz
+        self.center = (min_xyz + max_xyz) / 2.0
+        self.radius = max(float(np.linalg.norm(max_xyz - min_xyz) / 2.0), 2500.0)
+        camera_direction = np.array([1.15, -1.55, 0.95], dtype=float)
+        camera_direction /= np.linalg.norm(camera_direction)
+        self.camera_position = self.center + camera_direction * (self.radius * 2.35)
+        self.forward = self.center - self.camera_position
+        self.forward /= np.linalg.norm(self.forward)
+        world_up = np.array([0.0, 0.0, 1.0], dtype=float)
+        self.right = np.cross(self.forward, world_up)
+        self.right /= np.linalg.norm(self.right)
+        self.up = np.cross(self.right, self.forward)
+        self.up /= np.linalg.norm(self.up)
+
         self.map_rect = map_rect
         x0, y0, x1, y1 = map_rect
         self.width = x1 - x0
         self.height = y1 - y0
         self.cx = self.width / 2.0
         self.cy = self.height / 2.0 + 8.0
-        inner_size = min(self.width, self.height) - 88.0
-        self.scale = inner_size / (2.0 * self.half_extent)
-        self.grid_step = 500.0
+        self.focal = 0.92 * min(self.width, self.height)
+        self.span_e = max_xyz[0] - min_xyz[0]
+        self.span_n = max_xyz[1] - min_xyz[1]
+        self.grid_step = 1000.0
         for step in (500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0):
             self.grid_step = step
-            if self.half_extent / step <= 6.0:
+            if max(self.span_e, self.span_n) / step <= 6.0:
                 break
 
-    def to_pixel(self, position_ned_m: np.ndarray) -> tuple[float, float]:
-        north = float(position_ned_m[0])
-        east = float(position_ned_m[1])
-        x = self.cx + (east - self.center_east) * self.scale
-        y = self.cy - (north - self.center_north) * self.scale
-        return x, y
+    def project(self, enu_m: np.ndarray) -> tuple[float, float, float] | None:
+        point = np.array(
+            [enu_m[0], enu_m[1], enu_m[2] * ALTITUDE_EXAGGERATION],
+            dtype=float,
+        )
+        relative = point - self.camera_position
+        depth = float(np.dot(relative, self.forward))
+        if depth <= 80.0:
+            return None
+        camera_x = float(np.dot(relative, self.right))
+        camera_y = float(np.dot(relative, self.up))
+        u = self.cx + self.focal * camera_x / depth
+        v = self.cy - self.focal * camera_y / depth
+        return u, v, depth
+
+    def screen_direction(self, scaled_vector: np.ndarray) -> tuple[float, float]:
+        x = float(np.dot(scaled_vector, self.right))
+        y = float(np.dot(scaled_vector, self.up))
+        norm = math.hypot(x, y)
+        if norm < 1e-6:
+            return 0.0, -1.0
+        return x / norm, -y / norm
 
 
-def _draw_aircraft(
+def _draw_segment_3d(
     draw: ImageDraw.ImageDraw,
-    x: float,
-    y: float,
-    yaw_rad: float,
+    scene: _Scene3D,
+    start_enu: np.ndarray,
+    end_enu: np.ndarray,
     color: tuple[int, int, int],
-    label: str,
+    width: int = 1,
 ) -> None:
-    forward_x = math.sin(yaw_rad)
-    forward_y = -math.cos(yaw_rad)
-    perpendicular_x = -forward_y
-    perpendicular_y = forward_x
-    tip = (x + forward_x * 17.0, y + forward_y * 17.0)
-    left = (
-        x - forward_x * 10.0 - perpendicular_x * 8.0,
-        y - forward_y * 10.0 - perpendicular_y * 8.0,
-    )
-    right = (
-        x - forward_x * 10.0 + perpendicular_x * 8.0,
-        y - forward_y * 10.0 + perpendicular_y * 8.0,
-    )
-    draw.polygon([tip, left, right], fill=color, outline=WHITE)
-    draw.line([(x, y), (x + forward_x * 28.0, y + forward_y * 28.0)], fill=color, width=1)
-    draw.text((x + 14.0, y - 20.0), label, font=_font(11, "bold"), fill=color)
+    start = scene.project(start_enu)
+    end = scene.project(end_enu)
+    if start is None or end is None:
+        return
+    draw.line([(start[0], start[1]), (end[0], end[1])], fill=color, width=width)
 
 
 def _draw_trail(
     draw: ImageDraw.ImageDraw,
-    points: list[tuple[float, float]],
+    scene: _Scene3D,
+    points_enu: list[np.ndarray],
     color: tuple[int, int, int],
     max_points: int = 180,
 ) -> None:
-    visible = points[-max_points:]
+    visible = points_enu[-max_points:]
     for index in range(1, len(visible)):
         age = index / max(len(visible), 1)
         segment_color = _blend(PANEL, color, 0.18 + 0.82 * age)
-        draw.line([visible[index - 1], visible[index]], fill=segment_color, width=2)
+        _draw_segment_3d(
+            draw,
+            scene,
+            visible[index - 1],
+            visible[index],
+            segment_color,
+            width=2,
+        )
 
 
-def _draw_map(
+def _draw_aircraft(
+    draw: ImageDraw.ImageDraw,
+    scene: _Scene3D,
+    state: AircraftState,
+    color: tuple[int, int, int],
+    label: str,
+) -> None:
+    enu = _enu_position(state)
+    projected = scene.project(enu)
+    if projected is None:
+        return
+    x, y, _ = projected
+    ahead = scene.project(enu + _enu_forward(state) * 300.0)
+    if ahead is None:
+        forward_x, forward_y = 0.0, -1.0
+    else:
+        dx = ahead[0] - x
+        dy = ahead[1] - y
+        norm = math.hypot(dx, dy)
+        if norm < 1e-6:
+            forward_x, forward_y = 0.0, -1.0
+        else:
+            forward_x, forward_y = dx / norm, dy / norm
+    perpendicular_x = -forward_y
+    perpendicular_y = forward_x
+    tip = (x + forward_x * 16.0, y + forward_y * 16.0)
+    left = (
+        x - forward_x * 10.0 - perpendicular_x * 7.0,
+        y - forward_y * 10.0 - perpendicular_y * 7.0,
+    )
+    right = (
+        x - forward_x * 10.0 + perpendicular_x * 7.0,
+        y - forward_y * 10.0 + perpendicular_y * 7.0,
+    )
+    draw.polygon([tip, left, right], fill=color, outline=WHITE)
+    draw.text(
+        (x + 14.0, y - 18.0),
+        f"{label} {state.altitude_m / 1000.0:.1f}km",
+        font=_font(11, "bold"),
+        fill=color,
+    )
+
+
+def _draw_envelope_sphere(
+    draw: ImageDraw.ImageDraw,
+    scene: _Scene3D,
+    own: AircraftState,
+    radius_m: float,
+) -> None:
+    enu = _enu_position(own)
+    ring_points: list[tuple[float, float]] = []
+    # Horizontal ring at own altitude.
+    for theta in np.linspace(0.0, 2.0 * math.pi, 49):
+        point = np.array(
+            [
+                enu[0] + radius_m * math.cos(theta),
+                enu[1] + radius_m * math.sin(theta),
+                enu[2],
+            ]
+        )
+        projected = scene.project(point)
+        if projected is not None:
+            ring_points.append((projected[0], projected[1]))
+    if len(ring_points) >= 2:
+        draw.line(ring_points, fill=BLUE, width=2)
+
+    # Two vertical cross-section rings give a 3D sphere cue.
+    for plane in (0, 1):
+        points: list[tuple[float, float]] = []
+        for theta in np.linspace(0.0, 2.0 * math.pi, 33):
+            offset_h = radius_m * math.cos(theta)
+            offset_z = radius_m * math.sin(theta)
+            if plane == 0:
+                point = np.array([enu[0] + offset_h, enu[1], enu[2] + offset_z])
+            else:
+                point = np.array([enu[0], enu[1] + offset_h, enu[2] + offset_z])
+            projected = scene.project(point)
+            if projected is not None:
+                points.append((projected[0], projected[1]))
+        if len(points) >= 2:
+            draw.line(points, fill=_blend(PANEL, BLUE, 0.55), width=1)
+
+
+def _draw_volume_grid(
+    draw: ImageDraw.ImageDraw,
+    scene: _Scene3D,
+) -> None:
+    min_x, min_y, min_z = scene.min_scaled
+    max_x, max_y, max_z = scene.max_scaled
+    floor_alt = float(min_z / ALTITUDE_EXAGGERATION)
+    top_alt = float(max_z / ALTITUDE_EXAGGERATION)
+
+    step = scene.grid_step
+    east_start = math.ceil(min_x / step) * step
+    north_start = math.ceil(min_y / step) * step
+    for east in np.arange(east_start, max_x + step * 0.5, step):
+        _draw_segment_3d(
+            draw,
+            scene,
+            np.array([east, min_y, floor_alt]),
+            np.array([east, max_y, floor_alt]),
+            GRID,
+        )
+    for north in np.arange(north_start, max_y + step * 0.5, step):
+        _draw_segment_3d(
+            draw,
+            scene,
+            np.array([min_x, north, floor_alt]),
+            np.array([max_x, north, floor_alt]),
+            GRID,
+        )
+
+    corners = [
+        (min_x, min_y),
+        (min_x, max_y),
+        (max_x, min_y),
+        (max_x, max_y),
+    ]
+    for east, north in corners:
+        _draw_segment_3d(
+            draw,
+            scene,
+            np.array([east, north, floor_alt]),
+            np.array([east, north, top_alt]),
+            BORDER,
+        )
+
+    # Altitude tick labels on one rear vertical edge.
+    label_east, label_north = min_x, max_y
+    for altitude in np.linspace(floor_alt, top_alt, 3):
+        projected = scene.project(np.array([label_east, label_north, altitude]))
+        if projected is None:
+            continue
+        x, y, _ = projected
+        draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=MUTED)
+        draw.text(
+            (x - 8, y),
+            f"{altitude / 1000.0:.1f}km",
+            font=_font(10, "mono"),
+            fill=MUTED,
+            anchor="rm",
+        )
+
+
+def _draw_aircraft_stalks(
+    draw: ImageDraw.ImageDraw,
+    scene: _Scene3D,
+    own: AircraftState,
+    target: AircraftState,
+) -> None:
+    floor_alt = float(scene.min_scaled[2] / ALTITUDE_EXAGGERATION)
+    for state, color in ((own, BLUE), (target, RED)):
+        enu = _enu_position(state)
+        ground = np.array([enu[0], enu[1], floor_alt])
+        _draw_segment_3d(draw, scene, ground, enu, _blend(PANEL, color, 0.45), width=1)
+        projected = scene.project(ground)
+        if projected is not None:
+            x, y, _ = projected
+            draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=_blend(PANEL, color, 0.55))
+
+
+def _draw_axes(
+    draw: ImageDraw.ImageDraw,
+    scene: _Scene3D,
+) -> None:
+    origin_x, origin_y = 58.0, scene.height - 58.0
+    axes = [
+        ("E", np.array([1.0, 0.0, 0.0]), GREEN),
+        ("N", np.array([0.0, 1.0, 0.0]), RED),
+        ("ALT", np.array([0.0, 0.0, ALTITUDE_EXAGGERATION]), BLUE),
+    ]
+    for label, vector, color in axes:
+        dx, dy = scene.screen_direction(vector)
+        length = 28.0
+        tip = (origin_x + dx * length, origin_y + dy * length)
+        draw.line([(origin_x, origin_y), tip], fill=color, width=2)
+        draw.text(
+            (tip[0] + dx * 7.0, tip[1] + dy * 7.0),
+            label,
+            font=_font(10, "bold"),
+            fill=color,
+            anchor="mm",
+        )
+    draw.ellipse([origin_x - 4, origin_y - 4, origin_x + 4, origin_y + 4], fill=WHITE)
+
+
+def _draw_scene_3d(
     episode: ReplayEpisode,
-    segment: ReplaySegment,
     own: AircraftState,
     target: AircraftState,
     concepts: TacticalConcepts,
-    geometry: _MapGeometry,
-    own_trail: list[tuple[float, float]],
-    target_trail: list[tuple[float, float]],
+    geometry: _Scene3D,
+    own_trail: list[np.ndarray],
+    target_trail: list[np.ndarray],
     progress: float,
     show_terminal: bool,
 ) -> Image.Image:
     image = Image.new("RGB", (geometry.width, geometry.height), PANEL)
     draw = ImageDraw.Draw(image)
 
-    # Grid
-    grid_count = int(math.ceil(geometry.half_extent / geometry.grid_step))
-    for k in range(-grid_count, grid_count + 1):
-        north = geometry.center_north + k * geometry.grid_step
-        east = geometry.center_east + k * geometry.grid_step
-        _, y = geometry.to_pixel(np.array([north, geometry.center_east, 0.0]))
-        x, _ = geometry.to_pixel(np.array([geometry.center_north, east, 0.0]))
-        if 24 <= y <= geometry.height - 24:
-            draw.line([(24, y), (geometry.width - 24, y)], fill=GRID, width=1)
-        if 24 <= x <= geometry.width - 24:
-            draw.line([(x, 24), (x, geometry.height - 24)], fill=GRID, width=1)
-
-    own_x, own_y = geometry.to_pixel(own.position_ned_m)
-    target_x, target_y = geometry.to_pixel(target.position_ned_m)
-    gun_radius = episode.tactical_config.gun_range_km * 1000.0 * geometry.scale
-    draw.ellipse(
-        [
-            own_x - gun_radius,
-            own_y - gun_radius,
-            own_x + gun_radius,
-            own_y + gun_radius,
-        ],
-        fill=(10, 34, 48),
-        outline=BLUE,
-        width=2,
+    _draw_volume_grid(draw, geometry)
+    _draw_aircraft_stalks(draw, geometry, own, target)
+    _draw_envelope_sphere(
+        draw,
+        geometry,
+        own,
+        episode.tactical_config.gun_range_km * 1000.0,
     )
-    if gun_radius > 78:
-        draw.text(
-            (own_x - gun_radius + 8, own_y + gun_radius - 20),
-            "GUN ENVELOPE",
-            font=_font(10, "bold"),
-            fill=BLUE,
-        )
+    _draw_trail(draw, geometry, own_trail, BLUE)
+    _draw_trail(draw, geometry, target_trail, RED)
+    _draw_aircraft(draw, geometry, target, RED, "RED-1")
+    _draw_aircraft(draw, geometry, own, BLUE, "BLUE-1")
+    _draw_axes(draw, geometry)
 
-    _draw_trail(draw, own_trail, BLUE)
-    _draw_trail(draw, target_trail, RED)
-    _draw_aircraft(draw, target_x, target_y, target.yaw_rad, RED, "RED-1")
-    _draw_aircraft(draw, own_x, own_y, own.yaw_rad, BLUE, "BLUE-1")
-
-    # Compass and map labels
-    draw.text((18, 14), "TACTICAL MAP  ·  N ↑", font=_font(12, "bold"), fill=MUTED)
+    draw.text(
+        (18, 14),
+        f"TACTICAL 3D VIEW  ·  ALT ×{ALTITUDE_EXAGGERATION:.1f}",
+        font=_font(12, "bold"),
+        fill=MUTED,
+    )
+    phase_label = "ENGAGED" if concepts.engagement_active else "HEAD-ON MERGE"
     draw.text(
         (geometry.width - 18, 14),
-        f"{geometry.half_extent / 1000.0:.1f} km radius",
-        font=_font(11),
-        fill=MUTED,
+        phase_label,
+        font=_font(11, "bold"),
+        fill=GREEN if concepts.engagement_active else YELLOW,
         anchor="ra",
     )
 
-    # Timeline
     bar_x0, bar_x1, bar_y = 26, geometry.width - 26, geometry.height - 22
     draw.rounded_rectangle(
         [bar_x0, bar_y - 3, bar_x1, bar_y + 3],
@@ -269,11 +490,16 @@ def _draw_map(
     if show_terminal and episode.termination_reason:
         labels = {
             "gun_envelope_reached": ("GUN ENVELOPE REACHED", GREEN),
+            "blue_shot_down": ("BLUE SHOT DOWN", RED),
+            "mutual_gun_solution": ("MUTUAL GUN SOLUTION", YELLOW),
             "timeout": ("EPISODE TIMEOUT", YELLOW),
             "own_altitude_loss": ("OWN AIRCRAFT LOST", RED),
             "target_altitude_loss": ("TARGET ALTITUDE LOSS", YELLOW),
         }
-        label, color = labels.get(episode.termination_reason, (episode.termination_reason.upper(), YELLOW))
+        label, color = labels.get(
+            episode.termination_reason,
+            (episode.termination_reason.upper(), YELLOW),
+        )
         box_w = draw.textlength(label, font=_font(18, "bold")) + 44
         box_x0 = (geometry.width - box_w) / 2.0
         draw.rounded_rectangle(
@@ -290,7 +516,6 @@ def _draw_map(
             fill=color,
             anchor="mm",
         )
-
     return image
 
 
@@ -322,7 +547,7 @@ def _draw_hud(
     width = x1 - x0
 
     # Mission card
-    _draw_card(draw, (x0, 88, x1, 198), "MISSION")
+    _draw_card(draw, (x0, 88, x1, 208), "MISSION")
     draw.text((x0 + 14, 112), f"T+ {_format_time(time_s)}", font=_font(26, "mono"), fill=TEXT)
     policy_badge = episode.policy_name.upper()
     badge_width = draw.textlength(policy_badge, font=_font(11, "bold")) + 20
@@ -340,41 +565,57 @@ def _draw_hud(
         fill=BLUE,
         anchor="mm",
     )
+    phase_label = "ENGAGED" if concepts.engagement_active else "HEAD-ON MERGE"
+    draw.text(
+        (x0 + 14, 156),
+        f"PHASE  {phase_label}",
+        font=_font(12, "bold"),
+        fill=GREEN if concepts.engagement_active else YELLOW,
+    )
     backend_label = episode.backend.upper()
     draw.text(
-        (x0 + 14, 158),
+        (x0 + 14, 176),
         f"BACKEND  {backend_label}",
-        font=_font(12, "mono"),
+        font=_font(11, "mono"),
         fill=TEXT,
     )
     draw.text(
-        (x0 + 14, 176),
+        (x0 + 14, 190),
         f"SCENARIO  {episode.scenario_name}",
-        font=_font(11),
+        font=_font(10),
         fill=MUTED,
     )
 
     # Concepts card
-    y0, y1 = 210, 400
+    y0, y1 = 218, 408
     _draw_card(draw, (x0, y0, x1, y1), "TACTICAL CONCEPTS")
     rows = [
         ("RANGE", f"{concepts.range_km:5.2f} km", "ANGLE-OFF", f"{concepts.angle_off_deg:5.1f}°"),
         ("ASPECT", f"{concepts.target_aspect_deg:5.1f}°", "CLOSURE", f"{concepts.closure_mps:+6.0f} m/s"),
         ("ENERGY ADV", f"{concepts.energy_advantage_m:+6.0f} m", "FUEL", f"{concepts.fuel_fraction * 100:5.1f}%"),
-        ("BVR ENV", "YES" if concepts.within_bvr_envelope else "NO", "GUN ENV", "YES" if concepts.within_gun_envelope else "NO"),
+        ("GUN ENV", "YES" if concepts.within_gun_envelope else "NO", "ENEMY GUN", "YES" if concepts.enemy_gun_threat else "NO"),
     ]
-    row_y = y0 + 42
+    row_y = y0 + 38
     for left_label, left_value, right_label, right_value in rows:
         draw.text((x0 + 14, row_y), left_label, font=_font(11, "bold"), fill=MUTED)
-        draw.text((x0 + 14, row_y + 16), left_value, font=_font(16, "mono"), fill=TEXT)
+        left_color = (
+            GREEN
+            if left_label == "GUN ENV" and concepts.within_gun_envelope
+            else TEXT
+        )
+        draw.text((x0 + 14, row_y + 16), left_value, font=_font(16, "mono"), fill=left_color)
         rx = x0 + width * 0.52
         draw.text((rx, row_y), right_label, font=_font(11, "bold"), fill=MUTED)
-        value_color = GREEN if (right_label == "GUN ENV" and concepts.within_gun_envelope) else TEXT
+        value_color = (
+            RED
+            if right_label == "ENEMY GUN" and concepts.enemy_gun_threat
+            else TEXT
+        )
         draw.text((rx, row_y + 16), right_value, font=_font(16, "mono"), fill=value_color)
-        row_y += 34
+        row_y += 33
 
     # Aircraft card
-    y0, y1 = 412, 540
+    y0, y1 = 418, 550
     _draw_card(draw, (x0, y0, x1, y1), "AIRCRAFT")
     draw.text((x0 + 14, y0 + 40), "BLUE-1", font=_font(12, "bold"), fill=BLUE)
     draw.text(
@@ -392,7 +633,7 @@ def _draw_hud(
     )
 
     # Decision card
-    y0, y1 = 552, 688
+    y0, y1 = 560, 688
     _draw_card(draw, (x0, y0, x1, y1), "DECISION BASIS")
     target = segment.flight_target
     action_line = (
@@ -461,21 +702,26 @@ def _render_frame(
     progress: float,
     width: int,
     height: int,
-    geometry: _MapGeometry,
-    own_trail: list[tuple[float, float]],
-    target_trail: list[tuple[float, float]],
+    geometry: _Scene3D,
+    own_trail: list[np.ndarray],
+    target_trail: list[np.ndarray],
     show_terminal: bool,
 ) -> Image.Image:
     own = _interpolate_state(segment.start_own, segment.end_own, u)
     target = _interpolate_state(segment.start_target, segment.end_target, u)
-    concepts = extract_concepts(own, target, episode.tactical_config)
+    engagement_active = bool(segment.end_concepts.get("engagement_active", True))
+    concepts = extract_concepts(
+        own,
+        target,
+        episode.tactical_config,
+        engagement_active=engagement_active,
+    )
     time_s = segment.start_time_s + (segment.end_time_s - segment.start_time_s) * u
 
     canvas = Image.new("RGB", (width, height), BG)
     _draw_header(canvas, episode)
-    map_image = _draw_map(
+    map_image = _draw_scene_3d(
         episode,
-        segment,
         own,
         target,
         concepts,
@@ -526,7 +772,7 @@ def render_replay(
         Path(poster_path).parent.mkdir(parents=True, exist_ok=True)
 
     map_rect = (32, 88, 760, 688)
-    geometry = _MapGeometry(episode, map_rect)
+    geometry = _Scene3D(episode, map_rect)
     hold_frames = max(1, int(round(hold_seconds * fps)))
     frames_per_segment = [
         max(1, int(round((segment.end_time_s - segment.start_time_s) * fps)))
@@ -575,8 +821,8 @@ def render_replay(
     )
     assert process.stdin is not None
 
-    own_trail: list[tuple[float, float]] = []
-    target_trail: list[tuple[float, float]] = []
+    own_trail: list[np.ndarray] = []
+    target_trail: list[np.ndarray] = []
     total_duration = episode.segments[-1].end_time_s
     frame_index = 0
     poster_saved = False
@@ -588,8 +834,8 @@ def render_replay(
                 u = sub_index / frame_count
                 own = _interpolate_state(segment.start_own, segment.end_own, u)
                 target = _interpolate_state(segment.start_target, segment.end_target, u)
-                own_trail.append(geometry.to_pixel(own.position_ned_m))
-                target_trail.append(geometry.to_pixel(target.position_ned_m))
+                own_trail.append(_enu_position(own))
+                target_trail.append(_enu_position(target))
                 time_s = segment.start_time_s + (segment.end_time_s - segment.start_time_s) * u
                 progress = time_s / max(total_duration, 1e-6)
                 is_final_segment = segment_index == len(episode.segments) - 1
