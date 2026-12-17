@@ -48,6 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--eval-episodes", type=int, default=10)
     train.add_argument("--bc-steps", type=int, default=16384)
     train.add_argument("--bc-epochs", type=int, default=120)
+    train.add_argument("--dagger-rounds", type=int, default=2)
+    train.add_argument("--dagger-steps", type=int, default=8192)
+    train.add_argument("--dagger-epochs", type=int, default=40)
     train.add_argument(
         "--no-bc",
         action="store_true",
@@ -122,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
                 eval_episodes=args.eval_episodes,
                 bc_steps=0 if args.no_bc else args.bc_steps,
                 bc_epochs=args.bc_epochs,
+                dagger_rounds=args.dagger_rounds,
+                dagger_steps=args.dagger_steps,
+                dagger_epochs=args.dagger_epochs,
             )
 
         def report(row: dict) -> None:

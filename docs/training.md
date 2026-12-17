@@ -93,6 +93,7 @@
 
 - 算法：PPO-Clip + GAE，on-policy。
 - 预热：先从可解释的 `WVR` 规则专家采集 16384 步状态-动作对，对 actor 做行为克隆，再由 PPO 微调；无预热运行通过 `--no-bc` 保留作消融。
+- DAgger：默认 2 轮，每轮用当前策略采样 8192 步并在访问状态上查询规则专家，累计数据重训 actor 40 epochs，用于覆盖策略自身的偏离状态。
 - 策略网络：独立 actor/critic MLP，默认 `128 x 128`；actor 使用 tanh 高斯，critic 输出状态价值。
 - 并行采样：多个独立 `AirCombatEnv`，手动维护每环境 episode 重置和 bootstrap。
 - 训练参数默认值：
@@ -108,6 +109,7 @@
   - `vf_coef = 0.5`
   - `max_grad_norm = 0.5`
   - `bc_steps = 16384`，`bc_epochs = 120`，`bc_batch_size = 128`，`bc_learning_rate = 1e-3`
+  - `dagger_rounds = 2`，`dagger_steps = 8192`，`dagger_epochs = 40`
   - `critic_warmup_iterations = 5`：前 5 轮只训练 critic，稳定价值估计后再更新 actor
   - `behavior_coef = 0.5`：PPO 更新时对冻结的行为克隆教师 actor 做动作 MSE 正则，防止高精度机炮瞄准被探索噪声破坏
   - 初始策略标准差 `log_std = -2.5`（σ≈0.08），适配需要精细瞄准的机炮任务
@@ -143,9 +145,13 @@ runs/<experiment>/
   metrics.jsonl
   summary.json
   checkpoints/
+    post_bc.pt
+    best.pt
     checkpoint_<steps>.pt
     latest.pt
 ```
+
+`post_bc.pt` 是 DAgger 结束时的纯模仿策略；`best.pt` 是按验证集成功率/回报自动维护的最佳 checkpoint。
 
 实验结论单独记录在 `docs/experiments/`，避免只保留曲线而丢失上下文。
 

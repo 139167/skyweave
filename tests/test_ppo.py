@@ -74,12 +74,17 @@ def test_ppo_training_smoke_and_checkpoint_roundtrip(tmp_path: Path) -> None:
         bc_steps=16,
         bc_epochs=1,
         bc_batch_size=8,
+        dagger_rounds=1,
+        dagger_steps=8,
+        dagger_epochs=1,
         critic_warmup_iterations=0,
     )
     result = train_ppo(config, tmp_path)
 
     assert result.env_steps == 16
     assert Path(result.checkpoint_path).exists()
+    assert (tmp_path / "checkpoints" / "post_bc.pt").exists()
+    assert (tmp_path / "checkpoints" / "best.pt").exists()
     assert (tmp_path / "config.json").exists()
     assert (tmp_path / "summary.json").exists()
     metrics = (tmp_path / "metrics.jsonl").read_text(encoding="utf-8").strip().splitlines()

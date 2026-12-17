@@ -49,6 +49,9 @@ class PPOConfig:
     bc_epochs: int = 120
     bc_batch_size: int = 128
     bc_learning_rate: float = 1e-3
+    dagger_rounds: int = 2
+    dagger_steps: int = 8_192
+    dagger_epochs: int = 40
     critic_warmup_iterations: int = 5
     behavior_coef: float = 0.5
 
@@ -406,6 +409,8 @@ def _behavior_clone_actor(
     actions: np.ndarray,
     config: PPOConfig,
     device: torch.device,
+    *,
+    epochs: int | None = None,
 ) -> float:
     observation_tensor = torch.as_tensor(observations, dtype=torch.float32, device=device)
     # Invert tanh first so saturated expert actions still provide a useful gradient.
@@ -419,7 +424,7 @@ def _behavior_clone_actor(
     dataset_size = observation_tensor.shape[0]
     batch_size = min(config.bc_batch_size, dataset_size)
     final_loss = 0.0
-    for _ in range(config.bc_epochs):
+    for _ in range(epochs if epochs is not None else config.bc_epochs):
         permutation = torch.randperm(dataset_size, device=device)
         losses: list[float] = []
         for start in range(0, dataset_size, batch_size):
@@ -432,6 +437,50 @@ def _behavior_clone_actor(
             losses.append(float(loss.item()))
         final_loss = float(np.mean(losses))
     return final_loss
+
+
+def _collect_dagger_dataset(
+    scenario: Scenario,
+    config: PPOConfig,
+    policy: ActorCritic,
+    device: torch.device,
+    *,
+    seed: int,
+    steps: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    env = AirCombatEnv(
+        scenario,
+        backend=config.backend,
+        randomize=config.randomize,
+    )
+    observation, _ = env.reset(seed=seed)
+    observations: list[np.ndarray] = []
+    actions: list[np.ndarray] = []
+    for _ in range(steps):
+        with torch.no_grad():
+            learner_action = (
+                policy.act(
+                    torch.as_tensor(
+                        observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                    deterministic=False,
+                )[0]
+                .cpu()
+                .numpy()
+            )
+        expert_action = rule_action(env, observation)
+        observations.append(observation.copy())
+        actions.append(expert_action.copy())
+        observation, _, terminated, truncated, _ = env.step(learner_action)
+        if terminated or truncated:
+            observation, _ = env.reset()
+    env.close()
+    return (
+        np.stack(observations).astype(np.float32),
+        np.stack(actions).astype(np.float32),
+    )
 
 
 def train_ppo(
@@ -476,6 +525,9 @@ def train_ppo(
 
     pre_train_eval: dict[str, Any] | None = None
     bc_loss: float | None = None
+    dagger_loss: float | None = None
+    dagger_dataset_size = 0
+    bc_completed = False
     reference_actor: nn.Module | None = None
     if config.bc_steps > 0 and config.bc_epochs > 0:
         bc_observations, bc_actions = _collect_expert_dataset(scenario, config)
@@ -486,6 +538,36 @@ def train_ppo(
             config,
             device,
         )
+        aggregated_observations = bc_observations
+        aggregated_actions = bc_actions
+        for round_index in range(config.dagger_rounds):
+            if config.dagger_steps <= 0 or config.dagger_epochs <= 0:
+                break
+            dagger_observations, dagger_actions = _collect_dagger_dataset(
+                scenario,
+                config,
+                policy,
+                device,
+                seed=config.seed + 60_000 + round_index,
+                steps=config.dagger_steps,
+            )
+            aggregated_observations = np.concatenate(
+                [aggregated_observations, dagger_observations],
+                axis=0,
+            )
+            aggregated_actions = np.concatenate(
+                [aggregated_actions, dagger_actions],
+                axis=0,
+            )
+            dagger_loss = _behavior_clone_actor(
+                policy,
+                aggregated_observations,
+                aggregated_actions,
+                config,
+                device,
+                epochs=config.dagger_epochs,
+            )
+        dagger_dataset_size = int(aggregated_observations.shape[0])
         pre_train_eval = evaluate_policy(
             policy,
             scenario,
@@ -498,6 +580,7 @@ def train_ppo(
         reference_actor.eval()
         for parameter in reference_actor.parameters():
             parameter.requires_grad_(False)
+        bc_completed = True
 
     config_payload = asdict(config)
     config_payload["observation_names"] = list(OBSERVATION_NAMES)
@@ -510,10 +593,20 @@ def train_ppo(
 
     history: list[dict[str, Any]] = []
     latest_eval: dict[str, Any] | None = None
+    best_eval_success = -1.0
+    best_eval_return = float("-inf")
+    best_env_steps: int | None = None
+    best_checkpoint: Path | None = None
     metadata = {
         "config": asdict(config),
         "observation_names": list(OBSERVATION_NAMES),
     }
+    if bc_completed:
+        save_policy_checkpoint(
+            checkpoint_dir / "post_bc.pt",
+            policy,
+            {**metadata, "stage": "post_bc"},
+        )
 
     for iteration in range(1, iterations + 1):
         batch, current_observations, stats = _collect_rollout(
@@ -556,6 +649,19 @@ def train_ppo(
                 seed=config.seed + 10_000,
             )
             row["eval"] = latest_eval
+            if latest_eval["success_rate"] > best_eval_success or (
+                latest_eval["success_rate"] == best_eval_success
+                and latest_eval["mean_return"] > best_eval_return
+            ):
+                best_eval_success = latest_eval["success_rate"]
+                best_eval_return = latest_eval["mean_return"]
+                best_env_steps = env_steps
+                best_checkpoint = checkpoint_dir / "best.pt"
+                save_policy_checkpoint(
+                    best_checkpoint,
+                    policy,
+                    {**metadata, "env_steps": env_steps, "stage": "best_eval"},
+                )
 
         history.append(row)
         with metrics_path.open("a", encoding="utf-8") as handle:
@@ -583,7 +689,15 @@ def train_ppo(
         "env_steps": iterations * batch_size,
         "checkpoint": str(final_checkpoint),
         "bc_loss": bc_loss,
+        "dagger_loss": dagger_loss,
+        "dagger_dataset_size": dagger_dataset_size,
         "pre_train_eval": pre_train_eval,
+        "best_checkpoint": str(best_checkpoint) if best_checkpoint is not None else None,
+        "best_eval": {
+            "success_rate": best_eval_success if best_eval_success >= 0.0 else None,
+            "mean_return": best_eval_return if best_eval_success >= 0.0 else None,
+            "env_steps": best_env_steps,
+        },
         "last_metrics": history[-1] if history else None,
     }
     (output_path / "summary.json").write_text(
