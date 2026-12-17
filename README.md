@@ -14,7 +14,8 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - JSONL 决策日志与 1v1 `Gymnasium` 环境接口
 - 可复现的 WVR 机炮 PPO 训练：规则行为克隆预热、critic 预热、规则动作正则、checkpoint 与指标日志
 - 统一评测：PPO、规则专家、随机策略在同一随机场景集上的对比
-- 仿真复盘视频：真实状态记录、战术地图/HUD、决策依据和 MP4 输出
+- 对头交汇后才激活交战的 WVR 场景，红方具备随机破转与反打反制
+- 3D 仿真复盘视频：透视场景、3D 轨迹、高度桩、机炮包线球、HUD 和 MP4 输出
 
 ## 环境
 
@@ -58,17 +59,17 @@ JSBSim 6DoF 演示：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli train \
-  --config configs/ppo_wvr_100k_seed0.json \
-  --output runs/ppo_wvr_100k_seed0
+  --config configs/ppo_wvr_merge_red_50k_seed0.json \
+  --output runs/ppo_wvr_merge_red_50k
 ```
 
 评测已提交的基线模型：
 
 ```bash
 ./.venv/bin/python -m skyweave.cli eval \
-  --checkpoint artifacts/ppo_wvr_100k_seed0.pt \
+  --checkpoint artifacts/ppo_wvr_merge_red_40k.pt \
   --episodes 100 \
-  --seed 10000
+  --seed 20000
 ```
 
 生成真实对局的复盘视频：
@@ -76,17 +77,17 @@ JSBSim 6DoF 演示：
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_100k_seed0.pt \
+  --checkpoint artifacts/ppo_wvr_merge_red_40k.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10004 \
+  --seed 10020 \
   --fps 20 \
-  --output artifacts/videos/wvr_ppo_seed10004.mp4 \
-  --poster artifacts/videos/wvr_ppo_seed10004.png
+  --output artifacts/videos/wvr_ppo_merge_red_3d.mp4 \
+  --poster artifacts/videos/wvr_ppo_merge_red_3d.png
 ```
 
-当前示例复盘：[wvr_ppo_seed10004.mp4](artifacts/videos/wvr_ppo_seed10004.mp4)。
+当前示例复盘：[wvr_ppo_merge_red_3d.mp4](artifacts/videos/wvr_ppo_merge_red_3d.mp4)。
 
 ## 结构
 
@@ -105,11 +106,11 @@ tests/
 
 更完整的分层、可解释性和训练路线见 [docs/architecture.md](docs/architecture.md)。
 
-WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个实验结果见 [docs/experiments/0001-wvr-ppo.md](docs/experiments/0001-wvr-ppo.md)。
+WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个历史实验见 [docs/experiments/0001-wvr-ppo.md](docs/experiments/0001-wvr-ppo.md)。
 
 复盘视频说明见 [docs/replay.md](docs/replay.md)，JSBSim 6DoF 初步迁移检查见 [docs/experiments/0002-6dof-transfer-check.md](docs/experiments/0002-6dof-transfer-check.md)。
 
-当前 3DoF 500 局聚合结果：PPO 成功率 41.6%±1.6%，规则专家 37.8%±2.1%，随机策略约 3–4%。初步 6DoF 检查显示 3DoF 策略不能零样本迁移，下一步需要在 JSBSim 内重新训练并接入传感器受限观测。
+最新对头交汇+红方反制实验见 [docs/experiments/0003-merge-reactive-red-3d.md](docs/experiments/0003-merge-reactive-red-3d.md)：3 个种子、每种策略 300 局，PPO 成功率 97.7%，规则 93.3%；红方击落蓝方次数分别为 4 和 18。初步 6DoF 检查显示 3DoF 策略不能零样本迁移，下一步需要在 JSBSim 内重新训练并接入传感器受限观测。
 
 ## 下一阶段
 

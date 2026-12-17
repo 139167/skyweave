@@ -1,0 +1,53 @@
+{
+  "experiment": "0003-wvr-merge-reactive-red",
+  "checkpoint": "artifacts/ppo_wvr_merge_red_40k.pt",
+  "training_steps": 49664,
+  "selected_checkpoint_step": 40448,
+  "environment": {
+    "start": "head-on merge at 4.0-6.5 km",
+    "engagement": "active only after crossing the initial line-of-sight plane",
+    "red": "randomized break turns plus pure-pursuit counter-attack",
+    "gun_envelope": "range <= 1.5 km and angle-off <= 10 deg",
+    "enemy_gun_solution": "terminates as blue_shot_down",
+    "backend": "kinematic-3dof",
+    "observation_dim": 27
+  },
+  "held_out_seed_20000_100_episodes": {
+    "ppo": {
+      "success_rate": 0.97,
+      "mean_return": 96.62,
+      "termination_counts": {
+        "gun_envelope_reached": 97,
+        "blue_shot_down": 1,
+        "mutual_gun_solution": 1,
+        "timeout": 1
+      }
+    },
+    "rule": {
+      "success_rate": 0.94,
+      "mean_return": 87.84,
+      "termination_counts": {
+        "gun_envelope_reached": 94,
+        "blue_shot_down": 6
+      }
+    },
+    "random": {
+      "success_rate": 0.0,
+      "mean_return": -145.15,
+      "termination_counts": {
+        "timeout": 68,
+        "blue_shot_down": 32
+      }
+    }
+  },
+  "three_seed_context_100_episodes_each": {
+    "seeds": [10000, 20000, 30000],
+    "ppo_success_by_seed": [1.0, 0.97, 0.96],
+    "rule_success_by_seed": [0.96, 0.94, 0.90],
+    "ppo_success_mean": 0.9767,
+    "rule_success_mean": 0.9333,
+    "ppo_blue_shot_down_total": 4,
+    "rule_blue_shot_down_total": 18,
+    "episodes_per_policy": 300
+  }
+}

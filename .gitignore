@@ -9,4 +9,5 @@ dist/
 runs/
 *.acmi
 .DS_Store
+.vscode/
 
