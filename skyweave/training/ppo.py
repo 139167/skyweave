@@ -1,0 +1,765 @@
+"""Minimal, auditable PPO trainer and evaluator for Skyweave."""
+
+from __future__ import annotations
+
+import json
+import random
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+import torch
+from torch import nn
+
+from ..core.gym_env import (
+    DEFAULT_MAX_ALTITUDE_DELTA_M,
+    DEFAULT_MAX_HEADING_DELTA_RAD,
+    OBSERVATION_INDEX,
+    OBSERVATION_NAMES,
+    AirCombatEnv,
+)
+from ..core.geometry import wrap_angle
+from ..core.router import RuleBasedRouter
+from ..core.simulation import SCENARIOS, Scenario
+from ..core.skills import SkillLibrary
+from .policy import ActorCritic, save_policy_checkpoint
+
+
+@dataclass(frozen=True)
+class PPOConfig:
+    total_steps: int = 20_000
+    num_envs: int = 8
+    rollout_steps: int = 64
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    learning_rate: float = 1e-4
+    ent_coef: float = 0.0005
+    vf_coef: float = 0.5
+    max_grad_norm: float = 0.5
+    epochs: int = 4
+    minibatch_size: int = 256
+    hidden_sizes: tuple[int, ...] = (128, 128)
+    seed: int = 0
+    backend: str = "kinematic"
+    randomize: bool = True
+    eval_interval: int = 5_000
+    eval_episodes: int = 10
+    save_interval: int = 10_000
+    device: str = "cpu"
+    target_kl: float | None = None
+    bc_steps: int = 8_192
+    bc_epochs: int = 30
+    bc_batch_size: int = 128
+    bc_learning_rate: float = 1e-3
+    critic_warmup_iterations: int = 5
+    behavior_coef: float = 0.2
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> "PPOConfig":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data.pop("observation_names", None)
+        if "hidden_sizes" in data:
+            data["hidden_sizes"] = tuple(int(value) for value in data["hidden_sizes"])
+        return cls(**data)
+
+
+@dataclass
+class RolloutBatch:
+    observations: np.ndarray
+    raw_actions: np.ndarray
+    log_probs: np.ndarray
+    values: np.ndarray
+    rewards: np.ndarray
+    dones: np.ndarray
+    advantages: np.ndarray
+    returns: np.ndarray
+
+
+@dataclass
+class TrainResult:
+    history: list[dict[str, Any]]
+    checkpoint_path: str
+    pre_train_eval: dict[str, Any] | None
+    final_eval: dict[str, Any] | None
+    env_steps: int
+
+
+def set_global_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def compute_gae(
+    rewards: np.ndarray,
+    values: np.ndarray,
+    dones: np.ndarray,
+    last_values: np.ndarray,
+    gamma: float,
+    gae_lambda: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute Generalized Advantage Estimation over [time, env] arrays."""
+    rewards = np.asarray(rewards, dtype=np.float64)
+    values = np.asarray(values, dtype=np.float64)
+    dones = np.asarray(dones, dtype=np.float64)
+    last_values = np.asarray(last_values, dtype=np.float64)
+    steps, num_envs = rewards.shape
+    advantages = np.zeros_like(rewards)
+    running_advantage = np.zeros(num_envs, dtype=np.float64)
+
+    for t in reversed(range(steps)):
+        next_values = last_values if t == steps - 1 else values[t + 1]
+        nonterminal = 1.0 - dones[t]
+        delta = rewards[t] + gamma * next_values * nonterminal - values[t]
+        running_advantage = (
+            delta + gamma * gae_lambda * nonterminal * running_advantage
+        )
+        advantages[t] = running_advantage
+    returns = advantages + values
+    return advantages, returns
+
+
+def _collect_rollout(
+    envs: list[AirCombatEnv],
+    current_observations: np.ndarray,
+    policy: ActorCritic,
+    config: PPOConfig,
+    device: torch.device,
+) -> tuple[RolloutBatch, np.ndarray, dict[str, float]]:
+    num_envs = len(envs)
+    steps = config.rollout_steps
+    observation_dim = current_observations.shape[1]
+    action_dim = envs[0].action_space.shape[0]
+
+    observations = np.zeros((steps, num_envs, observation_dim), dtype=np.float32)
+    raw_actions = np.zeros((steps, num_envs, action_dim), dtype=np.float32)
+    log_probs = np.zeros((steps, num_envs), dtype=np.float32)
+    values = np.zeros((steps, num_envs), dtype=np.float32)
+    rewards = np.zeros((steps, num_envs), dtype=np.float32)
+    dones = np.zeros((steps, num_envs), dtype=np.float32)
+
+    episode_returns = np.zeros(num_envs, dtype=np.float64)
+    episode_lengths = np.zeros(num_envs, dtype=np.int64)
+    completed_returns: list[float] = []
+    completed_lengths: list[int] = []
+    completed_success: list[float] = []
+
+    for t in range(steps):
+        observations[t] = current_observations
+        observation_tensor = torch.as_tensor(
+            current_observations,
+            dtype=torch.float32,
+            device=device,
+        )
+        with torch.no_grad():
+            env_action, raw_action, log_prob, _, value = policy.act(observation_tensor)
+        env_actions_np = env_action.cpu().numpy()
+        raw_actions[t] = raw_action.cpu().numpy()
+        log_probs[t] = log_prob.cpu().numpy()
+        values[t] = value.cpu().numpy()
+
+        next_observations = np.empty_like(current_observations)
+        for env_index, env in enumerate(envs):
+            obs_i, reward, terminated, truncated, info = env.step(env_actions_np[env_index])
+            done = terminated or truncated
+            rewards[t, env_index] = float(reward)
+            dones[t, env_index] = float(done)
+            episode_returns[env_index] += float(reward)
+            episode_lengths[env_index] += 1
+            if done:
+                completed_returns.append(float(episode_returns[env_index]))
+                completed_lengths.append(int(episode_lengths[env_index]))
+                completed_success.append(
+                    float(info.get("termination_reason") == "gun_envelope_reached")
+                )
+                obs_i, _ = env.reset()
+                episode_returns[env_index] = 0.0
+                episode_lengths[env_index] = 0
+            next_observations[env_index] = obs_i
+        current_observations = next_observations
+
+    with torch.no_grad():
+        last_values = (
+            policy.value(
+                torch.as_tensor(
+                    current_observations,
+                    dtype=torch.float32,
+                    device=device,
+                )
+            )
+            .cpu()
+            .numpy()
+        )
+    advantages, returns = compute_gae(
+        rewards,
+        values,
+        dones,
+        last_values,
+        config.gamma,
+        config.gae_lambda,
+    )
+    stats = {
+        "mean_episode_return": (
+            float(np.mean(completed_returns))
+            if completed_returns
+            else float(np.mean(episode_returns))
+        ),
+        "mean_episode_length": (
+            float(np.mean(completed_lengths))
+            if completed_lengths
+            else float(np.mean(episode_lengths))
+        ),
+        "success_rate": (
+            float(np.mean(completed_success)) if completed_success else 0.0
+        ),
+        "completed_episodes": float(len(completed_returns)),
+        "mean_step_reward": float(np.mean(rewards)),
+    }
+    return (
+        RolloutBatch(
+            observations=observations,
+            raw_actions=raw_actions,
+            log_probs=log_probs,
+            values=values,
+            rewards=rewards,
+            dones=dones,
+            advantages=advantages,
+            returns=returns,
+        ),
+        current_observations,
+        stats,
+    )
+
+
+def _ppo_update(
+    policy: ActorCritic,
+    optimizer: torch.optim.Optimizer,
+    batch: RolloutBatch,
+    config: PPOConfig,
+    device: torch.device,
+    *,
+    train_actor: bool = True,
+) -> dict[str, float]:
+    steps, num_envs, observation_dim = batch.observations.shape
+    action_dim = batch.raw_actions.shape[-1]
+    total_batch = steps * num_envs
+
+    observations = torch.as_tensor(
+        batch.observations.reshape(total_batch, observation_dim),
+        dtype=torch.float32,
+        device=device,
+    )
+    raw_actions = torch.as_tensor(
+        batch.raw_actions.reshape(total_batch, action_dim),
+        dtype=torch.float32,
+        device=device,
+    )
+    old_log_probs = torch.as_tensor(
+        batch.log_probs.reshape(total_batch),
+        dtype=torch.float32,
+        device=device,
+    )
+    advantages = torch.as_tensor(
+        batch.advantages.reshape(total_batch),
+        dtype=torch.float32,
+        device=device,
+    )
+    returns = torch.as_tensor(
+        batch.returns.reshape(total_batch),
+        dtype=torch.float32,
+        device=device,
+    )
+    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+
+    policy_losses: list[float] = []
+    value_losses: list[float] = []
+    entropies: list[float] = []
+    approximate_kls: list[float] = []
+    clip_fractions: list[float] = []
+    behavior_losses: list[float] = []
+    stopped_early = False
+    minibatch_size = min(config.minibatch_size, total_batch)
+
+    for _ in range(config.epochs):
+        permutation = torch.randperm(total_batch, device=device)
+        for start in range(0, total_batch, minibatch_size):
+            indices = permutation[start : start + minibatch_size]
+            new_log_probs, entropy, new_values = policy.evaluate_actions(
+                observations[indices],
+                raw_actions[indices],
+            )
+            value_loss = 0.5 * (returns[indices] - new_values).pow(2).mean()
+            if train_actor:
+                log_ratio = new_log_probs - old_log_probs[indices]
+                ratio = log_ratio.exp()
+                surrogate_1 = ratio * advantages[indices]
+                surrogate_2 = (
+                    torch.clamp(ratio, 1.0 - config.clip_ratio, 1.0 + config.clip_ratio)
+                    * advantages[indices]
+                )
+                policy_loss = -torch.min(surrogate_1, surrogate_2).mean()
+                entropy_mean = entropy.mean()
+                expert_action = _expert_action_from_observation(observations[indices])
+                predicted_mean = torch.tanh(policy.actor(observations[indices]))
+                behavior_loss = torch.nn.functional.mse_loss(
+                    predicted_mean,
+                    expert_action,
+                )
+                loss = (
+                    policy_loss
+                    + config.vf_coef * value_loss
+                    - config.ent_coef * entropy_mean
+                    + config.behavior_coef * behavior_loss
+                )
+            else:
+                log_ratio = torch.zeros_like(new_log_probs)
+                ratio = torch.ones_like(new_log_probs)
+                policy_loss = torch.zeros((), device=device)
+                entropy_mean = torch.zeros((), device=device)
+                behavior_loss = torch.zeros((), device=device)
+                loss = config.vf_coef * value_loss
+
+            optimizer.zero_grad()
+            loss.backward()
+            # Clip actor and critic separately. Large critic targets otherwise
+            # dominate a shared gradient norm and starve the policy update.
+            if train_actor:
+                nn.utils.clip_grad_norm_(
+                    list(policy.actor.parameters()) + [policy.log_std],
+                    config.max_grad_norm,
+                )
+            nn.utils.clip_grad_norm_(
+                policy.critic.parameters(),
+                config.max_grad_norm,
+            )
+            optimizer.step()
+
+            with torch.no_grad():
+                approximate_kl = ((ratio - 1.0) - log_ratio).mean().item()
+                clip_fraction = (
+                    ((ratio - 1.0).abs() > config.clip_ratio).float().mean().item()
+                )
+            policy_losses.append(float(policy_loss.item()))
+            value_losses.append(float(value_loss.item()))
+            entropies.append(float(entropy_mean.item()))
+            approximate_kls.append(float(approximate_kl))
+            clip_fractions.append(float(clip_fraction))
+            behavior_losses.append(float(behavior_loss.item()))
+
+            if (
+                train_actor
+                and config.target_kl is not None
+                and approximate_kl > config.target_kl
+            ):
+                stopped_early = True
+                break
+        if stopped_early:
+            break
+
+    return {
+        "policy_loss": float(np.mean(policy_losses)),
+        "value_loss": float(np.mean(value_losses)),
+        "entropy": float(np.mean(entropies)),
+        "approx_kl": float(np.mean(approximate_kls)),
+        "clip_fraction": float(np.mean(clip_fractions)),
+        "behavior_loss": float(np.mean(behavior_losses)),
+        "stopped_early": float(stopped_early),
+    }
+
+
+def _expert_action_from_observation(observations: torch.Tensor) -> torch.Tensor:
+    """Rule-expert mean action derived from named, physical observations."""
+    bearing_error = (
+        observations[:, OBSERVATION_INDEX["bearing_error_norm"]] * torch.pi
+    )
+    altitude_error = (
+        observations[:, OBSERVATION_INDEX["altitude_error_norm"]] * 2000.0
+    )
+    heading_action = torch.clamp(
+        bearing_error / DEFAULT_MAX_HEADING_DELTA_RAD,
+        -1.0,
+        1.0,
+    )
+    altitude_action = torch.clamp(
+        altitude_error / DEFAULT_MAX_ALTITUDE_DELTA_M,
+        -1.0,
+        1.0,
+    )
+    speed_action = torch.zeros_like(heading_action)
+    return torch.stack([heading_action, altitude_action, speed_action], dim=-1)
+
+
+def _collect_expert_dataset(
+    scenario: Scenario,
+    config: PPOConfig,
+) -> tuple[np.ndarray, np.ndarray]:
+    env = AirCombatEnv(
+        scenario,
+        backend=config.backend,
+        randomize=config.randomize,
+    )
+    observations: list[np.ndarray] = []
+    actions: list[np.ndarray] = []
+    observation, _ = env.reset(seed=config.seed + 50_000)
+    for _ in range(config.bc_steps):
+        action = _rule_action(env, observation)
+        observations.append(observation.copy())
+        actions.append(action.copy())
+        next_observation, _, terminated, truncated, _ = env.step(action)
+        if terminated or truncated:
+            next_observation, _ = env.reset()
+        observation = next_observation
+    env.close()
+    return (
+        np.stack(observations).astype(np.float32),
+        np.stack(actions).astype(np.float32),
+    )
+
+
+def _behavior_clone_actor(
+    policy: ActorCritic,
+    observations: np.ndarray,
+    actions: np.ndarray,
+    config: PPOConfig,
+    device: torch.device,
+) -> float:
+    observation_tensor = torch.as_tensor(observations, dtype=torch.float32, device=device)
+    # Invert tanh first so saturated expert actions still provide a useful gradient.
+    target_raw = torch.atanh(
+        torch.as_tensor(actions, dtype=torch.float32, device=device).clamp(-0.98, 0.98)
+    )
+    optimizer = torch.optim.Adam(
+        policy.actor.parameters(),
+        lr=config.bc_learning_rate,
+    )
+    dataset_size = observation_tensor.shape[0]
+    batch_size = min(config.bc_batch_size, dataset_size)
+    final_loss = 0.0
+    for _ in range(config.bc_epochs):
+        permutation = torch.randperm(dataset_size, device=device)
+        losses: list[float] = []
+        for start in range(0, dataset_size, batch_size):
+            indices = permutation[start : start + batch_size]
+            prediction = policy.actor(observation_tensor[indices])
+            loss = torch.nn.functional.mse_loss(prediction, target_raw[indices])
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            losses.append(float(loss.item()))
+        final_loss = float(np.mean(losses))
+    return final_loss
+
+
+def train_ppo(
+    config: PPOConfig,
+    output_dir: str | Path,
+    *,
+    scenario: Scenario | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> TrainResult:
+    scenario = scenario or SCENARIOS["wvr"]
+    set_global_seed(config.seed)
+    device = torch.device(config.device)
+    batch_size = config.num_envs * config.rollout_steps
+    iterations = max(1, config.total_steps // batch_size)
+    output_path = Path(output_dir)
+    checkpoint_dir = output_path / "checkpoints"
+    output_path.mkdir(parents=True, exist_ok=True)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    envs = [
+        AirCombatEnv(scenario, backend=config.backend, randomize=config.randomize)
+        for _ in range(config.num_envs)
+    ]
+    initial_observations = []
+    for env_index, env in enumerate(envs):
+        observation, _ = env.reset(seed=config.seed + env_index)
+        initial_observations.append(observation)
+    current_observations = np.stack(initial_observations).astype(np.float32)
+
+    observation_dim = envs[0].observation_space.shape[0]
+    action_dim = envs[0].action_space.shape[0]
+    policy = ActorCritic(
+        observation_dim,
+        action_dim,
+        hidden_sizes=tuple(config.hidden_sizes),
+    ).to(device)
+    optimizer = torch.optim.Adam(
+        policy.parameters(),
+        lr=config.learning_rate,
+        eps=1e-5,
+    )
+
+    pre_train_eval: dict[str, Any] | None = None
+    bc_loss: float | None = None
+    if config.bc_steps > 0 and config.bc_epochs > 0:
+        bc_observations, bc_actions = _collect_expert_dataset(scenario, config)
+        bc_loss = _behavior_clone_actor(
+            policy,
+            bc_observations,
+            bc_actions,
+            config,
+            device,
+        )
+        pre_train_eval = evaluate_policy(
+            policy,
+            scenario,
+            episodes=config.eval_episodes,
+            backend=config.backend,
+            randomize=config.randomize,
+            seed=config.seed + 10_000,
+        )
+
+    config_payload = asdict(config)
+    config_payload["observation_names"] = list(OBSERVATION_NAMES)
+    (output_path / "config.json").write_text(
+        json.dumps(config_payload, indent=2),
+        encoding="utf-8",
+    )
+    metrics_path = output_path / "metrics.jsonl"
+    metrics_path.write_text("", encoding="utf-8")
+
+    history: list[dict[str, Any]] = []
+    latest_eval: dict[str, Any] | None = None
+    metadata = {
+        "config": asdict(config),
+        "observation_names": list(OBSERVATION_NAMES),
+    }
+
+    for iteration in range(1, iterations + 1):
+        batch, current_observations, stats = _collect_rollout(
+            envs,
+            current_observations,
+            policy,
+            config,
+            device,
+        )
+        train_actor = iteration > config.critic_warmup_iterations
+        update_metrics = _ppo_update(
+            policy,
+            optimizer,
+            batch,
+            config,
+            device,
+            train_actor=train_actor,
+        )
+        env_steps = iteration * batch_size
+        row: dict[str, Any] = {
+            "iteration": iteration,
+            "env_steps": env_steps,
+            "train_actor": float(train_actor),
+            **stats,
+            **update_metrics,
+        }
+
+        should_evaluate = config.eval_interval > 0 and (
+            iteration == iterations
+            or env_steps % config.eval_interval < batch_size
+        )
+        if should_evaluate:
+            latest_eval = evaluate_policy(
+                policy,
+                scenario,
+                episodes=config.eval_episodes,
+                backend=config.backend,
+                randomize=config.randomize,
+                seed=config.seed + 10_000,
+            )
+            row["eval"] = latest_eval
+
+        history.append(row)
+        with metrics_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\n")
+        if progress_callback is not None:
+            progress_callback(row)
+
+        if config.save_interval > 0 and (
+            iteration == iterations
+            or env_steps % config.save_interval < batch_size
+        ):
+            metadata["env_steps"] = env_steps
+            save_policy_checkpoint(
+                checkpoint_dir / f"checkpoint_{env_steps}.pt",
+                policy,
+                metadata,
+            )
+
+    final_checkpoint = checkpoint_dir / "latest.pt"
+    metadata["env_steps"] = iterations * batch_size
+    save_policy_checkpoint(final_checkpoint, policy, metadata)
+    summary = {
+        "config": asdict(config),
+        "iterations": iterations,
+        "env_steps": iterations * batch_size,
+        "checkpoint": str(final_checkpoint),
+        "bc_loss": bc_loss,
+        "pre_train_eval": pre_train_eval,
+        "last_metrics": history[-1] if history else None,
+    }
+    (output_path / "summary.json").write_text(
+        json.dumps(summary, indent=2),
+        encoding="utf-8",
+    )
+    for env in envs:
+        env.close()
+    return TrainResult(
+        history=history,
+        checkpoint_path=str(final_checkpoint),
+        pre_train_eval=pre_train_eval,
+        final_eval=latest_eval,
+        env_steps=iterations * batch_size,
+    )
+
+
+def _run_evaluation(
+    env: AirCombatEnv,
+    action_fn: Callable[[AirCombatEnv, np.ndarray], np.ndarray],
+    *,
+    episodes: int,
+    seed: int,
+) -> dict[str, Any]:
+    returns: list[float] = []
+    lengths: list[int] = []
+    reasons: dict[str, int] = {}
+    final_ranges: list[float] = []
+    final_angles: list[float] = []
+    final_energy: list[float] = []
+
+    for episode_index in range(episodes):
+        observation, _ = env.reset(seed=seed + episode_index)
+        total_reward = 0.0
+        length = 0
+        terminated = False
+        truncated = False
+        info: dict[str, Any] = {}
+
+        while not (terminated or truncated) and length < 500:
+            action = action_fn(env, observation)
+            observation, reward, terminated, truncated, info = env.step(action)
+            total_reward += float(reward)
+            length += 1
+
+        returns.append(total_reward)
+        lengths.append(length)
+        reason = str(info.get("termination_reason"))
+        reasons[reason] = reasons.get(reason, 0) + 1
+        concepts = info.get("concepts", {})
+        final_ranges.append(float(concepts.get("range_km", 0.0)))
+        final_angles.append(float(concepts.get("angle_off_deg", 180.0)))
+        final_energy.append(float(concepts.get("energy_advantage_m", 0.0)))
+
+    return {
+        "episodes": episodes,
+        "mean_return": float(np.mean(returns)),
+        "std_return": float(np.std(returns)),
+        "mean_length": float(np.mean(lengths)),
+        "success_rate": float(
+            reasons.get("gun_envelope_reached", 0) / max(episodes, 1)
+        ),
+        "termination_counts": reasons,
+        "mean_final_range_km": float(np.mean(final_ranges)),
+        "mean_final_angle_off_deg": float(np.mean(final_angles)),
+        "mean_final_energy_advantage_m": float(np.mean(final_energy)),
+    }
+
+
+def evaluate_policy(
+    policy: ActorCritic,
+    scenario: Scenario | None = None,
+    *,
+    episodes: int = 20,
+    backend: str = "kinematic",
+    randomize: bool = True,
+    seed: int = 10_000,
+    deterministic: bool = True,
+) -> dict[str, Any]:
+    scenario = scenario or SCENARIOS["wvr"]
+    if policy.observation_dim != len(OBSERVATION_NAMES):
+        raise ValueError(
+            "Checkpoint observation dimension "
+            f"{policy.observation_dim} does not match current environment "
+            f"dimension {len(OBSERVATION_NAMES)}. Retrain the checkpoint."
+        )
+    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    device = next(policy.parameters()).device
+
+    def action_fn(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
+        del env
+        with torch.no_grad():
+            action, _, _, _, _ = policy.act(
+                torch.as_tensor(observation, dtype=torch.float32, device=device),
+                deterministic=deterministic,
+            )
+        return action.cpu().numpy()
+
+    try:
+        return _run_evaluation(env, action_fn, episodes=episodes, seed=seed)
+    finally:
+        env.close()
+
+
+def _rule_action(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
+    del observation
+    concepts = env.world.concepts()
+    router = RuleBasedRouter(env.scenario.tactical)
+    routing = router.route(concepts)
+    proposal = SkillLibrary().propose(
+        routing.selected_skill,
+        concepts,
+        env.world.own,
+        env.world.target,
+        env.scenario.mission,
+        env.scenario.tactical,
+    )
+    own = env.world.own
+    action = np.array(
+        [
+            wrap_angle(proposal.target.heading_rad - own.heading_rad)
+            / env.max_heading_delta_rad,
+            (proposal.target.altitude_m - own.altitude_m) / env.max_altitude_delta_m,
+            (proposal.target.speed_mps - own.speed_mps) / env.max_speed_delta_mps,
+        ],
+        dtype=np.float32,
+    )
+    return np.clip(action, -1.0, 1.0)
+
+
+def evaluate_rule_baseline(
+    scenario: Scenario | None = None,
+    *,
+    episodes: int = 20,
+    backend: str = "kinematic",
+    randomize: bool = True,
+    seed: int = 10_000,
+) -> dict[str, Any]:
+    scenario = scenario or SCENARIOS["wvr"]
+    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    env.action_space.seed(seed)
+    try:
+        return _run_evaluation(env, _rule_action, episodes=episodes, seed=seed)
+    finally:
+        env.close()
+
+
+def evaluate_random_baseline(
+    scenario: Scenario | None = None,
+    *,
+    episodes: int = 20,
+    backend: str = "kinematic",
+    randomize: bool = True,
+    seed: int = 10_000,
+) -> dict[str, Any]:
+    scenario = scenario or SCENARIOS["wvr"]
+    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+
+    def action_fn(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
+        del observation
+        return env.action_space.sample()
+
+    try:
+        return _run_evaluation(env, action_fn, episodes=episodes, seed=seed)
+    finally:
+        env.close()
+

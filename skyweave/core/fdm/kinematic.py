@@ -20,14 +20,16 @@ class KinematicFDM:
 
     def __init__(
         self,
-        max_bank_rad: float = math.radians(60.0),
-        max_heading_rate_rad_s: float = 0.35,
+        max_bank_rad: float = math.radians(82.0),
+        max_heading_rate_rad_s: float = 0.60,
+        max_load_factor: float = 7.0,
         max_climb_rate_mps: float = 80.0,
         max_accel_mps2: float = 15.0,
         min_altitude_m: float = 150.0,
     ) -> None:
         self.max_bank_rad = max_bank_rad
         self.max_heading_rate_rad_s = max_heading_rate_rad_s
+        self.max_load_factor = max_load_factor
         self.max_climb_rate_mps = max_climb_rate_mps
         self.max_accel_mps2 = max_accel_mps2
         self.min_altitude_m = min_altitude_m
@@ -44,10 +46,10 @@ class KinematicFDM:
         target_heading = wrap_angle(target.heading_rad)
         heading_error = wrap_angle(target_heading - state.yaw_rad)
 
-        turn_rate_limit = min(
-            self.max_heading_rate_rad_s,
-            G0 * math.tan(self.max_bank_rad) / speed,
+        load_limited_rate = (
+            G0 * math.sqrt(max(self.max_load_factor**2 - 1.0, 0.0)) / speed
         )
+        turn_rate_limit = min(self.max_heading_rate_rad_s, load_limited_rate)
         heading_rate = clamp(heading_error / max(dt, 0.25), -turn_rate_limit, turn_rate_limit)
         heading = wrap_angle(state.yaw_rad + heading_rate * dt)
 

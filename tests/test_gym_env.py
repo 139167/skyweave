@@ -21,7 +21,24 @@ def test_gym_env_reset_and_step() -> None:
     )
     assert next_observation.shape == observation.shape
     assert isinstance(reward, float)
+    assert sum(step_info["reward_terms"].values()) == pytest.approx(reward)
     assert terminated is False
     assert truncated is False
     assert step_info["time_s"] == pytest.approx(1.0)
+
+
+def test_gym_env_randomization_is_seeded() -> None:
+    pytest.importorskip("gymnasium")
+    env = AirCombatEnv(SCENARIOS["wvr"], backend="kinematic", randomize=True)
+    env.reset(seed=123)
+    first_own = env.world.own.position_ned_m.copy()
+    first_target = env.world.target.position_ned_m.copy()
+
+    env.reset(seed=123)
+    assert np.allclose(env.world.own.position_ned_m, first_own)
+    assert np.allclose(env.world.target.position_ned_m, first_target)
+
+    env.reset(seed=124)
+    assert not np.allclose(env.world.own.position_ned_m, first_own)
+    assert env.scenario.name == "wvr_randomized"
 

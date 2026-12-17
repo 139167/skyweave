@@ -16,8 +16,12 @@ except ImportError as exc:  # pragma: no cover
     ) from exc
 
 from .decision import FlightTarget
-from .geometry import clamp, wrap_angle
-from .simulation import SCENARIOS, AirCombatWorld, Scenario
+from .geometry import bearing_to_points, clamp, wrap_angle
+from .simulation import SCENARIOS, AirCombatWorld, Scenario, sample_wvr_scenario
+
+DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
+DEFAULT_MAX_ALTITUDE_DELTA_M = 40.0
+DEFAULT_MAX_SPEED_DELTA_MPS = 10.0
 
 OBSERVATION_NAMES: tuple[str, ...] = (
     "roll_norm",
@@ -32,6 +36,9 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "relative_north_norm",
     "relative_east_norm",
     "relative_down_norm",
+    "bearing_error_norm",
+    "altitude_error_norm",
+    "speed_error_norm",
     "closure_norm",
     "angle_off_norm",
     "target_aspect_norm",
@@ -43,6 +50,9 @@ OBSERVATION_NAMES: tuple[str, ...] = (
     "within_bvr_envelope",
     "within_gun_envelope",
 )
+OBSERVATION_INDEX: dict[str, int] = {
+    name: index for index, name in enumerate(OBSERVATION_NAMES)
+}
 
 
 class AirCombatEnv(gym.Env):
@@ -59,12 +69,16 @@ class AirCombatEnv(gym.Env):
         scenario: Scenario | None = None,
         *,
         backend: str = "kinematic",
-        max_heading_delta_rad: float = 0.35,
-        max_altitude_delta_m: float = 500.0,
-        max_speed_delta_mps: float = 40.0,
+        randomize: bool = False,
+        max_heading_delta_rad: float = DEFAULT_MAX_HEADING_DELTA_RAD,
+        max_altitude_delta_m: float = DEFAULT_MAX_ALTITUDE_DELTA_M,
+        max_speed_delta_mps: float = DEFAULT_MAX_SPEED_DELTA_MPS,
     ) -> None:
         super().__init__()
-        self.scenario = scenario or SCENARIOS["wvr"]
+        self.backend = backend
+        self.randomize = randomize
+        self._base_scenario = scenario or SCENARIOS["wvr"]
+        self.scenario = self._base_scenario
         self.world = AirCombatWorld(
             self.scenario,
             own_backend=backend,
@@ -96,6 +110,13 @@ class AirCombatEnv(gym.Env):
     ) -> tuple[NDArray[np.float32], dict[str, Any]]:
         del options
         super().reset(seed=seed)
+        if self.randomize:
+            self.scenario = sample_wvr_scenario(self._base_scenario, self.np_random)
+            self.world = AirCombatWorld(
+                self.scenario,
+                own_backend=self.backend,
+                target_backend="kinematic",
+            )
         self.world.reset()
         self._last_termination_reason = None
         concepts = self.world.concepts()
@@ -135,7 +156,8 @@ class AirCombatEnv(gym.Env):
             dt=self.scenario.decision_interval_s,
         )
         concepts = step_result.concepts
-        reward = self._reward(step_result)
+        reward_terms = self.reward_components(step_result)
+        reward = sum(reward_terms.values())
 
         terminated = bool(step_result.terminal and step_result.termination_reason != "timeout")
         truncated = bool(step_result.terminal and step_result.termination_reason == "timeout")
@@ -145,6 +167,7 @@ class AirCombatEnv(gym.Env):
             "backend": self.world.own_fidelity,
             "time_s": step_result.time_s,
             "termination_reason": step_result.termination_reason,
+            "reward_terms": reward_terms,
             "action_target": {
                 "heading_rad": target.heading_rad,
                 "altitude_m": target.altitude_m,
@@ -153,25 +176,39 @@ class AirCombatEnv(gym.Env):
         }
         return self._observation(concepts), float(reward), terminated, truncated, info
 
-    def _reward(self, step_result: Any) -> float:
+    def reward_components(self, step_result: Any) -> dict[str, float]:
         concepts = step_result.concepts
-        reward = -0.02 * concepts.range_km - 0.1 * (concepts.angle_off_deg / 180.0)
-        reward += 0.0002 * clamp(concepts.energy_advantage_m, -5000.0, 5000.0)
+        terms = {
+            "range": -0.05 * concepts.range_km,
+            "nose_alignment": -0.5 * (concepts.angle_off_deg / 180.0),
+            "energy": 0.0,
+            "gun_envelope": 0.0,
+            "terminal": 0.0,
+        }
+        if concepts.range_km <= self.scenario.tactical.visual_range_km:
+            terms["energy"] = 0.00002 * clamp(
+                concepts.energy_advantage_m,
+                -3000.0,
+                3000.0,
+            )
         if self.scenario.objective == "wvr_guns" and concepts.within_gun_envelope:
-            reward += 5.0
+            terms["gun_envelope"] = 10.0
         if step_result.terminal:
             if step_result.termination_reason == "gun_envelope_reached":
-                reward += 100.0
+                terms["terminal"] = 100.0
             elif step_result.termination_reason in {"own_altitude_loss", "target_altitude_loss"}:
-                reward -= 100.0
+                terms["terminal"] = -100.0
             elif step_result.termination_reason == "timeout":
-                reward -= 5.0
-        return reward
+                terms["terminal"] = -50.0
+        return terms
 
     def _observation(self, concepts: Any) -> NDArray[np.float32]:
         own = self.world.own
         target = self.world.target
         relative = target.position_ned_m - own.position_ned_m
+        bearing_error = wrap_angle(
+            bearing_to_points(own.position_ned_m, target.position_ned_m) - own.yaw_rad
+        )
         values = [
             own.roll_rad / np.pi,
             own.pitch_rad / (np.pi / 2.0),
@@ -185,6 +222,9 @@ class AirCombatEnv(gym.Env):
             relative[0] / 120000.0,
             relative[1] / 120000.0,
             relative[2] / 20000.0,
+            bearing_error / np.pi,
+            (target.altitude_m - own.altitude_m) / 2000.0,
+            (target.speed_mps - own.speed_mps) / 200.0,
             concepts.closure_mps / 500.0,
             concepts.angle_off_deg / 180.0,
             concepts.target_aspect_deg / 180.0,

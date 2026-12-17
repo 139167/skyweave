@@ -18,8 +18,8 @@ class TacticalConfig:
 
     radar_range_km: float = 120.0
     visual_range_km: float = 10.0
-    gun_range_km: float = 1.2
-    gun_angle_deg: float = 8.0
+    gun_range_km: float = 1.5
+    gun_angle_deg: float = 10.0
     bvr_min_range_km: float = 15.0
     rwr_cone_deg: float = 60.0
     min_safe_altitude_m: float = 600.0

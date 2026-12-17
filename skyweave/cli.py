@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 
 from .core.simulation import SCENARIOS, run_episode
 from .core.skills import SkillLibrary
@@ -29,6 +30,45 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--trace", type=str, default=None, help="Optional JSONL trace path.")
 
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
+
+    train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
+    train.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Load PPOConfig from a JSON file; other training options are ignored.",
+    )
+    train.add_argument("--backend", choices=("kinematic", "jsbsim"), default="kinematic")
+    train.add_argument("--steps", type=int, default=20_000)
+    train.add_argument("--num-envs", type=int, default=8)
+    train.add_argument("--rollout-steps", type=int, default=64)
+    train.add_argument("--epochs", type=int, default=4)
+    train.add_argument("--seed", type=int, default=0)
+    train.add_argument("--output", type=str, default="runs/ppo_wvr")
+    train.add_argument("--eval-episodes", type=int, default=10)
+    train.add_argument("--bc-steps", type=int, default=8192)
+    train.add_argument("--bc-epochs", type=int, default=30)
+    train.add_argument(
+        "--no-bc",
+        action="store_true",
+        help="Disable behavior-cloning warm start from the rule expert.",
+    )
+    train.add_argument(
+        "--no-randomize",
+        action="store_true",
+        help="Disable randomized initial WVR scenarios.",
+    )
+
+    evaluate = subparsers.add_parser("eval", help="Evaluate a PPO checkpoint.")
+    evaluate.add_argument("--checkpoint", type=str, required=True)
+    evaluate.add_argument("--episodes", type=int, default=20)
+    evaluate.add_argument("--seed", type=int, default=10_000)
+    evaluate.add_argument("--backend", choices=("kinematic", "jsbsim"), default="kinematic")
+    evaluate.add_argument(
+        "--no-randomize",
+        action="store_true",
+        help="Evaluate on the fixed WVR scenario.",
+    )
     return parser
 
 
@@ -41,6 +81,72 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name}: {spec.description}")
             print(f"  preconditions: {', '.join(spec.preconditions)}")
             print(f"  objectives: {', '.join(spec.objectives)}")
+        return 0
+
+    if args.command == "train":
+        from .training.ppo import PPOConfig, train_ppo
+
+        if args.config:
+            config = PPOConfig.from_json(args.config)
+        else:
+            config = PPOConfig(
+                total_steps=args.steps,
+                num_envs=args.num_envs,
+                rollout_steps=args.rollout_steps,
+                epochs=args.epochs,
+                seed=args.seed,
+                backend=args.backend,
+                randomize=not args.no_randomize,
+                eval_episodes=args.eval_episodes,
+                bc_steps=0 if args.no_bc else args.bc_steps,
+                bc_epochs=args.bc_epochs,
+            )
+
+        def report(row: dict) -> None:
+            eval_text = ""
+            if "eval" in row:
+                evaluation = row["eval"]
+                eval_text = (
+                    f" eval_return={evaluation['mean_return']:.2f}"
+                    f" eval_success={evaluation['success_rate']:.2f}"
+                )
+            print(
+                f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                f"return={row['mean_episode_return']:.2f} "
+                f"success={row['success_rate']:.2f} "
+                f"kl={row['approx_kl']:.4f}{eval_text}"
+            )
+
+        result = train_ppo(config, args.output, progress_callback=report)
+        print(f"checkpoint={result.checkpoint_path} env_steps={result.env_steps}")
+        if result.pre_train_eval is not None:
+            print(json.dumps({"pre_train_eval": result.pre_train_eval}, indent=2))
+        if result.final_eval is not None:
+            print(json.dumps({"final_eval": result.final_eval}, indent=2))
+        return 0
+
+    if args.command == "eval":
+        from .training.policy import load_policy_checkpoint
+        from .training.ppo import (
+            evaluate_policy,
+            evaluate_random_baseline,
+            evaluate_rule_baseline,
+        )
+
+        policy, _ = load_policy_checkpoint(args.checkpoint)
+        randomize = not args.no_randomize
+        common = {
+            "episodes": args.episodes,
+            "backend": args.backend,
+            "randomize": randomize,
+            "seed": args.seed,
+        }
+        report_data = {
+            "ppo": evaluate_policy(policy, **common),
+            "rule": evaluate_rule_baseline(**common),
+            "random": evaluate_random_baseline(**common),
+        }
+        print(json.dumps(report_data, indent=2))
         return 0
 
     scenario = SCENARIOS[args.scenario]

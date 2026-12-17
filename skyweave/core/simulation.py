@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from .concepts import (
 )
 from .decision import DecisionTrace, FlightTarget, MissionContext
 from .fdm import FlightDynamicsBackend, make_backend
-from .geometry import forward_vector
+from .geometry import forward_vector, wrap_angle
 from .router import RuleBasedRouter
 from .skills import SkillLibrary
 from .state import AircraftState
@@ -370,6 +371,80 @@ def scenario_missile_defense() -> Scenario:
         name="missile_defense",
         external_missile_inbound=True,
         external_rwr_warning=True,
+    )
+
+
+def sample_wvr_scenario(
+    base: Scenario | None,
+    rng: np.random.Generator,
+) -> Scenario:
+    """Sample a randomized 1v1 WVR guns scenario.
+
+    The sampled states stay inside a reachable envelope for the kinematic
+    backend while covering head-on, beam and tail-chase geometry.
+    """
+    base = base or SCENARIOS["wvr"]
+    own_heading = float(rng.uniform(-0.25, 0.25))
+    target_bearing = float(
+        wrap_angle(own_heading + rng.uniform(-math.pi / 6.0, math.pi / 6.0))
+    )
+    range_m = float(rng.uniform(1500.0, 7000.0))
+    north_m = range_m * math.cos(target_bearing)
+    east_m = range_m * math.sin(target_bearing)
+
+    own_altitude_m = float(rng.uniform(2500.0, 6000.0))
+    target_altitude_m = float(
+        np.clip(
+            own_altitude_m + rng.uniform(-800.0, 800.0),
+            base.tactical.min_safe_altitude_m + 500.0,
+            12000.0,
+        )
+    )
+    own_speed_mps = float(rng.uniform(200.0, 280.0))
+    target_speed_mps = float(
+        np.clip(own_speed_mps - rng.uniform(0.0, 40.0), 170.0, 280.0)
+    )
+
+    aspect_rad = float(rng.uniform(0.0, math.pi))
+    side = 1.0 if rng.random() < 0.5 else -1.0
+    target_heading = float(wrap_angle(target_bearing + math.pi + side * aspect_rad))
+
+    own = _make_aircraft(
+        entity_id="blue-1",
+        team="blue",
+        north_m=0.0,
+        east_m=0.0,
+        altitude_m=own_altitude_m,
+        speed_mps=own_speed_mps,
+        heading_rad=own_heading,
+        fuel_fraction=float(rng.uniform(0.30, 1.0)),
+    )
+    target = _make_aircraft(
+        entity_id="red-1",
+        team="red",
+        north_m=north_m,
+        east_m=east_m,
+        altitude_m=target_altitude_m,
+        speed_mps=target_speed_mps,
+        heading_rad=target_heading,
+        fuel_fraction=float(rng.uniform(0.40, 1.0)),
+    )
+
+    return Scenario(
+        name="wvr_randomized",
+        own=own,
+        target=target,
+        mission=MissionContext(
+            task="wvr_dogfight",
+            cruise_heading_rad=own_heading,
+            cruise_altitude_m=own_altitude_m,
+            cruise_speed_mps=own_speed_mps,
+            base_heading_rad=float(wrap_angle(own_heading + math.pi)),
+        ),
+        tactical=base.tactical,
+        decision_interval_s=0.5,
+        max_time_s=60.0,
+        objective="wvr_guns",
     )
 
 

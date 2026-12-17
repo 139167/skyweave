@@ -7,7 +7,7 @@ from typing import Protocol
 
 from .concepts import TacticalConfig, TacticalConcepts
 from .decision import FlightTarget, MissionContext, SkillProposal, SkillSpec
-from .geometry import clamp, lead_pursuit_heading, wrap_angle
+from .geometry import bearing_to_points, clamp, lead_pursuit_heading, wrap_angle
 from .state import AircraftState
 
 
@@ -139,22 +139,18 @@ class WvrSkill:
         mission: MissionContext,
         config: TacticalConfig,
     ) -> SkillProposal:
-        heading = lead_pursuit_heading(
-            own.position_ned_m,
-            own.speed_mps,
-            target.position_ned_m,
-            target.velocity_ned_mps,
-        )
+        heading = bearing_to_points(own.position_ned_m, target.position_ned_m)
         altitude = clamp(
             max(target.altitude_m, config.min_safe_altitude_m + 300.0),
             config.min_safe_altitude_m + 300.0,
             15000.0,
         )
-        speed = max(mission.cruise_speed_mps * 0.85, target.speed_mps)
+        speed = clamp(max(own.speed_mps, 200.0), 200.0, 320.0)
         rationale = [
             f"Range {concepts.range_km:.2f} km and angle-off {concepts.angle_off_deg:.1f} deg.",
             f"Energy advantage {concepts.energy_advantage_m:.0f} m.",
-            "Lead pursuit is used to reduce predicted miss distance.",
+            "Pure pursuit is used to minimize instantaneous angle-off for the gun envelope.",
+            "Preserve current speed to retain turn capability and energy.",
         ]
         if concepts.within_gun_envelope:
             rationale.append("Gun envelope satisfied.")
