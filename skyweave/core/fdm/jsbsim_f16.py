@@ -7,7 +7,7 @@ import math
 import numpy as np
 
 from ..decision import FlightTarget
-from ..geometry import FT_TO_M, clamp, wrap_angle
+from ..geometry import FT_TO_M, G0, clamp, wrap_angle
 from ..state import AircraftState
 
 try:  # pragma: no cover - optional dependency covered by integration test
@@ -93,19 +93,26 @@ class JSBSimF16FDM:
         heading = wrap_angle(float(fdm.get_property_value("attitude/psi-rad")))
         altitude_m = float(fdm.get_property_value("position/h-sl-ft")) * FT_TO_M
         speed_mps = float(fdm.get_property_value("velocities/vt-fps")) * FT_TO_M
-        vertical_speed_mps = float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
+        climb_rate_mps = -float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
         nz = float(fdm.get_property_value("accelerations/Nz"))
 
         heading_error = wrap_angle(target.heading_rad - heading)
-        bank_command = clamp(1.2 * heading_error, -math.radians(60.0), math.radians(60.0))
+        turn_rate_command = clamp(4.0 * heading_error, -0.40, 0.40)
+        bank_command = math.atan2(turn_rate_command * max(speed_mps, 80.0), G0)
+        bank_command = clamp(
+            bank_command,
+            -math.radians(78.0),
+            math.radians(78.0),
+        )
         aileron = clamp(2.5 * (bank_command - roll), -1.0, 1.0)
 
         altitude_error = target.altitude_m - altitude_m
         climb_command = clamp(0.08 * altitude_error, -60.0, 60.0)
         # Nz > 1 pulls the nose up. In the JSBSim F-16 model, negative
         # elevator command increases Nz, hence the minus sign.
-        nz_command = 1.0 / max(0.3, math.cos(roll))
-        nz_command += 0.01 * altitude_error + 0.05 * (climb_command + vertical_speed_mps)
+        bounded_roll = min(abs(roll), math.radians(80.0))
+        nz_command = 1.0 / max(0.15, math.cos(bounded_roll))
+        nz_command += 0.002 * altitude_error + 0.02 * (climb_command - climb_rate_mps)
         nz_command = clamp(nz_command, 0.2, 7.0)
         elevator = clamp(-0.35 * (nz_command - nz), -1.0, 0.44)
 
