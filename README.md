@@ -4,7 +4,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 
 ## 当前进度
 
-`v0.1` 先打通一条最小垂直切片：
+当前版本已打通第一条完整训练垂直切片：
 
 - 统一的飞机状态、场景和飞行动力学后端接口
 - 3DoF 运动学后端（快速推演和单测）与 JSBSim F-16 6DoF 后端
@@ -12,6 +12,8 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 5 个可解释技能专家：`CRUISE`、`BVR`、`WVR`、`DEFENSIVE`、`EMERGENCY`
 - 规则 Router：每次选择都记录规则命中、阈值、依据概念和生效约束
 - JSONL 决策日志与 1v1 `Gymnasium` 环境接口
+- 可复现的 WVR 机炮 PPO 训练：规则行为克隆预热、critic 预热、规则动作正则、checkpoint 与指标日志
+- 统一评测：PPO、规则专家、随机策略在同一随机场景集上的对比
 
 ## 环境
 
@@ -49,6 +51,23 @@ JSBSim 6DoF 演示：
 ./.venv/bin/pytest
 ```
 
+训练 WVR 机炮基线：
+
+```bash
+./.venv/bin/python -m skyweave.cli train \
+  --config configs/ppo_wvr_100k_seed0.json \
+  --output runs/ppo_wvr_100k_seed0
+```
+
+评测已提交的基线模型：
+
+```bash
+./.venv/bin/python -m skyweave.cli eval \
+  --checkpoint artifacts/ppo_wvr_100k_seed0.pt \
+  --episodes 100 \
+  --seed 10000
+```
+
 ## 结构
 
 ```text
@@ -62,9 +81,14 @@ tests/
 
 更完整的分层、可解释性和训练路线见 [docs/architecture.md](docs/architecture.md)。
 
+WVR PPO 训练协议见 [docs/training.md](docs/training.md)，首个实验结果见 [docs/experiments/0001-wvr-ppo.md](docs/experiments/0001-wvr-ppo.md)。
+
+当前 3DoF 500 局聚合结果：PPO 成功率 41.6%±1.6%，规则专家 37.8%±2.1%，随机策略约 3–4%。这是方向性基线，下一步要在 JSBSim 6DoF 和传感器受限观测上验证。
+
 ## 下一阶段
 
-1. 用 PPO 在 `AirCombatEnv` 上训练 WVR 机炮专家，并对规则对手和自博弈基线做评测。
-2. 把 BVR 雷达、导弹包线、RWR 和防御机动从占位概念升级为独立传感器/武器模块。
-3. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
-4. 扩展 2v2、僚机、预警机和防空/电子战代理。
+1. 在 JSBSim F-16 6DoF 上验证 WVR 训练/评测闭环，并比较 3DoF 与 6DoF 的策略迁移。
+2. 用雷达/RWR/目视传感器模型替换特权相对真值观测。
+3. 把 BVR 雷达、导弹包线、RWR 和防御机动从占位概念升级为独立传感器/武器模块。
+4. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
+5. 扩展 2v2、僚机、预警机和防空/电子战代理。
