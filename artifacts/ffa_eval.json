@@ -1,0 +1,65 @@
+{
+  "model": "artifacts/ppo_ffa_residual.pt",
+  "protocol": {
+    "episode_limit_s": 240.0,
+    "decision_interval_s": 0.5,
+    "learner_max_load_factor": 7.0,
+    "opponent_max_load_factor": 7.0,
+    "opponent_profiles": "independent reactive and BFM rule pilots",
+    "deterministic_policy": true
+  },
+  "final_equal_g_4_agents": {
+    "seeds": [10000, 20000, 30000],
+    "episodes_per_seed": 100,
+    "win_rate_by_seed": [0.53, 0.53, 0.43],
+    "mean_win_rate": 0.4967,
+    "fair_share_win_rate": 0.25,
+    "mean_kills": 1.33,
+    "mean_death_rate": 0.15
+  },
+  "final_equal_g_scaling_seed_10000": {
+    "2_agents": {
+      "episodes": 100,
+      "win_rate": 0.99,
+      "mean_kills": 0.99,
+      "death_rate": 0.0,
+      "mean_return": 371.8027
+    },
+    "3_agents": {
+      "episodes": 100,
+      "win_rate": 0.60,
+      "mean_kills": 1.07,
+      "death_rate": 0.18,
+      "mean_return": 300.6044
+    },
+    "4_agents": {
+      "episodes": 100,
+      "win_rate": 0.53,
+      "mean_kills": 1.33,
+      "death_rate": 0.14,
+      "mean_return": 356.7523
+    }
+  },
+  "final_mixed_opponent_g_4_agents": {
+    "opponent_load_factor_range": [5.5, 6.5],
+    "seed": 10000,
+    "episodes": 100,
+    "win_rate": 0.57,
+    "mean_kills": 1.50,
+    "death_rate": 0.08
+  },
+  "baseline_1v1_prior_equal_g_4_agents": {
+    "seeds": [10000, 20000, 30000],
+    "episodes_per_seed": 100,
+    "win_rate_by_seed": [0.51, 0.48, 0.53],
+    "mean_win_rate": 0.5067,
+    "mean_kills": 1.3667,
+    "mean_death_rate": 0.1067
+  },
+  "wvr_reference": {
+    "description": "1v1 random-merge WVR guns PPO from experiment 0007",
+    "seeds": [10000, 20000, 30000],
+    "episodes_per_seed": 100,
+    "mean_success_rate": 0.90
+  }
+}

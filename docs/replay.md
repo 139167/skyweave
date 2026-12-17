@@ -83,6 +83,35 @@
 
 这是 `ppo_wvr_smooth_best` 在随机 WVR 场景、种子 10011 下的一次真实成功对局（51.0 秒，1280×720，20fps，H.264）。对局中高度变化 175.1 m、速度变化 47.5 m/s、2 次滚转方向变化、2 次点射，最终机炮命中。
 
+## 4 机 FFA 3D 复盘
+
+FFA 复盘记录四架飞机的真实状态、动作、目标、奖励和所有机炮事件。渲染器使用
+跟随存活机群的自适应 3D 透视相机，显示：
+
+- 四机 3D 轨迹、机翼朝向、速度/高度和存活状态；
+- 独立对手角色（`REACTIVE` / `BFM`）和各自击杀数；
+- 学员当前目标、目标锁定原因、距离、进入角、提前量、能量和机炮射击解；
+- 所有飞机的开火曳光线、命中/击毁事件和最终胜负；
+- 逐步奖励、累计奖励和时间进度。
+
+```bash
+./.venv/bin/python -m skyweave.cli ffa-replay \
+  --checkpoint artifacts/ppo_ffa_residual.pt \
+  --seed 10037 \
+  --fps 10 \
+  --output artifacts/videos/ffa_residual_3d.mp4 \
+  --poster artifacts/videos/ffa_residual_3d.png \
+  --title "Skyweave | 4-Way FFA | Residual BFM Policy"
+```
+
+当前示例：
+
+- 视频：[ffa_residual_3d.mp4](../artifacts/videos/ffa_residual_3d.mp4)
+- 封面：[ffa_residual_3d.png](../artifacts/videos/ffa_residual_3d.png)
+
+该回合（seed 10037）持续 65.5 秒，残差模型完成 2 次击杀并成为最后存活者，
+最终回报 628.4；视频为 1280×720、10 fps、670 帧。
+
 ## 后续扩展
 
 1. 加入独立的侧视高度图和速度/能量曲线。
