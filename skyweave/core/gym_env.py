@@ -64,6 +64,55 @@ OBSERVATION_INDEX: dict[str, int] = {
 }
 
 
+def build_agent_observation(
+    own,
+    target,
+    concepts,
+    last_action: NDArray[np.float32],
+) -> NDArray[np.float32]:
+    """Build the canonical 33-dim per-agent observation."""
+    relative = target.position_ned_m - own.position_ned_m
+    bearing_error = wrap_angle(
+        bearing_to_points(own.position_ned_m, target.position_ned_m) - own.yaw_rad
+    )
+    values = [
+        own.roll_rad / np.pi,
+        own.pitch_rad / (np.pi / 2.0),
+        own.load_factor / 9.0,
+        np.sin(own.yaw_rad),
+        np.cos(own.yaw_rad),
+        own.altitude_m / 15000.0,
+        own.speed_mps / 350.0,
+        own.fuel_fraction,
+        own.ammo_fraction,
+        concepts.range_km / 120.0,
+        relative[0] / 120000.0,
+        relative[1] / 120000.0,
+        relative[2] / 20000.0,
+        bearing_error / np.pi,
+        (target.altitude_m - own.altitude_m) / 2000.0,
+        (target.speed_mps - own.speed_mps) / 200.0,
+        concepts.closure_mps / 500.0,
+        concepts.angle_off_deg / 180.0,
+        concepts.gun_lead_error_deg / 180.0,
+        concepts.target_aspect_deg / 180.0,
+        concepts.energy_advantage_m / 10000.0,
+        float(concepts.target_detected),
+        float(concepts.visual_contact),
+        float(concepts.rwr_warning),
+        float(concepts.missile_inbound),
+        float(concepts.within_bvr_envelope),
+        float(concepts.within_gun_envelope),
+        float(concepts.gun_solution_ready),
+        float(concepts.enemy_gun_threat),
+        float(concepts.engagement_active),
+        float(last_action[0]),
+        float(last_action[1]),
+        float(last_action[2]),
+    ]
+    return np.asarray(values, dtype=np.float32)
+
+
 class AirCombatEnv(gym.Env):
     """1v1 environment whose action is a physical flight-target increment.
 
@@ -275,46 +324,10 @@ class AirCombatEnv(gym.Env):
         return terms
 
     def _observation(self, concepts: Any) -> NDArray[np.float32]:
-        own = self.world.own
-        target = self.world.target
-        relative = target.position_ned_m - own.position_ned_m
-        bearing_error = wrap_angle(
-            bearing_to_points(own.position_ned_m, target.position_ned_m) - own.yaw_rad
+        return build_agent_observation(
+            self.world.own,
+            self.world.target,
+            concepts,
+            self._last_action,
         )
-        values = [
-            own.roll_rad / np.pi,
-            own.pitch_rad / (np.pi / 2.0),
-            own.load_factor / 9.0,
-            np.sin(own.yaw_rad),
-            np.cos(own.yaw_rad),
-            own.altitude_m / 15000.0,
-            own.speed_mps / 350.0,
-            own.fuel_fraction,
-            own.ammo_fraction,
-            concepts.range_km / 120.0,
-            relative[0] / 120000.0,
-            relative[1] / 120000.0,
-            relative[2] / 20000.0,
-            bearing_error / np.pi,
-            (target.altitude_m - own.altitude_m) / 2000.0,
-            (target.speed_mps - own.speed_mps) / 200.0,
-            concepts.closure_mps / 500.0,
-            concepts.angle_off_deg / 180.0,
-            concepts.gun_lead_error_deg / 180.0,
-            concepts.target_aspect_deg / 180.0,
-            concepts.energy_advantage_m / 10000.0,
-            float(concepts.target_detected),
-            float(concepts.visual_contact),
-            float(concepts.rwr_warning),
-            float(concepts.missile_inbound),
-            float(concepts.within_bvr_envelope),
-            float(concepts.within_gun_envelope),
-            float(concepts.gun_solution_ready),
-            float(concepts.enemy_gun_threat),
-            float(concepts.engagement_active),
-            float(self._last_action[0]),
-            float(self._last_action[1]),
-            float(self._last_action[2]),
-        ]
-        return np.asarray(values, dtype=np.float32)
 

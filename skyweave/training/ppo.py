@@ -173,7 +173,7 @@ def _collect_rollout(
                 completed_success.append(
                     float(
                         info.get("termination_reason")
-                        in {"gun_hit", "gun_envelope_reached"}
+                        in {"gun_hit", "gun_envelope_reached", "ffa_win"}
                     )
                 )
                 obs_i, _ = env.reset()

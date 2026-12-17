@@ -30,6 +30,28 @@ class Skill(Protocol):
     ) -> SkillProposal: ...
 
 
+def _los_angular_rates(
+    own: AircraftState,
+    target: AircraftState,
+) -> tuple[float, float]:
+    """Return horizontal and vertical line-of-sight angular rates in rad/s."""
+    relative = target.position_ned_m - own.position_ned_m
+    relative_velocity = target.velocity_ned_mps - own.velocity_ned_mps
+    north, east, down = (float(value) for value in relative)
+    vel_north, vel_east, vel_down = (float(value) for value in relative_velocity)
+    horizontal = math.hypot(north, east)
+    horizontal_sq = max(horizontal * horizontal, 1e-6)
+    yaw_rate = (north * vel_east - east * vel_north) / horizontal_sq
+    up = -down
+    horizontal_rate = (
+        north * vel_north + east * vel_east
+    ) / max(horizontal, 1e-6)
+    fpa_rate = (
+        horizontal * (-vel_down) - up * horizontal_rate
+    ) / max(horizontal_sq + up * up, 1e-6)
+    return yaw_rate, fpa_rate
+
+
 class CruiseSkill:
     spec = SkillSpec(
         name="CRUISE",
@@ -152,6 +174,28 @@ class WvrSkill:
             target.velocity_ned_mps,
             config.gun_muzzle_speed_mps,
         )
+        if mission.task == "ffa_dogfight":
+            # Feed-forward the line-of-sight rotation so the aircraft keeps
+            # enough turn rate while the target is maneuvering.
+            yaw_rate, fpa_rate = _los_angular_rates(own, target)
+            heading = wrap_angle(
+                heading
+                + clamp(
+                    yaw_rate * config.decision_interval_s,
+                    -0.18,
+                    0.18,
+                )
+            )
+            flight_path_angle = clamp(
+                flight_path_angle
+                + clamp(
+                    fpa_rate * config.decision_interval_s,
+                    -0.12,
+                    0.12,
+                ),
+                -0.5,
+                0.5,
+            )
         altitude = clamp(
             max(aim_altitude, config.min_safe_altitude_m + 300.0),
             config.min_safe_altitude_m + 300.0,
@@ -174,6 +218,15 @@ class WvrSkill:
             and concepts.closure_mps > 80.0
             and concepts.angle_off_deg < 45.0
         )
+        ffa_separation = bool(
+            not defensive_break
+            and mission.task == "ffa_dogfight"
+            and concepts.engagement_active
+            and not concepts.gun_solution_ready
+            and not concepts.within_gun_envelope
+            and concepts.range_km < 0.55
+            and (concepts.closure_mps > 80.0 or concepts.angle_off_deg > 35.0)
+        )
         if defensive_break:
             attacker_bearing = bearing_to_points(
                 own.position_ned_m,
@@ -188,6 +241,10 @@ class WvrSkill:
                 config.min_safe_altitude_m + 300.0,
                 15000.0,
             )
+        elif ffa_separation:
+            heading = own.yaw_rad
+            flight_path_angle = clamp(own.pitch_rad + 0.15, -0.2, 0.5)
+            speed = clamp(max(own.speed_mps, 250.0), 250.0, 300.0)
         elif overshoot_risk:
             flight_path_angle = clamp(flight_path_angle + 0.18, -0.5, 0.5)
             speed = clamp(own.speed_mps - 5.0, 220.0, 300.0)
@@ -203,6 +260,10 @@ class WvrSkill:
         if defensive_break:
             rationale.append(
                 "Defensive break turn and dive to deny the enemy gun solution."
+            )
+        elif ffa_separation:
+            rationale.append(
+                "Close-range extension/lag pursuit to avoid a permanent turning fight."
             )
         elif overshoot_risk:
             rationale.append(
