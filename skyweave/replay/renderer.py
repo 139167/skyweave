@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..core.concepts import TacticalConcepts, extract_concepts
-from ..core.geometry import wrap_angle
+from ..core.geometry import body_axes, wrap_angle
 from ..core.state import AircraftState
 from .recorder import ReplayEpisode, ReplaySegment
 
@@ -121,6 +121,14 @@ def _enu_position(state: AircraftState) -> np.ndarray:
 def _enu_forward(state: AircraftState) -> np.ndarray:
     ned = state.forward()
     return np.array([float(ned[1]), float(ned[0]), float(-ned[2])], dtype=float)
+
+
+def _enu_right(state: AircraftState) -> np.ndarray:
+    _, right_ned, _ = body_axes(state.roll_rad, state.pitch_rad, state.yaw_rad)
+    return np.array(
+        [float(right_ned[1]), float(right_ned[0]), float(-right_ned[2])],
+        dtype=float,
+    )
 
 
 class _Scene3D:
@@ -256,29 +264,33 @@ def _draw_aircraft(
     if projected is None:
         return
     x, y, _ = projected
-    ahead = scene.project(enu + _enu_forward(state) * 300.0)
-    if ahead is None:
-        forward_x, forward_y = 0.0, -1.0
-    else:
+    def screen_direction(vector_enu: np.ndarray) -> tuple[float, float]:
+        ahead = scene.project(enu + vector_enu * 300.0)
+        if ahead is None:
+            return 0.0, -1.0
         dx = ahead[0] - x
         dy = ahead[1] - y
         norm = math.hypot(dx, dy)
         if norm < 1e-6:
-            forward_x, forward_y = 0.0, -1.0
-        else:
-            forward_x, forward_y = dx / norm, dy / norm
-    perpendicular_x = -forward_y
-    perpendicular_y = forward_x
+            return 0.0, -1.0
+        return dx / norm, dy / norm
+
+    forward_x, forward_y = screen_direction(_enu_forward(state))
+    right_x, right_y = screen_direction(_enu_right(state))
+    if math.hypot(right_x, right_y) < 1e-6:
+        right_x, right_y = -forward_y, forward_x
     tip = (x + forward_x * 16.0, y + forward_y * 16.0)
+    tail = (x - forward_x * 9.0, y - forward_y * 9.0)
     left = (
-        x - forward_x * 10.0 - perpendicular_x * 7.0,
-        y - forward_y * 10.0 - perpendicular_y * 7.0,
+        tail[0] - right_x * 11.0,
+        tail[1] - right_y * 11.0,
     )
     right = (
-        x - forward_x * 10.0 + perpendicular_x * 7.0,
-        y - forward_y * 10.0 + perpendicular_y * 7.0,
+        tail[0] + right_x * 11.0,
+        tail[1] + right_y * 11.0,
     )
-    draw.polygon([tip, left, right], fill=color, outline=WHITE)
+    draw.polygon([tip, right, tail, left], fill=color, outline=WHITE)
+    draw.line([tip, tail], fill=WHITE, width=1)
     draw.text(
         (x + 14.0, y - 18.0),
         f"{label} {state.altitude_m / 1000.0:.1f}km",
@@ -666,7 +678,14 @@ def _draw_hud(
     _draw_card(draw, (x0, y0, x1, y1), "DECISION BASIS")
     target = segment.flight_target
     flight_path_angle = target.get("flight_path_angle_rad")
-    if flight_path_angle is not None:
+    bank_angle = target.get("bank_angle_rad")
+    if bank_angle is not None and flight_path_angle is not None:
+        action_line = (
+            f"ACTION  BANK {math.degrees(bank_angle):+5.1f}°  "
+            f"FPA {math.degrees(flight_path_angle):+5.1f}°  "
+            f"SPD {target['speed_mps']:3.0f} m/s"
+        )
+    elif flight_path_angle is not None:
         action_line = (
             f"ACTION  HDG {math.degrees(target['heading_rad']) % 360:03.0f}°  "
             f"FPA {math.degrees(flight_path_angle):+5.1f}°  "

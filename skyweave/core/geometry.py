@@ -47,6 +47,35 @@ def forward_vector(roll_rad: float, pitch_rad: float, yaw_rad: float) -> np.ndar
     )
 
 
+def body_axes(
+    roll_rad: float,
+    pitch_rad: float,
+    yaw_rad: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return body forward, right and down axes in NED coordinates."""
+    cr, sr = math.cos(roll_rad), math.sin(roll_rad)
+    cp, sp = math.cos(pitch_rad), math.sin(pitch_rad)
+    cy, sy = math.cos(yaw_rad), math.sin(yaw_rad)
+    forward = np.array([cp * cy, cp * sy, -sp], dtype=float)
+    right = np.array(
+        [
+            sr * sp * cy - cr * sy,
+            sr * sp * sy + cr * cy,
+            sr * cp,
+        ],
+        dtype=float,
+    )
+    down = np.array(
+        [
+            cr * sp * cy + sr * sy,
+            cr * sp * sy - sr * cy,
+            cr * cp,
+        ],
+        dtype=float,
+    )
+    return forward, right, down
+
+
 def bearing_to_points(origin_ned: np.ndarray, destination_ned: np.ndarray) -> float:
     """Return heading clockwise from north toward a destination point."""
     delta = destination_ned - origin_ned
