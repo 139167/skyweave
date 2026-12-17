@@ -157,7 +157,40 @@ class WvrSkill:
             config.min_safe_altitude_m + 300.0,
             15000.0,
         )
-        speed = clamp(max(own.speed_mps + 5.0, 220.0), 220.0, 300.0)
+        if not concepts.engagement_active:
+            speed = clamp(own.speed_mps, 200.0, 300.0)
+        elif concepts.range_km > 3.0:
+            speed = clamp(max(own.speed_mps, target.speed_mps + 20.0), 230.0, 300.0)
+        else:
+            speed = clamp(max(target.speed_mps, 220.0), 220.0, 260.0)
+        defensive_break = bool(
+            concepts.enemy_gun_threat and not concepts.gun_solution_ready
+        )
+        overshoot_risk = bool(
+            not defensive_break
+            and concepts.engagement_active
+            and not concepts.gun_solution_ready
+            and concepts.range_km < 1.5
+            and concepts.closure_mps > 80.0
+            and concepts.angle_off_deg < 45.0
+        )
+        if defensive_break:
+            attacker_bearing = bearing_to_points(
+                own.position_ned_m,
+                target.position_ned_m,
+            )
+            break_side = 1.0 if own.roll_rad >= 0.0 else -1.0
+            heading = wrap_angle(attacker_bearing + break_side * math.pi / 2.0)
+            flight_path_angle = -0.15
+            speed = 280.0
+            altitude = clamp(
+                own.altitude_m - 400.0,
+                config.min_safe_altitude_m + 300.0,
+                15000.0,
+            )
+        elif overshoot_risk:
+            flight_path_angle = clamp(flight_path_angle + 0.18, -0.5, 0.5)
+            speed = clamp(own.speed_mps - 5.0, 220.0, 300.0)
         rationale = [
             f"Range {concepts.range_km:.2f} km and angle-off {concepts.angle_off_deg:.1f} deg.",
             f"Energy advantage {concepts.energy_advantage_m:.0f} m.",
@@ -165,8 +198,16 @@ class WvrSkill:
                 f"Gun lead uses muzzle speed {config.gun_muzzle_speed_mps:.0f} m/s "
                 f"and {time_of_flight:.2f} s time of flight."
             ),
-            "Command a small speed increase to offset induced drag in turns.",
+            "Manage energy toward corner speed while offsetting turn-induced drag.",
         ]
+        if defensive_break:
+            rationale.append(
+                "Defensive break turn and dive to deny the enemy gun solution."
+            )
+        elif overshoot_risk:
+            rationale.append(
+                "High yo-yo climb reduces closure and preserves turning room."
+            )
         if concepts.gun_solution_ready:
             rationale.append("Gun envelope and lead alignment satisfied.")
         return SkillProposal(
@@ -186,6 +227,8 @@ class WvrSkill:
                 "energy_advantage_m",
                 "within_gun_envelope",
                 "gun_solution_ready",
+                "enemy_gun_threat",
+                "closure_mps",
             ),
         )
 

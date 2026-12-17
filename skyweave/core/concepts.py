@@ -19,6 +19,7 @@ class TacticalConfig:
     radar_range_km: float = 120.0
     visual_range_km: float = 10.0
     gun_range_km: float = 1.5
+    gun_min_range_km: float = 0.15
     gun_angle_deg: float = 10.0
     bvr_min_range_km: float = 15.0
     rwr_cone_deg: float = 60.0
@@ -146,7 +147,7 @@ def extract_concepts(
     )
     within_gun = bool(
         engagement_active
-        and range_km <= config.gun_range_km
+        and config.gun_min_range_km <= range_km <= config.gun_range_km
         and angle_off_deg <= config.gun_angle_deg
     )
     own_lead_heading, _, _, own_lead_fpa = gun_lead_solution(
@@ -184,7 +185,7 @@ def extract_concepts(
     )
     enemy_gun_threat = bool(
         engagement_active
-        and range_km <= config.gun_range_km
+        and config.gun_min_range_km <= range_km <= config.gun_range_km
         and target_aspect_deg <= config.gun_angle_deg
         and math.radians(enemy_lead_error_deg) <= lead_tolerance_rad
     )

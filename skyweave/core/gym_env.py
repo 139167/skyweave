@@ -149,7 +149,9 @@ class AirCombatEnv(gym.Env):
 
         own = self.world.own
         target = FlightTarget(
-            heading_rad=wrap_angle(own.heading_rad + action_array[0] * self.max_heading_delta_rad),
+            heading_rad=wrap_angle(
+                own.heading_rad + action_array[0] * self.max_heading_delta_rad
+            ),
             altitude_m=clamp(
                 own.altitude_m,
                 self.scenario.tactical.min_safe_altitude_m + 150.0,
@@ -203,12 +205,16 @@ class AirCombatEnv(gym.Env):
             "range": 0.0,
             "nose_alignment": 0.0,
             "energy": 0.0,
+            "gun_lead_alignment": 0.0,
             "gun_envelope": 0.0,
             "terminal": 0.0,
         }
         if concepts.engagement_active:
             terms["range"] = -0.05 * concepts.range_km
             terms["nose_alignment"] = -0.5 * (concepts.angle_off_deg / 180.0)
+            terms["gun_lead_alignment"] = -0.4 * (
+                concepts.gun_lead_error_deg / 180.0
+            )
             if concepts.range_km <= self.scenario.tactical.visual_range_km:
                 terms["energy"] = 0.00002 * clamp(
                     concepts.energy_advantage_m,

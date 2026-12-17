@@ -50,7 +50,11 @@ class KinematicFDM:
             G0 * math.sqrt(max(self.max_load_factor**2 - 1.0, 0.0)) / speed
         )
         turn_rate_limit = min(self.max_heading_rate_rad_s, load_limited_rate)
-        heading_rate = clamp(heading_error / max(dt, 0.25), -turn_rate_limit, turn_rate_limit)
+        heading_rate = clamp(
+            heading_error / max(dt, 0.25),
+            -turn_rate_limit,
+            turn_rate_limit,
+        )
         heading = wrap_angle(state.yaw_rad + heading_rate * dt)
 
         if target.flight_path_angle_rad is not None:
@@ -75,8 +79,11 @@ class KinematicFDM:
         altitude = max(self.min_altitude_m, -float(position[2]))
         position[2] = -altitude
 
-        bank = clamp(math.atan(heading_rate * next_speed / G0), -self.max_bank_rad, self.max_bank_rad)
-
+        bank = clamp(
+            math.atan(heading_rate * next_speed / G0),
+            -self.max_bank_rad,
+            self.max_bank_rad,
+        )
         next_state.position_ned_m = position
         next_state.velocity_ned_mps = velocity
         next_state.yaw_rad = heading
