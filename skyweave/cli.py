@@ -135,8 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--selfplay-fraction",
         type=float,
         default=0.0,
-        help="Fraction of independent opponents controlled by the frozen learner snapshot.",
+        help="Fraction of opponents sampled from the frozen policy league.",
     )
+    ffa_train.add_argument(
+        "--league-checkpoints",
+        action="append",
+        default=None,
+        help="Extra frozen policy checkpoint added to the opponent league; repeatable.",
+    )
+    ffa_train.add_argument("--league-size", type=int, default=8)
     ffa_train.add_argument("--snapshot-interval", type=int, default=30)
     ffa_train.add_argument(
         "--duel-fraction",
@@ -450,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
             fleet_selfplay=args.fleet_selfplay,
             target_selection_mode=args.target_selection_mode,
             reward_mode=args.reward_mode,
+            league_checkpoints=args.league_checkpoints,
+            league_size=args.league_size,
             progress_callback=ffa_report,
         )
         print(

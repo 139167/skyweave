@@ -12,6 +12,7 @@ from skyweave.core.ffa import (
 )
 from skyweave.core.gym_env import OBSERVATION_NAMES
 from skyweave.training.ffa import (
+    FFASelfPlayEnv,
     evaluate_ffa_rule,
     train_ffa,
 )
@@ -251,6 +252,67 @@ def test_fleet_selfplay_training_smoke(tmp_path: Path) -> None:
     )
     assert Path(result.checkpoint_path).exists()
     assert result.history[0]["agent_transitions"] == 24.0
+
+
+def test_selfplay_env_samples_from_policy_league() -> None:
+    env = FFAEnv(n_agents=3, seed=0)
+    env.reset(seed=0)
+    policy_a = ActorCritic(
+        len(FFA_OBSERVATION_NAMES),
+        3,
+        hidden_sizes=(16, 16),
+    )
+    policy_b = ActorCritic(
+        len(FFA_OBSERVATION_NAMES),
+        3,
+        hidden_sizes=(16, 16),
+    )
+    wrapper = FFASelfPlayEnv(
+        env,
+        [policy_a, policy_b],
+        selfplay_fraction=1.0,
+        seed=0,
+    )
+    observation, _ = wrapper.reset(seed=0)
+    assert observation.shape == (len(FFA_OBSERVATION_NAMES),)
+    assert all(opponent in {policy_a, policy_b} for opponent in wrapper.active_opponents[1:])
+    _, _, terminated, truncated, _ = wrapper.step(
+        np.zeros(3, dtype=np.float32)
+    )
+    assert not (terminated and truncated)
+
+
+def test_league_training_smoke(tmp_path: Path) -> None:
+    pytest.importorskip("torch")
+    base = ActorCritic(len(OBSERVATION_NAMES), 3, hidden_sizes=(16, 16))
+    base_path = tmp_path / "base.pt"
+    save_policy_checkpoint(base_path, base, {})
+    config = PPOConfig(
+        total_steps=8,
+        num_envs=1,
+        rollout_steps=8,
+        epochs=1,
+        minibatch_size=8,
+        hidden_sizes=(16, 16),
+        eval_interval=8,
+        eval_episodes=1,
+        save_interval=8,
+        seed=0,
+        behavior_coef=0.0,
+        critic_warmup_iterations=0,
+    )
+    result = train_ffa(
+        config,
+        tmp_path / "league_run",
+        n_agents=3,
+        init_checkpoint=base_path,
+        residual_actor=True,
+        selfplay_fraction=1.0,
+        snapshot_interval=1,
+        league_checkpoints=[base_path],
+        league_size=3,
+    )
+    assert result.history[0]["league_size"] == 3
 
 
 def test_expand_residual_checkpoint_preserves_old_features(

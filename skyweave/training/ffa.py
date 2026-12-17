@@ -7,7 +7,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import torch
@@ -24,6 +24,7 @@ from .policy import (
     ActorCritic,
     ResidualActor,
     initialize_policy_from_checkpoint,
+    load_policy_checkpoint,
     save_policy_checkpoint,
 )
 from .ppo import (
@@ -47,18 +48,18 @@ class FFATrainResult:
 
 
 class FFASelfPlayEnv:
-    """Single-learner view whose other aircraft mix frozen policy and rules.
+    """Single-learner view whose opponents mix a frozen policy league and rules.
 
-    The opponent policy is evaluated with the same 68-dim per-agent
-    observation, and all aircraft act simultaneously through ``step_all``.
-    Mixing deterministic policy copies with rule pilots avoids a closed
-    self-play loop while preserving the multi-agent pressure of the furball.
+    Each opponent independently samples either one policy from the current
+    historical snapshot league or an interpretable rule pilot at reset. The
+    chosen policy object is retained for that episode, so adding snapshots to
+    the league does not change an ongoing fight.
     """
 
     def __init__(
         self,
         env: FFAEnv,
-        opponent_policy: ActorCritic,
+        opponent_policy: ActorCritic | Sequence[ActorCritic],
         *,
         selfplay_fraction: float,
         seed: int,
@@ -66,10 +67,19 @@ class FFASelfPlayEnv:
         if not 0.0 <= selfplay_fraction <= 1.0:
             raise ValueError("selfplay_fraction must lie in [0, 1].")
         self.env = env
-        self.opponent_policy = opponent_policy
+        if isinstance(opponent_policy, ActorCritic):
+            self.opponent_policies = [opponent_policy]
+        else:
+            self.opponent_policies = list(opponent_policy)
+        if not self.opponent_policies:
+            raise ValueError("FFASelfPlayEnv requires at least one policy opponent.")
+        self.opponent_policy = self.opponent_policies[0]
         self.selfplay_fraction = float(selfplay_fraction)
         self.rng = np.random.default_rng(seed)
         self.use_policy = np.zeros(env.n_agents, dtype=bool)
+        self.active_opponents: list[ActorCritic | None] = [
+            None
+        ] * env.n_agents
         self.action_space = env.action_space
         self.observation_space = env.observation_space
 
@@ -77,7 +87,13 @@ class FFASelfPlayEnv:
         observation, info = self.env.reset(seed=seed, options=options)
         if seed is not None:
             self.rng = np.random.default_rng(seed + 1_000_003)
-        self.use_policy = self.rng.random(self.env.n_agents) < self.selfplay_fraction
+        self.use_policy[:] = False
+        self.active_opponents = [None] * self.env.n_agents
+        for index in range(1, self.env.n_agents):
+            if self.rng.random() < self.selfplay_fraction:
+                policy_index = int(self.rng.integers(len(self.opponent_policies)))
+                self.use_policy[index] = True
+                self.active_opponents[index] = self.opponent_policies[policy_index]
         self.use_policy[0] = False
         return observation, info
 
@@ -85,20 +101,28 @@ class FFASelfPlayEnv:
         all_observations = self.env.agent_observations()
         actions = np.zeros((self.env.n_agents, 3), dtype=np.float32)
         actions[0] = np.asarray(action, dtype=np.float32)
-        policy_indices = [
-            index
-            for index in range(1, self.env.n_agents)
-            if self.env.alive_mask[index] and self.use_policy[index]
-        ]
-        if policy_indices:
-            device = next(self.opponent_policy.parameters()).device
+        grouped_indices: dict[int, list[int]] = {}
+        policies_by_id: dict[int, ActorCritic] = {}
+        for index in range(1, self.env.n_agents):
+            if not self.env.alive_mask[index]:
+                continue
+            policy_opponent = self.active_opponents[index]
+            if policy_opponent is None:
+                continue
+            key = id(policy_opponent)
+            grouped_indices.setdefault(key, []).append(index)
+            policies_by_id[key] = policy_opponent
+
+        for key, policy_indices in grouped_indices.items():
+            policy_opponent = policies_by_id[key]
+            device = next(policy_opponent.parameters()).device
             observation_tensor = torch.as_tensor(
                 all_observations[policy_indices],
                 dtype=torch.float32,
                 device=device,
             )
             with torch.no_grad():
-                policy_actions = self.opponent_policy.act(
+                policy_actions = policy_opponent.act(
                     observation_tensor,
                     deterministic=True,
                 )[0]
@@ -107,7 +131,7 @@ class FFASelfPlayEnv:
         for index in range(1, self.env.n_agents):
             if (
                 self.env.alive_mask[index]
-                and not self.use_policy[index]
+                and self.active_opponents[index] is None
             ):
                 actions[index] = self.env.rule_action_for(index)
 
@@ -124,6 +148,35 @@ class FFASelfPlayEnv:
 
     def close(self) -> None:
         self.env.close()
+
+
+def _load_league_policy(
+    path: str | Path,
+    *,
+    observation_dim: int,
+    action_dim: int,
+    hidden_sizes: tuple[int, ...],
+    device: torch.device,
+) -> ActorCritic:
+    """Load a frozen league opponent compatible with the active observation."""
+    source, _ = load_policy_checkpoint(path)
+    wrap_residual = isinstance(source.actor, ResidualActor)
+    policy = ActorCritic(
+        observation_dim,
+        action_dim,
+        hidden_sizes=hidden_sizes,
+    ).to(device)
+    initialize_policy_from_checkpoint(
+        policy,
+        path,
+        residual_start=len(OBSERVATION_NAMES),
+        wrap_residual=wrap_residual,
+    )
+    policy.to(device)
+    policy.eval()
+    for parameter in policy.parameters():
+        parameter.requires_grad_(False)
+    return policy
 
 
 def _collect_fleet_rollout(
@@ -471,6 +524,8 @@ def train_ffa(
     fleet_selfplay: bool = False,
     target_selection_mode: str = "nearest",
     reward_mode: str = "combat",
+    league_checkpoints: Sequence[str | Path] | None = None,
+    league_size: int = 8,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> FFATrainResult:
     """Fine-tune one learned ego against independent FFA opponents.
@@ -487,6 +542,9 @@ def train_ffa(
         raise ValueError("duel_fraction must lie in [0, 1].")
     if fleet_selfplay and duel_fraction > 0.0:
         raise ValueError("fleet_selfplay requires duel_fraction=0.")
+    if league_size < 1:
+        raise ValueError("league_size must be at least 1.")
+    league_checkpoint_paths = [str(path) for path in (league_checkpoints or [])]
     device = torch.device(config.device)
     batch_size = config.num_envs * config.rollout_steps
     iterations = max(1, config.total_steps // batch_size)
@@ -548,16 +606,28 @@ def train_ffa(
         )
         for env_index in range(config.num_envs)
     ]
-    opponent_policy: ActorCritic | None = None
+    league_policies: list[ActorCritic] | None = None
     if selfplay_fraction > 0.0 and not fleet_selfplay:
-        opponent_policy = copy.deepcopy(policy).to(device)
-        opponent_policy.eval()
-        for parameter in opponent_policy.parameters():
+        initial_snapshot = copy.deepcopy(policy).to(device)
+        initial_snapshot.eval()
+        for parameter in initial_snapshot.parameters():
             parameter.requires_grad_(False)
+        league_policies = [initial_snapshot]
+        for checkpoint_path in league_checkpoint_paths:
+            league_policies.append(
+                _load_league_policy(
+                    checkpoint_path,
+                    observation_dim=observation_dim,
+                    action_dim=action_dim,
+                    hidden_sizes=tuple(config.hidden_sizes),
+                    device=device,
+                )
+            )
+        league_policies = league_policies[:league_size]
         envs: list[Any] = [
             FFASelfPlayEnv(
                 env,
-                opponent_policy,
+                league_policies,
                 selfplay_fraction=selfplay_fraction,
                 seed=config.seed + env_index,
             )
@@ -597,6 +667,8 @@ def train_ffa(
     config_payload["fleet_selfplay"] = fleet_selfplay
     config_payload["target_selection_mode"] = target_selection_mode
     config_payload["reward_mode"] = reward_mode
+    config_payload["league_checkpoints"] = league_checkpoint_paths
+    config_payload["league_size"] = league_size
     config_payload["ffa_reward"] = asdict(reward_config)
     (output_path / "config.json").write_text(
         json.dumps(config_payload, indent=2),
@@ -640,6 +712,8 @@ def train_ffa(
         "fleet_selfplay": fleet_selfplay,
         "target_selection_mode": target_selection_mode,
         "reward_mode": reward_mode,
+        "league_checkpoints": league_checkpoint_paths,
+        "league_size": league_size,
     }
 
     for iteration in range(1, iterations + 1):
@@ -670,13 +744,24 @@ def train_ffa(
             reference_actor=reference_actor,
         )
         if (
-            not fleet_selfplay
-            and opponent_policy is not None
+            league_policies is not None
             and snapshot_interval > 0
             and iteration % snapshot_interval == 0
         ):
-            opponent_policy.load_state_dict(policy.state_dict())
-            opponent_policy.eval()
+            snapshot = copy.deepcopy(policy).to(device)
+            snapshot.eval()
+            for parameter in snapshot.parameters():
+                parameter.requires_grad_(False)
+            if len(league_policies) >= league_size:
+                if league_size == 1:
+                    league_policies[0] = snapshot
+                else:
+                    # Keep the original seed opponent and the most recent
+                    # league_size - 1 snapshots.
+                    del league_policies[1]
+                    league_policies.append(snapshot)
+            else:
+                league_policies.append(snapshot)
         env_steps = iteration * batch_size
         row: dict[str, Any] = {
             "iteration": iteration,
@@ -685,6 +770,8 @@ def train_ffa(
             **stats,
             **update_metrics,
         }
+        if league_policies is not None:
+            row["league_size"] = len(league_policies)
         should_evaluate = config.eval_interval > 0 and (
             iteration == iterations
             or env_steps % config.eval_interval < batch_size
