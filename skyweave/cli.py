@@ -94,6 +94,103 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--output", type=str, default="runs/replays/replay.mp4")
     replay.add_argument("--poster", type=str, default=None)
     replay.add_argument("--title", type=str, default="Skyweave Simulation Replay")
+
+    ffa_train = subparsers.add_parser(
+        "ffa-train",
+        help="Fine-tune a WVR policy in 4-way free-for-all combat.",
+    )
+    ffa_train.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Load PPOConfig from JSON; PPO training flags are then ignored.",
+    )
+    ffa_train.add_argument("--steps", type=int, default=100_000)
+    ffa_train.add_argument("--num-envs", type=int, default=8)
+    ffa_train.add_argument("--rollout-steps", type=int, default=64)
+    ffa_train.add_argument("--n-agents", type=int, default=4)
+    ffa_train.add_argument("--seed", type=int, default=0)
+    ffa_train.add_argument(
+        "--init-checkpoint",
+        type=str,
+        default="artifacts/ppo_wvr_smooth_best.pt",
+    )
+    ffa_train.add_argument(
+        "--from-scratch",
+        action="store_true",
+        help="Ignore the pretrained WVR prior and train a standard actor from random weights.",
+    )
+    ffa_train.add_argument("--output", type=str, default="runs/ffa_ppo")
+    ffa_train.add_argument("--eval-episodes", type=int, default=20)
+    ffa_train.add_argument("--eval-interval", type=int, default=20_000)
+    ffa_train.add_argument("--save-interval", type=int, default=20_000)
+    ffa_train.add_argument("--behavior-coef", type=float, default=0.01)
+    ffa_train.add_argument("--learning-rate", type=float, default=None)
+    ffa_train.add_argument("--gamma", type=float, default=0.998)
+    ffa_train.add_argument("--ent-coef", type=float, default=0.0)
+    ffa_train.add_argument("--epochs", type=int, default=4)
+    ffa_train.add_argument("--init-std", type=float, default=0.08)
+    ffa_train.add_argument("--target-kl", type=float, default=0.02)
+    ffa_train.add_argument(
+        "--selfplay-fraction",
+        type=float,
+        default=0.0,
+        help="Fraction of independent opponents controlled by the frozen learner snapshot.",
+    )
+    ffa_train.add_argument("--snapshot-interval", type=int, default=30)
+    ffa_train.add_argument(
+        "--duel-fraction",
+        type=float,
+        default=0.0,
+        help="Fraction of training environments that start as close turning duels.",
+    )
+    ffa_train.add_argument(
+        "--residual",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Freeze the 1v1 actor and train only an FFA-context residual head.",
+    )
+    ffa_train.add_argument("--opponent-min-g", type=float, default=7.0)
+    ffa_train.add_argument("--opponent-max-g", type=float, default=7.0)
+
+    ffa_eval = subparsers.add_parser(
+        "ffa-eval",
+        help="Evaluate a policy against independent rule opponents in FFA.",
+    )
+    ffa_eval.add_argument("--checkpoint", type=str, required=True)
+    ffa_eval.add_argument("--episodes", type=int, default=100)
+    ffa_eval.add_argument("--seed", type=int, default=10_000)
+    ffa_eval.add_argument("--n-agents", type=int, default=4)
+
+    ffa_replay = subparsers.add_parser(
+        "ffa-replay",
+        help="Render a real 4-way FFA episode to a 3D MP4 replay.",
+    )
+    ffa_replay.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_ffa_residual.pt",
+    )
+    ffa_replay.add_argument("--seed", type=int, default=10_000)
+    ffa_replay.add_argument("--n-agents", type=int, default=4)
+    ffa_replay.add_argument("--fps", type=int, default=10)
+    ffa_replay.add_argument("--width", type=int, default=1280)
+    ffa_replay.add_argument("--height", type=int, default=720)
+    ffa_replay.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/videos/ffa_residual_3d.mp4",
+    )
+    ffa_replay.add_argument(
+        "--poster",
+        type=str,
+        default="artifacts/videos/ffa_residual_3d.png",
+    )
+    ffa_replay.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | 4-Way FFA | Residual BFM Policy",
+    )
     return parser
 
 
@@ -243,6 +340,118 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.command == "ffa-train":
+        from .training.ffa import train_ffa
+        from .training.ppo import PPOConfig
+
+        init_checkpoint = None if args.from_scratch else args.init_checkpoint
+        use_residual = bool(args.residual and init_checkpoint is not None)
+        learning_rate = args.learning_rate
+        if learning_rate is None:
+            learning_rate = 5e-4 if use_residual else 5e-5
+        if args.config:
+            config = PPOConfig.from_json(args.config)
+        else:
+            config = PPOConfig(
+                total_steps=args.steps,
+                num_envs=args.num_envs,
+                rollout_steps=args.rollout_steps,
+                seed=args.seed,
+                gamma=args.gamma,
+                eval_episodes=args.eval_episodes,
+                behavior_coef=args.behavior_coef,
+                ent_coef=args.ent_coef,
+                epochs=args.epochs,
+                learning_rate=learning_rate,
+                target_kl=args.target_kl,
+                eval_interval=args.eval_interval,
+                save_interval=args.save_interval,
+            )
+
+        def ffa_report(row: dict) -> None:
+            eval_text = ""
+            if "eval" in row:
+                evaluation = row["eval"]
+                eval_text = (
+                    f" eval_win={evaluation['win_rate']:.2f}"
+                    f" eval_kills={evaluation['mean_kills']:.2f}"
+                )
+            print(
+                f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                f"return={row['mean_episode_return']:.2f} "
+                f"win={row['success_rate']:.2f} "
+                f"kl={row['approx_kl']:.4f}{eval_text}"
+            )
+
+        result = train_ffa(
+            config,
+            args.output,
+            n_agents=args.n_agents,
+            init_checkpoint=init_checkpoint,
+            init_action_std=args.init_std,
+            selfplay_fraction=args.selfplay_fraction,
+            snapshot_interval=args.snapshot_interval,
+            duel_fraction=args.duel_fraction,
+            residual_actor=use_residual,
+            opponent_load_factor_range=(
+                args.opponent_min_g,
+                args.opponent_max_g,
+            ),
+            progress_callback=ffa_report,
+        )
+        print(
+            json.dumps(
+                {
+                    "checkpoint": result.checkpoint_path,
+                    "best_checkpoint": result.best_checkpoint_path,
+                    "env_steps": result.env_steps,
+                    "pre_train_eval": result.pre_train_eval,
+                    "final_eval": result.final_eval,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "ffa-eval":
+        from .training.ffa import (
+            evaluate_ffa_policy,
+            evaluate_ffa_random,
+            evaluate_ffa_rule,
+        )
+        from .training.policy import load_policy_checkpoint
+
+        policy, _ = load_policy_checkpoint(args.checkpoint)
+        common = {
+            "episodes": args.episodes,
+            "seed": args.seed,
+            "n_agents": args.n_agents,
+        }
+        report_data = {
+            "learned": evaluate_ffa_policy(policy, **common),
+            "rule": evaluate_ffa_rule(**common),
+            "random": evaluate_ffa_random(**common),
+        }
+        print(json.dumps(report_data, indent=2))
+        return 0
+
+    if args.command == "ffa-replay":
+        from .replay.ffa import render_ffa_checkpoint_replay
+
+        result = render_ffa_checkpoint_replay(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            n_agents=args.n_agents,
+            poster_path=args.poster,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+            title=args.title,
+        )
+        print(json.dumps(result, indent=2))
         return 0
 
     scenario = SCENARIOS[args.scenario]
