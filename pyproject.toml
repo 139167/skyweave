@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skyweave"
+version = "0.1.0"
+description = "Interpretable multi-task air combat simulation and multi-agent decision platform"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+  { name = "MMiter", email = "mitermi2022@163.com" },
+]
+dependencies = [
+  "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+sim = [
+  "gymnasium>=1.4.0",
+  "jsbsim>=1.3.3",
+]
+dev = [
+  "pytest>=9.0",
+]
+all = [
+  "gymnasium>=1.4.0",
+  "jsbsim>=1.3.3",
+  "pytest>=9.0",
+]
+
+[project.scripts]
+skyweave-demo = "skyweave.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["skyweave*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
