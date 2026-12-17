@@ -43,15 +43,15 @@
 ```bash
 ./.venv/bin/python -m skyweave.cli replay \
   --policy ppo \
-  --checkpoint artifacts/ppo_wvr_bfm_10k.pt \
+  --checkpoint artifacts/ppo_wvr_dagger_20k.pt \
   --scenario wvr \
   --backend kinematic \
   --randomize \
-  --seed 10022 \
+  --seed 10024 \
   --fps 20 \
-  --output artifacts/videos/wvr_bfm_3d.mp4 \
-  --poster artifacts/videos/wvr_bfm_3d.png \
-  --title "Skyweave | WVR BFM: Energy + Yo-Yo + Reactive Red | PPO 10k"
+  --output artifacts/videos/wvr_dagger_3d.mp4 \
+  --poster artifacts/videos/wvr_dagger_3d.png \
+  --title "Skyweave | WVR DAgger+PPO | 3D Gun Tracking | 20k"
 ```
 
 渲染规则策略（带 Router/技能依据）：
@@ -78,10 +78,10 @@
 
 ## 当前示例
 
-- 视频：[wvr_bfm_3d.mp4](../artifacts/videos/wvr_bfm_3d.mp4)
-- 封面：[wvr_bfm_3d.png](../artifacts/videos/wvr_bfm_3d.png)
+- 视频：[wvr_dagger_3d.mp4](../artifacts/videos/wvr_dagger_3d.mp4)
+- 封面：[wvr_dagger_3d.png](../artifacts/videos/wvr_dagger_3d.png)
 
-这是 `ppo_wvr_bfm_10k` 在“对头交汇 + 红方反制 + 能量管理 + 机炮弹道 + BFM”随机 WVR 场景、种子 10022 下的一次真实成功对局（49.5 秒，1280×720，20fps，H.264）。对局中高度变化 854.6 m、速度变化 69.3 m/s、9 次滚转方向变化，最终机炮命中。
+这是 `ppo_wvr_dagger_20k` 在随机 WVR 场景、种子 10024 下的一次真实成功对局（43.5 秒，1280×720，20fps，H.264）。对局中高度变化 160.9 m、速度变化 61.3 m/s、5 次滚转方向变化、3 次点射，最终机炮命中。
 
 ## 后续扩展
 

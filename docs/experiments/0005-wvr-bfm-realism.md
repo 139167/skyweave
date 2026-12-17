@@ -1,5 +1,7 @@
 # 0005：让 WVR 策略更接近真实 BFM
 
+> 本报告记录加入 DAgger 训练优化之前的 BFM 策略；后续优化见 [0006](0006-dagger-policy-optimization.md)。
+
 ## 问题
 
 上一版 WVR 策略虽然能命中和对抗红方，但行为看起来偏“抽象”：
