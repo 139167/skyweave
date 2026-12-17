@@ -28,6 +28,7 @@ class ReplaySegment:
     decision: dict[str, Any] | None
     reward: float
     reward_terms: dict[str, float]
+    gun_event: dict[str, Any] | None
     end_concepts: dict[str, Any]
     end_termination_reason: str | None
 
@@ -114,6 +115,9 @@ def record_episode(
                 decision=decision,
                 reward=float(reward),
                 reward_terms=dict(info["reward_terms"]),
+                gun_event=(
+                    dict(info["gun_event"]) if info.get("gun_event") else None
+                ),
                 end_concepts=dict(end_concepts),
                 end_termination_reason=termination_reason,
             )

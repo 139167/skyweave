@@ -42,7 +42,7 @@ class ActorCritic(nn.Module):
         action_dim: int,
         hidden_sizes: tuple[int, ...] = (128, 128),
         *,
-        init_log_std: float = -1.5,
+        init_log_std: float = -2.5,
     ) -> None:
         super().__init__()
         self.observation_dim = observation_dim

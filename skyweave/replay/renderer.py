@@ -432,6 +432,7 @@ def _draw_axes(
 
 def _draw_scene_3d(
     episode: ReplayEpisode,
+    segment: ReplaySegment,
     own: AircraftState,
     target: AircraftState,
     concepts: TacticalConcepts,
@@ -454,6 +455,27 @@ def _draw_scene_3d(
     )
     _draw_trail(draw, geometry, own_trail, BLUE)
     _draw_trail(draw, geometry, target_trail, RED)
+    if segment.gun_event:
+        if segment.gun_event.get("blue_fired"):
+            own_enu = _enu_position(own)
+            _draw_segment_3d(
+                draw,
+                geometry,
+                own_enu,
+                own_enu + _enu_forward(own) * 1300.0,
+                YELLOW,
+                width=2,
+            )
+        if segment.gun_event.get("red_fired"):
+            target_enu = _enu_position(target)
+            _draw_segment_3d(
+                draw,
+                geometry,
+                target_enu,
+                target_enu + _enu_forward(target) * 1300.0,
+                YELLOW,
+                width=2,
+            )
     _draw_aircraft(draw, geometry, target, RED, "RED-1")
     _draw_aircraft(draw, geometry, own, BLUE, "BLUE-1")
     _draw_axes(draw, geometry)
@@ -489,8 +511,10 @@ def _draw_scene_3d(
 
     if show_terminal and episode.termination_reason:
         labels = {
+            "gun_hit": ("GUN HIT", GREEN),
             "gun_envelope_reached": ("GUN ENVELOPE REACHED", GREEN),
             "blue_shot_down": ("BLUE SHOT DOWN", RED),
+            "mutual_gun_hit": ("MUTUAL GUN HIT", YELLOW),
             "mutual_gun_solution": ("MUTUAL GUN SOLUTION", YELLOW),
             "timeout": ("EPISODE TIMEOUT", YELLOW),
             "own_altitude_loss": ("OWN AIRCRAFT LOST", RED),
@@ -593,14 +617,19 @@ def _draw_hud(
         ("RANGE", f"{concepts.range_km:5.2f} km", "ANGLE-OFF", f"{concepts.angle_off_deg:5.1f}°"),
         ("ASPECT", f"{concepts.target_aspect_deg:5.1f}°", "CLOSURE", f"{concepts.closure_mps:+6.0f} m/s"),
         ("ENERGY ADV", f"{concepts.energy_advantage_m:+6.0f} m", "FUEL", f"{concepts.fuel_fraction * 100:5.1f}%"),
-        ("GUN ENV", "YES" if concepts.within_gun_envelope else "NO", "ENEMY GUN", "YES" if concepts.enemy_gun_threat else "NO"),
+        (
+            f"GUN LEAD {concepts.gun_lead_error_deg:4.1f}°",
+            "YES" if concepts.gun_solution_ready else "NO",
+            "ENEMY GUN",
+            "YES" if concepts.enemy_gun_threat else "NO",
+        ),
     ]
     row_y = y0 + 38
     for left_label, left_value, right_label, right_value in rows:
         draw.text((x0 + 14, row_y), left_label, font=_font(11, "bold"), fill=MUTED)
         left_color = (
             GREEN
-            if left_label == "GUN ENV" and concepts.within_gun_envelope
+            if left_label.startswith("GUN LEAD") and concepts.gun_solution_ready
             else TEXT
         )
         draw.text((x0 + 14, row_y + 16), left_value, font=_font(16, "mono"), fill=left_color)
@@ -636,10 +665,18 @@ def _draw_hud(
     y0, y1 = 560, 688
     _draw_card(draw, (x0, y0, x1, y1), "DECISION BASIS")
     target = segment.flight_target
-    action_line = (
-        f"ACTION  HDG {math.degrees(target['heading_rad']) % 360:03.0f}°  "
-        f"ALT {target['altitude_m']:4.0f} m  SPD {target['speed_mps']:3.0f} m/s"
-    )
+    flight_path_angle = target.get("flight_path_angle_rad")
+    if flight_path_angle is not None:
+        action_line = (
+            f"ACTION  HDG {math.degrees(target['heading_rad']) % 360:03.0f}°  "
+            f"FPA {math.degrees(flight_path_angle):+5.1f}°  "
+            f"SPD {target['speed_mps']:3.0f} m/s"
+        )
+    else:
+        action_line = (
+            f"ACTION  HDG {math.degrees(target['heading_rad']) % 360:03.0f}°  "
+            f"ALT {target['altitude_m']:4.0f} m  SPD {target['speed_mps']:3.0f} m/s"
+        )
     draw.text((x0 + 14, y0 + 38), action_line, font=_font(12, "mono"), fill=TEXT)
 
     if segment.decision:
@@ -722,6 +759,7 @@ def _render_frame(
     _draw_header(canvas, episode)
     map_image = _draw_scene_3d(
         episode,
+        segment,
         own,
         target,
         concepts,
@@ -781,7 +819,7 @@ def render_replay(
     total_frames = sum(frames_per_segment) + hold_frames
     poster_target = (
         total_frames - hold_frames - 1
-        if episode.termination_reason == "gun_envelope_reached"
+        if episode.termination_reason in {"gun_hit", "gun_envelope_reached"}
         else total_frames // 2
     )
 

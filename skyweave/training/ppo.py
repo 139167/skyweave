@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,13 +14,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from ..core.gym_env import (
-    DEFAULT_MAX_ALTITUDE_DELTA_M,
-    DEFAULT_MAX_HEADING_DELTA_RAD,
-    OBSERVATION_INDEX,
-    OBSERVATION_NAMES,
-    AirCombatEnv,
-)
+from ..core.gym_env import OBSERVATION_NAMES, AirCombatEnv
 from ..core.geometry import wrap_angle
 from ..core.router import RuleBasedRouter
 from ..core.simulation import SCENARIOS, Scenario
@@ -34,11 +30,11 @@ class PPOConfig:
     gamma: float = 0.99
     gae_lambda: float = 0.95
     clip_ratio: float = 0.2
-    learning_rate: float = 1e-4
-    ent_coef: float = 0.0005
+    learning_rate: float = 5e-5
+    ent_coef: float = 0.0
     vf_coef: float = 0.5
     max_grad_norm: float = 0.5
-    epochs: int = 4
+    epochs: int = 2
     minibatch_size: int = 256
     hidden_sizes: tuple[int, ...] = (128, 128)
     seed: int = 0
@@ -49,12 +45,12 @@ class PPOConfig:
     save_interval: int = 10_000
     device: str = "cpu"
     target_kl: float | None = None
-    bc_steps: int = 8_192
-    bc_epochs: int = 30
+    bc_steps: int = 16_384
+    bc_epochs: int = 120
     bc_batch_size: int = 128
     bc_learning_rate: float = 1e-3
     critic_warmup_iterations: int = 5
-    behavior_coef: float = 0.2
+    behavior_coef: float = 0.5
 
     @classmethod
     def from_json(cls, path: str | Path) -> "PPOConfig":
@@ -172,7 +168,10 @@ def _collect_rollout(
                 completed_returns.append(float(episode_returns[env_index]))
                 completed_lengths.append(int(episode_lengths[env_index]))
                 completed_success.append(
-                    float(info.get("termination_reason") == "gun_envelope_reached")
+                    float(
+                        info.get("termination_reason")
+                        in {"gun_hit", "gun_envelope_reached"}
+                    )
                 )
                 obs_i, _ = env.reset()
                 episode_returns[env_index] = 0.0
@@ -241,6 +240,7 @@ def _ppo_update(
     device: torch.device,
     *,
     train_actor: bool = True,
+    reference_actor: nn.Module | None = None,
 ) -> dict[str, float]:
     steps, num_envs, observation_dim = batch.observations.shape
     action_dim = batch.raw_actions.shape[-1]
@@ -301,12 +301,16 @@ def _ppo_update(
                 )
                 policy_loss = -torch.min(surrogate_1, surrogate_2).mean()
                 entropy_mean = entropy.mean()
-                expert_action = _expert_action_from_observation(observations[indices])
                 predicted_mean = torch.tanh(policy.actor(observations[indices]))
-                behavior_loss = torch.nn.functional.mse_loss(
-                    predicted_mean,
-                    expert_action,
-                )
+                if reference_actor is not None and config.behavior_coef > 0.0:
+                    with torch.no_grad():
+                        expert_action = torch.tanh(reference_actor(observations[indices]))
+                    behavior_loss = torch.nn.functional.mse_loss(
+                        predicted_mean,
+                        expert_action,
+                    )
+                else:
+                    behavior_loss = torch.zeros((), device=device)
                 loss = (
                     policy_loss
                     + config.vf_coef * value_loss
@@ -367,28 +371,6 @@ def _ppo_update(
         "behavior_loss": float(np.mean(behavior_losses)),
         "stopped_early": float(stopped_early),
     }
-
-
-def _expert_action_from_observation(observations: torch.Tensor) -> torch.Tensor:
-    """Rule-expert mean action derived from named, physical observations."""
-    bearing_error = (
-        observations[:, OBSERVATION_INDEX["bearing_error_norm"]] * torch.pi
-    )
-    altitude_error = (
-        observations[:, OBSERVATION_INDEX["altitude_error_norm"]] * 2000.0
-    )
-    heading_action = torch.clamp(
-        bearing_error / DEFAULT_MAX_HEADING_DELTA_RAD,
-        -1.0,
-        1.0,
-    )
-    altitude_action = torch.clamp(
-        altitude_error / DEFAULT_MAX_ALTITUDE_DELTA_M,
-        -1.0,
-        1.0,
-    )
-    speed_action = torch.zeros_like(heading_action)
-    return torch.stack([heading_action, altitude_action, speed_action], dim=-1)
 
 
 def _collect_expert_dataset(
@@ -494,6 +476,7 @@ def train_ppo(
 
     pre_train_eval: dict[str, Any] | None = None
     bc_loss: float | None = None
+    reference_actor: nn.Module | None = None
     if config.bc_steps > 0 and config.bc_epochs > 0:
         bc_observations, bc_actions = _collect_expert_dataset(scenario, config)
         bc_loss = _behavior_clone_actor(
@@ -511,6 +494,10 @@ def train_ppo(
             randomize=config.randomize,
             seed=config.seed + 10_000,
         )
+        reference_actor = copy.deepcopy(policy.actor).to(device)
+        reference_actor.eval()
+        for parameter in reference_actor.parameters():
+            parameter.requires_grad_(False)
 
     config_payload = asdict(config)
     config_payload["observation_names"] = list(OBSERVATION_NAMES)
@@ -544,6 +531,7 @@ def train_ppo(
             config,
             device,
             train_actor=train_actor,
+            reference_actor=reference_actor,
         )
         env_steps = iteration * batch_size
         row: dict[str, Any] = {
@@ -656,7 +644,11 @@ def _run_evaluation(
         "std_return": float(np.std(returns)),
         "mean_length": float(np.mean(lengths)),
         "success_rate": float(
-            reasons.get("gun_envelope_reached", 0) / max(episodes, 1)
+            (
+                reasons.get("gun_hit", 0)
+                + reasons.get("gun_envelope_reached", 0)
+            )
+            / max(episodes, 1)
         ),
         "termination_counts": reasons,
         "mean_final_range_km": float(np.mean(final_ranges)),
@@ -714,11 +706,19 @@ def rule_action(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
         env.scenario.tactical,
     )
     own = env.world.own
+    if proposal.target.flight_path_angle_rad is not None:
+        desired_flight_path = proposal.target.flight_path_angle_rad
+    else:
+        altitude_error = proposal.target.altitude_m - own.altitude_m
+        desired_climb = max(-80.0, min(80.0, 0.15 * altitude_error))
+        desired_flight_path = math.asin(
+            max(-0.45, min(0.45, desired_climb / max(own.speed_mps, 80.0)))
+        )
     action = np.array(
         [
             wrap_angle(proposal.target.heading_rad - own.heading_rad)
             / env.max_heading_delta_rad,
-            (proposal.target.altitude_m - own.altitude_m) / env.max_altitude_delta_m,
+            (desired_flight_path - own.pitch_rad) / env.max_flight_path_delta_rad,
             (proposal.target.speed_mps - own.speed_mps) / env.max_speed_delta_mps,
         ],
         dtype=np.float32,

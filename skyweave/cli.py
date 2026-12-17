@@ -42,12 +42,12 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--steps", type=int, default=20_000)
     train.add_argument("--num-envs", type=int, default=8)
     train.add_argument("--rollout-steps", type=int, default=64)
-    train.add_argument("--epochs", type=int, default=4)
+    train.add_argument("--epochs", type=int, default=2)
     train.add_argument("--seed", type=int, default=0)
     train.add_argument("--output", type=str, default="runs/ppo_wvr")
     train.add_argument("--eval-episodes", type=int, default=10)
-    train.add_argument("--bc-steps", type=int, default=8192)
-    train.add_argument("--bc-epochs", type=int, default=30)
+    train.add_argument("--bc-steps", type=int, default=16384)
+    train.add_argument("--bc-epochs", type=int, default=120)
     train.add_argument(
         "--no-bc",
         action="store_true",
