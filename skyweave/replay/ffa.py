@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from ..core.concepts import TacticalConfig
-from ..core.ffa import FFAEnv
+from ..core.ffa import FFAEnv, get_ffa_reward_config
 from ..core.state import AircraftState
 from ..training.policy import ActorCritic, load_policy_checkpoint
 from .renderer import (
@@ -71,6 +71,10 @@ class FFAReplayEpisode:
     total_reward: float
     termination_reason: str | None
     opponent_profiles: list[str]
+    control_mode: str = "heading"
+    turn_rate_gain: float = 1.0
+    target_selection_mode: str = "nearest"
+    reward_mode: str = "combat"
 
 
 def record_ffa_episode(
@@ -81,11 +85,22 @@ def record_ffa_episode(
     max_steps: int = 480,
     title: str = "Skyweave 4-Way FFA Replay",
     policy_name: str = "FFA residual PPO",
+    control_mode: str = "heading",
+    turn_rate_gain: float = 1.0,
+    target_selection_mode: str = "nearest",
+    reward_mode: str = "combat",
 ) -> FFAReplayEpisode:
     """Run one real FFA episode and record every physical transition."""
     import torch
 
-    env = FFAEnv(n_agents=n_agents, seed=seed)
+    env = FFAEnv(
+        n_agents=n_agents,
+        seed=seed,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_config=get_ffa_reward_config(reward_mode),
+    )
     observation, _ = env.reset(seed=seed)
     frames: list[FFAReplayStep] = []
     total_reward = 0.0
@@ -141,6 +156,10 @@ def record_ffa_episode(
         total_reward=total_reward,
         termination_reason=termination_reason,
         opponent_profiles=opponent_profiles,
+        control_mode=control_mode,
+        turn_rate_gain=turn_rate_gain,
+        target_selection_mode=target_selection_mode,
+        reward_mode=reward_mode,
     )
 
 
@@ -726,8 +745,23 @@ def render_ffa_checkpoint_replay(
     height: int = 720,
     fps: int = 10,
     title: str = "Skyweave 4-Way FFA Replay",
+    control_mode: str | None = None,
+    turn_rate_gain: float | None = None,
+    target_selection_mode: str | None = None,
+    reward_mode: str | None = None,
 ) -> dict[str, Any]:
     policy, metadata = load_policy_checkpoint(checkpoint)
+    resolved_control_mode = control_mode or metadata.get("control_mode", "heading")
+    resolved_turn_rate_gain = (
+        turn_rate_gain
+        if turn_rate_gain is not None
+        else float(metadata.get("turn_rate_gain", 1.0))
+    )
+    resolved_target_selection_mode = (
+        target_selection_mode
+        or metadata.get("target_selection_mode", "nearest")
+    )
+    resolved_reward_mode = reward_mode or metadata.get("reward_mode", "combat")
     stage = metadata.get("stage") or "checkpoint"
     episode = record_ffa_episode(
         policy=policy,
@@ -735,6 +769,10 @@ def render_ffa_checkpoint_replay(
         n_agents=n_agents,
         title=title,
         policy_name=f"FFA residual PPO ({stage})",
+        control_mode=resolved_control_mode,
+        turn_rate_gain=resolved_turn_rate_gain,
+        target_selection_mode=resolved_target_selection_mode,
+        reward_mode=resolved_reward_mode,
     )
     result = render_ffa_replay(
         episode,
@@ -752,4 +790,8 @@ def render_ffa_checkpoint_replay(
         "termination_reason": episode.termination_reason,
         "total_reward": episode.total_reward,
         "steps": len(episode.frames),
+        "control_mode": resolved_control_mode,
+        "turn_rate_gain": resolved_turn_rate_gain,
+        "target_selection_mode": resolved_target_selection_mode,
+        "reward_mode": resolved_reward_mode,
     }

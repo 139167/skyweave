@@ -152,6 +152,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ffa_train.add_argument("--opponent-min-g", type=float, default=7.0)
     ffa_train.add_argument("--opponent-max-g", type=float, default=7.0)
+    ffa_train.add_argument(
+        "--control-mode",
+        choices=("heading", "rate"),
+        default="heading",
+        help="Interpret heading action as target offset or normalized turn rate.",
+    )
+    ffa_train.add_argument("--turn-rate-gain", type=float, default=1.0)
+    ffa_train.add_argument(
+        "--target-selection-mode",
+        choices=("nearest", "vulnerable", "third_party", "energy"),
+        default="nearest",
+    )
+    ffa_train.add_argument(
+        "--reward-mode",
+        choices=("combat", "win"),
+        default="combat",
+    )
+    ffa_train.add_argument(
+        "--fleet-selfplay",
+        action="store_true",
+        help="Control every aircraft with the shared learner policy simultaneously.",
+    )
 
     ffa_eval = subparsers.add_parser(
         "ffa-eval",
@@ -161,6 +183,18 @@ def build_parser() -> argparse.ArgumentParser:
     ffa_eval.add_argument("--episodes", type=int, default=100)
     ffa_eval.add_argument("--seed", type=int, default=10_000)
     ffa_eval.add_argument("--n-agents", type=int, default=4)
+    ffa_eval.add_argument(
+        "--control-mode",
+        choices=("heading", "rate"),
+        default=None,
+    )
+    ffa_eval.add_argument("--turn-rate-gain", type=float, default=None)
+    ffa_eval.add_argument(
+        "--target-selection-mode",
+        choices=("nearest", "vulnerable", "third_party", "energy"),
+        default=None,
+    )
+    ffa_eval.add_argument("--reward-mode", choices=("combat", "win"), default=None)
 
     ffa_replay = subparsers.add_parser(
         "ffa-replay",
@@ -174,6 +208,18 @@ def build_parser() -> argparse.ArgumentParser:
     ffa_replay.add_argument("--seed", type=int, default=10_000)
     ffa_replay.add_argument("--n-agents", type=int, default=4)
     ffa_replay.add_argument("--fps", type=int, default=10)
+    ffa_replay.add_argument(
+        "--control-mode",
+        choices=("heading", "rate"),
+        default=None,
+    )
+    ffa_replay.add_argument("--turn-rate-gain", type=float, default=None)
+    ffa_replay.add_argument(
+        "--target-selection-mode",
+        choices=("nearest", "vulnerable", "third_party", "energy"),
+        default=None,
+    )
+    ffa_replay.add_argument("--reward-mode", choices=("combat", "win"), default=None)
     ffa_replay.add_argument("--width", type=int, default=1280)
     ffa_replay.add_argument("--height", type=int, default=720)
     ffa_replay.add_argument(
@@ -399,6 +445,11 @@ def main(argv: list[str] | None = None) -> int:
                 args.opponent_min_g,
                 args.opponent_max_g,
             ),
+            control_mode=args.control_mode,
+            turn_rate_gain=args.turn_rate_gain,
+            fleet_selfplay=args.fleet_selfplay,
+            target_selection_mode=args.target_selection_mode,
+            reward_mode=args.reward_mode,
             progress_callback=ffa_report,
         )
         print(
@@ -423,11 +474,26 @@ def main(argv: list[str] | None = None) -> int:
         )
         from .training.policy import load_policy_checkpoint
 
-        policy, _ = load_policy_checkpoint(args.checkpoint)
+        policy, metadata = load_policy_checkpoint(args.checkpoint)
+        control_mode = args.control_mode or metadata.get("control_mode", "heading")
+        turn_rate_gain = (
+            args.turn_rate_gain
+            if args.turn_rate_gain is not None
+            else float(metadata.get("turn_rate_gain", 1.0))
+        )
+        target_selection_mode = (
+            args.target_selection_mode
+            or metadata.get("target_selection_mode", "nearest")
+        )
+        reward_mode = args.reward_mode or metadata.get("reward_mode", "combat")
         common = {
             "episodes": args.episodes,
             "seed": args.seed,
             "n_agents": args.n_agents,
+            "control_mode": control_mode,
+            "turn_rate_gain": turn_rate_gain,
+            "target_selection_mode": target_selection_mode,
+            "reward_mode": reward_mode,
         }
         report_data = {
             "learned": evaluate_ffa_policy(policy, **common),
@@ -450,6 +516,10 @@ def main(argv: list[str] | None = None) -> int:
             height=args.height,
             fps=args.fps,
             title=args.title,
+            control_mode=args.control_mode,
+            turn_rate_gain=args.turn_rate_gain,
+            target_selection_mode=args.target_selection_mode,
+            reward_mode=args.reward_mode,
         )
         print(json.dumps(result, indent=2))
         return 0
