@@ -404,7 +404,7 @@ def _collect_expert_dataset(
     actions: list[np.ndarray] = []
     observation, _ = env.reset(seed=config.seed + 50_000)
     for _ in range(config.bc_steps):
-        action = _rule_action(env, observation)
+        action = rule_action(env, observation)
         observations.append(observation.copy())
         actions.append(action.copy())
         next_observation, _, terminated, truncated, _ = env.step(action)
@@ -700,7 +700,7 @@ def evaluate_policy(
         env.close()
 
 
-def _rule_action(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
+def rule_action(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
     del observation
     concepts = env.world.concepts()
     router = RuleBasedRouter(env.scenario.tactical)
@@ -738,7 +738,7 @@ def evaluate_rule_baseline(
     env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
     env.action_space.seed(seed)
     try:
-        return _run_evaluation(env, _rule_action, episodes=episodes, seed=seed)
+        return _run_evaluation(env, rule_action, episodes=episodes, seed=seed)
     finally:
         env.close()
 

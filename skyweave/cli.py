@@ -69,6 +69,28 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Evaluate on the fixed WVR scenario.",
     )
+
+    replay = subparsers.add_parser(
+        "replay",
+        help="Render a real simulation episode to an MP4 replay video.",
+    )
+    replay.add_argument("--policy", choices=("ppo", "rule", "random"), default="ppo")
+    replay.add_argument("--checkpoint", type=str, default=None)
+    replay.add_argument("--scenario", choices=sorted(SCENARIOS), default="wvr")
+    replay.add_argument("--backend", choices=("kinematic", "jsbsim"), default="kinematic")
+    replay.add_argument("--seed", type=int, default=10_000)
+    replay.add_argument(
+        "--randomize",
+        action="store_true",
+        help="Use a randomized initial WVR scenario.",
+    )
+    replay.add_argument("--max-steps", type=int, default=160)
+    replay.add_argument("--fps", type=int, default=20)
+    replay.add_argument("--width", type=int, default=1280)
+    replay.add_argument("--height", type=int, default=720)
+    replay.add_argument("--output", type=str, default="runs/replays/replay.mp4")
+    replay.add_argument("--poster", type=str, default=None)
+    replay.add_argument("--title", type=str, default="Skyweave Simulation Replay")
     return parser
 
 
@@ -147,6 +169,74 @@ def main(argv: list[str] | None = None) -> int:
             "random": evaluate_random_baseline(**common),
         }
         print(json.dumps(report_data, indent=2))
+        return 0
+
+    if args.command == "replay":
+        import torch
+
+        from .replay import record_episode, render_replay, rule_decision
+        from .training.policy import load_policy_checkpoint
+        from .training.ppo import rule_action
+
+        if args.policy == "ppo":
+            if not args.checkpoint:
+                parser.error("--checkpoint is required when --policy ppo")
+            policy, _ = load_policy_checkpoint(args.checkpoint)
+
+            def action_fn(env, observation):
+                del env
+                with torch.no_grad():
+                    action, _, _, _, _ = policy.act(
+                        torch.as_tensor(observation, dtype=torch.float32),
+                        deterministic=True,
+                    )
+                return action.cpu().numpy()
+
+            decision_fn = None
+        elif args.policy == "rule":
+            action_fn = rule_action
+            decision_fn = rule_decision
+        else:
+
+            def action_fn(env, observation):
+                del observation
+                return env.action_space.sample()
+
+            decision_fn = None
+
+        episode = record_episode(
+            scenario=SCENARIOS[args.scenario],
+            policy_name=args.policy,
+            action_fn=action_fn,
+            decision_fn=decision_fn,
+            backend=args.backend,
+            randomize=args.randomize,
+            seed=args.seed,
+            max_steps=args.max_steps,
+            title=args.title,
+        )
+        render_result = render_replay(
+            episode,
+            args.output,
+            poster_path=args.poster,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+        )
+        print(
+            json.dumps(
+                {
+                    "policy": args.policy,
+                    "backend": episode.backend,
+                    "scenario": episode.scenario_name,
+                    "segments": len(episode.segments),
+                    "total_reward": episode.total_reward,
+                    "termination_reason": episode.termination_reason,
+                    **render_result,
+                },
+                indent=2,
+            )
+        )
         return 0
 
     scenario = SCENARIOS[args.scenario]
