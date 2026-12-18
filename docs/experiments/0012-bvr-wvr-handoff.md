@@ -1,5 +1,8 @@
 # 实验 0012：BVR→WVR 端到端交接与续战价值对齐
 
+> 历史说明：本文的 72.7% 模型基于旧主动雷达弹。当前默认已替换为半主动
+> SARH 模型，结果见 [0015-semi-active-sarh-retrain.md](0015-semi-active-sarh-retrain.md)。
+
 ## 目标
 
 实验 0011 已分别训练了 BVR 导弹专家和 90% 独立胜率的 WVR 机炮专家，但

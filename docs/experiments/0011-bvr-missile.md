@@ -1,5 +1,8 @@
 # 实验 0011：1v1 BVR 主动雷达导弹垂直切片
 
+> 历史说明：本文记录主动雷达弹阶段。当前默认已改为半主动连续照射 SARH，
+> 参数、奖励与重训结果见 [0015-semi-active-sarh-retrain.md](0015-semi-active-sarh-retrain.md)。
+
 ## 目标
 
 这次实验把 Skyweave 从视距内机炮扩展到超视距（BVR）交战，先建立一个可训练、

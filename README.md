@@ -27,7 +27,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 冻结 1v1 BFM 主干 + FFA 残差头：保持 90% 的 WVR 能力，同时学习多人态势修正
 - 对手联赛与自博弈接口：支持多历史快照 + 规则混合、4 机共享策略 fleet self-play（含死亡 mask）和近距残局课程
 - 多目标管理与控制消融：nearest/vulnerable/third-party/energy 目标策略，以及 heading/rate 控制模式
-- 1v1 BVR 导弹垂直切片：3D 飞机运动、主动雷达弹 boost/sustain/drag 与比例导引、载机数据链、主动导引头截获、RWR 告警、有限导弹/干扰弹
+- 1v1 BVR 导弹垂直切片：3D 飞机运动、半主动 SARH boost/sustain/drag 与比例导引、载机雷达持续照射/数据链、无自主导引头、RWR 告警、有限导弹/干扰弹
 - BVR 可解释动作与奖励：4 维动作 `[航向增量, 航迹角增量, 速度增量, 武器指令]`，导弹发射/干扰弹/拒绝原因、告警、断锁与规避奖励逐项记录
 - BVR 规则基线、BC/DAgger 预热和 PPO 训练入口；进入 10 km 目视范围且无未决导弹时记录 `wvr_transition`，供后续接入 WVR 策略
 - BVR→WVR 端到端分层空战：真实飞机状态注入、88 维专家联合观测、可解释阶段路由、统一 full-game 终局奖励与三组 100 局整场评测
@@ -165,7 +165,8 @@ JSBSim 6DoF 演示：
 
 BVR 模型假设、53 维特权观测、奖励分项与局限见
 [docs/experiments/0011-bvr-missile.md](docs/experiments/0011-bvr-missile.md)。
-40k BC/DAgger+PPO 模型保存为 [ppo_bvr_missile.pt](artifacts/ppo_bvr_missile.pt)：
+早期主动雷达弹 40k BC/DAgger+PPO 模型保留为
+[ppo_bvr_missile.pt](artifacts/ppo_bvr_missile.pt)：
 三组 100 局平均胜率 **35.3%**（规则教师 21.3%、随机 10.7%），导弹命中率
 **28.3%**，但阵亡率 34.3%（规则 26.7%），属于“更积极的 BVR 策略”而不是
 全面占优模型。逐 seed 汇总见 [bvr_eval.json](artifacts/bvr_eval.json)。
@@ -214,18 +215,21 @@ TWS/LOCK、trackfile、目标 Mach/高度/Vc/高差/航迹角、LAR、估计误�
 [0014-radar-page-content-research.md](docs/experiments/0014-radar-page-content-research.md)。
 
 BVR→WVR 完整空战链默认 BVR 模型为
-[ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：按下游 WVR 专家的
-续战价值重新标定 BVR 交接奖励 +180 后训练。三组 100 局整场评测中，学习
-BVR+冻结 WVR 胜率 **72.7%**、阵亡 21.0%、超时 3.3%；规则 BVR+WVR 为
-67.0% / 22.7% / 6.0%。模型交接率 46.7%，140 次真实交接由 WVR 专家取得
-100% 机炮胜率。联合观测、路由、统一奖励和 sweep 见
-[0012-bvr-wvr-handoff.md](docs/experiments/0012-bvr-wvr-handoff.md)，逐 seed
-结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
+[ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：半主动 SARH 必须
+由载机雷达持续照射，重新标定导弹参数/照射与浪费惩罚，并使用武器维加权 BC、
+五轮 DAgger 与强教师正则后训练。三组 100 局整场评测中，学习 SARH BVR+冻结
+WVR 胜率 **89.3%**、阵亡 4.0%、互毁 0%、超时 6.7%，平均回报 162.21；
+规则 SARH BVR+WVR 为 87.0% / 1.3% / 1.3% / 10.3%，回报 149.27。旧主动弹
+模型保留为 `*_active_radar.pt` 备份。完整参数、奖励和训练/拒绝结果见
+[0015-semi-active-sarh-retrain.md](docs/experiments/0015-semi-active-sarh-retrain.md)，
+逐 seed 结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
 
-无上帝视角版本已接入同一条 BVR→WVR 链：策略只看雷达估计航迹、RWR 告警/
-粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为 76%；
-传感器整链三组 100 局为 49.3% 胜、40.3% 阵亡、10.0% 超时，明显低于特权
-版本 72.7%，这是感知噪声下的真实退化。模型与结果见
+无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
+告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
+76%；传感器 SARH 整链三组 100 局为 **52.3%** 胜、43.3% 阵亡、1.0% 超时，
+平均回报 51.20；传感器规则教师为 53.7% / 37.7% / 1.3%，回报 61.38。学习
+模型较旧主动弹传感器版胜率 +3.0、超时 -9.0、回报 +8.4，但仍略逊教师且阵亡
+更高。模型与结果见
 `artifacts/ppo_bvr_sensor.pt`、`artifacts/ppo_wvr_sensor.pt`、
 [a2a_sensor_eval.json](artifacts/a2a_sensor_eval.json)，设计与负向结论见
 [0013-sensor-no-god-view.md](docs/experiments/0013-sensor-no-god-view.md)。
@@ -268,6 +272,6 @@ WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/exper
 ## 下一阶段
 
 1. 在 JSBSim F-16 6DoF 上验证 WVR 训练/评测闭环，并比较 3DoF 与 6DoF 的策略迁移。
-2. 改进传感器估计层（多模型滤波、传感器域随机化、RWR 多威胁关联、主动导引头告警），缩小无上帝视角与特权性能的差距。
+2. 改进传感器估计层（多模型滤波、传感器域随机化、RWR 多威胁关联、半主动照射/发射告警），缩小无上帝视角与特权性能的差距。
 3. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
 4. 扩展 2v2、僚机、预警机和防空/电子战代理。

@@ -171,8 +171,10 @@ LAR、σ/age/quality；未建模的 bars/PRF/DT2/MSI 明确显示 N/A。研究�
 - 封面：[bvr_sensor_blue.png](../artifacts/videos/bvr_sensor_blue.png)、
   [bvr_sensor_red.png](../artifacts/videos/bvr_sensor_red.png)
 
-同一 seed 20006 对局持续 88.5 秒；录像以双方各自传感器画面展示首个 120 km
-锁定和 RWR 照射告警，不向任一方展示目标真值。
+同一 seed 20006 的 SARH 对局持续 113 秒；红方在 38.5 s 发射半主动弹，蓝方
+一度以 notch 让制导中断，红方恢复照射后导弹在 113 s 命中。录像以双方各自
+传感器画面展示 120 km 锁定、RWR 告警与 `M1:ILLUM` 照射状态，不向任一方
+展示目标真值。
 
 ## 后续扩展
 
