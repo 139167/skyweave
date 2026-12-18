@@ -244,6 +244,55 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="Skyweave | 4-Way FFA | Residual BFM Policy",
     )
+
+    bvr_train = subparsers.add_parser(
+        "bvr-train",
+        help="Behavior-clone the interpretable BVR rule pilot, then fine-tune with PPO.",
+    )
+    bvr_train.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Load PPOConfig from JSON; PPO flags are then ignored.",
+    )
+    bvr_train.add_argument("--steps", type=int, default=40_000)
+    bvr_train.add_argument("--num-envs", type=int, default=8)
+    bvr_train.add_argument("--rollout-steps", type=int, default=64)
+    bvr_train.add_argument("--epochs", type=int, default=2)
+    bvr_train.add_argument("--seed", type=int, default=0)
+    bvr_train.add_argument("--gamma", type=float, default=0.995)
+    bvr_train.add_argument("--learning-rate", type=float, default=1e-4)
+    bvr_train.add_argument("--behavior-coef", type=float, default=0.20)
+    bvr_train.add_argument("--init-std", type=float, default=0.12)
+    bvr_train.add_argument("--bc-steps", type=int, default=8_192)
+    bvr_train.add_argument("--bc-epochs", type=int, default=60)
+    bvr_train.add_argument("--dagger-rounds", type=int, default=1)
+    bvr_train.add_argument("--dagger-steps", type=int, default=4_096)
+    bvr_train.add_argument("--dagger-epochs", type=int, default=20)
+    bvr_train.add_argument("--eval-episodes", type=int, default=10)
+    bvr_train.add_argument("--eval-interval", type=int, default=5_000)
+    bvr_train.add_argument("--save-interval", type=int, default=5_000)
+    bvr_train.add_argument("--init-checkpoint", type=str, default=None)
+    bvr_train.add_argument("--output", type=str, default="runs/bvr_ppo")
+    bvr_train.add_argument(
+        "--no-randomize",
+        action="store_true",
+        help="Disable randomized initial BVR geometry.",
+    )
+
+    bvr_eval = subparsers.add_parser(
+        "bvr-eval",
+        help="Evaluate a BVR checkpoint against rule and random baselines.",
+    )
+    bvr_eval.add_argument("--checkpoint", type=str, required=True)
+    bvr_eval.add_argument("--episodes", type=int, default=100)
+    bvr_eval.add_argument("--seed", type=int, default=10_000)
+    bvr_eval.add_argument("--output", type=str, default=None)
+    bvr_eval.add_argument(
+        "--no-randomize",
+        action="store_true",
+        help="Evaluate only the fixed 80 km head-on geometry.",
+    )
     return parser
 
 
@@ -531,6 +580,102 @@ def main(argv: list[str] | None = None) -> int:
             reward_mode=args.reward_mode,
         )
         print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "bvr-train":
+        from .training.bvr import train_bvr
+        from .training.ppo import PPOConfig
+
+        if args.config:
+            config = PPOConfig.from_json(args.config)
+        else:
+            config = PPOConfig(
+                total_steps=args.steps,
+                num_envs=args.num_envs,
+                rollout_steps=args.rollout_steps,
+                epochs=args.epochs,
+                seed=args.seed,
+                gamma=args.gamma,
+                learning_rate=args.learning_rate,
+                behavior_coef=args.behavior_coef,
+                eval_episodes=args.eval_episodes,
+                eval_interval=args.eval_interval,
+                save_interval=args.save_interval,
+                randomize=not args.no_randomize,
+            )
+
+        def bvr_report(row: dict) -> None:
+            eval_text = ""
+            if "eval" in row:
+                evaluation = row["eval"]
+                eval_text = (
+                    f" eval_win={evaluation['win_rate']:.2f}"
+                    f" eval_hit={evaluation['missile_hit_rate']:.2f}"
+                    f" eval_transition={evaluation['wvr_transition_rate']:.2f}"
+                )
+            print(
+                f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                f"return={row['mean_episode_return']:.2f} "
+                f"win={row['success_rate']:.2f} "
+                f"kl={row['approx_kl']:.4f}{eval_text}"
+            )
+
+        result = train_bvr(
+            config,
+            args.output,
+            init_checkpoint=args.init_checkpoint,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            dagger_rounds=args.dagger_rounds,
+            dagger_steps=args.dagger_steps,
+            dagger_epochs=args.dagger_epochs,
+            init_action_std=args.init_std,
+            progress_callback=bvr_report,
+        )
+        print(
+            json.dumps(
+                {
+                    "checkpoint": result.checkpoint_path,
+                    "best_checkpoint": result.best_checkpoint_path,
+                    "env_steps": result.env_steps,
+                    "pre_train_eval": result.pre_train_eval,
+                    "final_eval": result.final_eval,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "bvr-eval":
+        from .training.bvr import (
+            evaluate_bvr_policy,
+            evaluate_bvr_random,
+            evaluate_bvr_rule,
+        )
+        from .training.policy import load_policy_checkpoint
+
+        policy, _ = load_policy_checkpoint(args.checkpoint)
+        randomize = not args.no_randomize
+        common = {
+            "episodes": args.episodes,
+            "seed": args.seed,
+            "randomize": randomize,
+        }
+        report_data = {
+            "learned": evaluate_bvr_policy(policy, **common),
+            "rule": evaluate_bvr_rule(**common),
+            "random": evaluate_bvr_random(**common),
+        }
+        if args.output:
+            from pathlib import Path
+
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report_data, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report_data, indent=2))
         return 0
 
     scenario = SCENARIOS[args.scenario]
