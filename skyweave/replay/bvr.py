@@ -371,22 +371,14 @@ def _draw_missile(
         )
         return
 
-    seeker = bool(missile.get("seeker_locked"))
     datalink = bool(missile.get("datalink_locked"))
     guided = bool(missile.get("guided"))
-    if seeker:
-        radius = 6.0
-        draw.ellipse(
-            [x - 10, y - 10, x + 10, y + 10],
-            outline=WHITE,
-            width=2,
-        )
-    elif datalink:
+    if datalink:
         radius = 5.5
         draw.ellipse(
             [x - 8, y - 8, x + 8, y + 8],
-            outline=color,
-            width=1,
+            outline=WHITE,
+            width=2,
         )
     else:
         radius = 4.5 if guided else 4.0
@@ -425,7 +417,7 @@ def _draw_frame(
     draw.text((24, 12), episode.title, font=_font(21, "bold"), fill=TEXT)
     draw.text(
         (24, 40),
-        f"1v1 BVR | {episode.policy_name} | 3DoF aircraft + generic active-radar missile | 2 Hz",
+        f"1v1 BVR | {episode.policy_name} | 3DoF aircraft + semi-active SARH missile | 2 Hz",
         font=_font(11),
         fill=MUTED,
     )
@@ -660,13 +652,7 @@ def _draw_frame(
     for item in active_missiles:
         owner = "B" if int(item["owner_index"]) == 0 else "R"
         target = "R" if int(item["target_index"]) == 1 else "B"
-        guidance = (
-            "S+D"
-            if item.get("seeker_locked") and item.get("datalink_locked")
-            else ("SEEKER" if item.get("seeker_locked") else "")
-        )
-        if not guidance:
-            guidance = "DATALINK" if item.get("datalink_locked") else "BALLISTIC"
+        guidance = "ILLUMINATING" if item.get("datalink_locked") else "BALLISTIC"
         draw.ellipse(
             [
                 panel_x0 + 18,
@@ -1401,15 +1387,7 @@ def _draw_sensor_scope_frame(
         )
         row_y += 18
     for missile in own_missiles[:3]:
-        guidance = (
-            "S+D"
-            if missile.get("seeker_locked") and missile.get("datalink_locked")
-            else (
-                "SEEKER"
-                if missile.get("seeker_locked")
-                else ("DATALINK" if missile.get("datalink_locked") else "BALLISTIC")
-            )
-        )
+        guidance = "ILLUMINATING" if missile.get("datalink_locked") else "BALLISTIC"
         draw.ellipse(
             [panel_x0 + 18, row_y + 3, panel_x0 + 26, row_y + 11],
             fill=_missile_color(selected_index),

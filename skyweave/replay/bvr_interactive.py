@@ -639,7 +639,7 @@ function legacyDrawSensorSidebar(frame,st,track,rwr,fi){
   ctx.font='12px ui-monospace,monospace';
   if(!own.length){ctx.fillStyle=DDI_DIM;ctx.fillText('NONE',px+22,y);}
   for(const m of own.slice(0,3)){
-    const gd=m.seeker_locked&&m.datalink_locked?'S+D':(m.seeker_locked?'SEEKER':(m.datalink_locked?'DATALINK':'BALLISTIC'));
+    const gd=m.datalink_locked?'ILLUM':'BALLISTIC';
     ctx.fillStyle=DDI_GREEN;ctx.fillText(`M${m.missile_id}  ${gd}  AGE ${Number(m.age_s||0).toFixed(1)}S`,px+22,y);y+=20;
   }
   const ev=eventAt(fi,selected);
@@ -818,7 +818,7 @@ function drawSensorSidebar(frame,st,track,rwr,metrics,fi){
   row('LAUNCH',rwr.launch_warning?`YES ${Math.round((rwr.launch_strength||0)*100)}%`:'NO',rwr.launch_warning?'#fb7185':DDI_TEXT);
   row('BEARING / AGE',`${bearing} / ${rwr.launch_warning&&rwr.launch_age_s!=null?Number(rwr.launch_age_s).toFixed(1)+'S':'--'}`);
   const own=(frame.missiles1||[]).filter(m=>m.alive&&m.owner_index===selected);
-  const ownText=own.length?own.slice(0,2).map(m=>`M${m.missile_id}:${m.seeker_locked?'S':''}${m.datalink_locked?'D':''}`).join('  '):'NONE';
+  const ownText=own.length?own.slice(0,2).map(m=>`M${m.missile_id}:${m.datalink_locked?'ILLUM':'BALLISTIC'}`).join('  '):'NONE';
   row('OWN MSL',ownText);
   const ev=eventAt(fi,selected),boxY=py+ph-62;
   ctx.fillStyle='#06140b';ctx.fillRect(px+12,boxY,pw-24,50);ctx.strokeStyle=DDI_GREEN;ctx.strokeRect(px+12,boxY,pw-24,50);

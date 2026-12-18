@@ -184,7 +184,7 @@ def test_a2a_direct_bvr_win_uses_one_canonical_terminal_reward() -> None:
     assert info["resolution_reason"] == "blue_win"
     assert not info["phase_history"]
     assert "bvr__kill" not in info["reward_terms"]
-    assert info["reward_terms"]["bvr__missile_hit"] == 60.0
+    assert info["reward_terms"]["bvr__missile_hit"] == 80.0
     assert info["reward_terms"]["a2a__win"] == 200.0
     assert np.isclose(reward, sum(info["reward_terms"].values()))
 

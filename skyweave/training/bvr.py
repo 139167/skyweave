@@ -380,6 +380,14 @@ def _behavior_clone_bvr(
     optimizer = torch.optim.Adam(policy.actor.parameters(), lr=learning_rate)
     dataset_size = observation_tensor.shape[0]
     actual_batch = min(batch_size, dataset_size)
+    # The weapon command is discrete at +/-0.5 despite continuous regression.
+    # Give it a stronger vote so tiny raw-output errors cannot flip defense or
+    # launch decisions near the boundary.
+    action_weights = torch.tensor(
+        [1.0, 1.0, 1.0, 8.0],
+        dtype=torch.float32,
+        device=device,
+    )
     final_loss = 0.0
     for _ in range(epochs):
         permutation = torch.randperm(dataset_size, device=device)
@@ -387,7 +395,9 @@ def _behavior_clone_bvr(
         for start in range(0, dataset_size, actual_batch):
             indices = permutation[start : start + actual_batch]
             prediction = policy.actor(observation_tensor[indices])
-            loss = torch.nn.functional.mse_loss(prediction, target_raw[indices])
+            loss = (
+                (prediction - target_raw[indices]).pow(2) * action_weights
+            ).mean()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()

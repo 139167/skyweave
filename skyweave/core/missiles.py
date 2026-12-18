@@ -1,4 +1,4 @@
-"""Simplified active-radar BVR missile kinematics and countermeasures."""
+"""Simplified semi-active radar-homing BVR missile with continuous illumination."""
 
 from __future__ import annotations
 
@@ -14,30 +14,33 @@ from .state import AircraftState
 
 @dataclass(frozen=True)
 class MissileConfig:
-    # Deliberately simplified medium-range active-radar missile. The values
-    # describe a generic training weapon, not a specific real-world store.
-    boost_duration_s: float = 4.0
-    boost_acceleration_mps2: float = 150.0
-    sustain_duration_s: float = 6.0
-    sustain_acceleration_mps2: float = 45.0
-    drag_coefficient: float = 0.000008
-    max_speed_mps: float = 1500.0
-    min_speed_mps: float = 180.0
-    initial_speed_add_mps: float = 30.0
-    nav_gain: float = 3.5
-    max_load_factor: float = 30.0
-    lifetime_s: float = 90.0
-    hit_radius_m: float = 45.0
-    seeker_range_km: float = 32.0
-    seeker_gimbal_deg: float = 60.0
-    datalink_range_km: float = 120.0
+    # Generic medium-range semi-active radar-homing store. The missile has no
+    # autonomous radar transmitter: the launch aircraft must keep radar
+    # illumination / fire-control datalink custody for every guided step.
+    boost_duration_s: float = 3.0
+    boost_acceleration_mps2: float = 140.0
+    sustain_duration_s: float = 5.0
+    sustain_acceleration_mps2: float = 35.0
+    drag_coefficient: float = 0.000010
+    max_speed_mps: float = 1350.0
+    min_speed_mps: float = 170.0
+    initial_speed_add_mps: float = 25.0
+    nav_gain: float = 3.2
+    max_load_factor: float = 28.0
+    lifetime_s: float = 75.0
+    hit_radius_m: float = 40.0
+    # Kept in the config for backward-compatible telemetry fields. A value of
+    # zero explicitly disables any autonomous seeker acquisition.
+    seeker_range_km: float = 0.0
+    seeker_gimbal_deg: float = 0.0
+    datalink_range_km: float = 95.0
     notch_dot_threshold: float = 0.28
     notch_min_range_km: float = 5.0
     notch_break_s: float = 1.5
-    chaff_range_km: float = 22.0
-    chaff_base_probability: float = 0.16
+    chaff_range_km: float = 20.0
+    chaff_base_probability: float = 0.18
     chaff_beam_bonus: float = 0.30
-    decoy_duration_s: float = 6.0
+    decoy_duration_s: float = 5.0
 
 
 @dataclass
@@ -149,25 +152,7 @@ class MissileModel:
             <= cfg.notch_dot_threshold
         )
 
-        gimbal_dot = float(np.dot(missile_dir, los_unit))
-        seeker_geometry = bool(
-            range_km <= cfg.seeker_range_km
-            and gimbal_dot >= math.cos(math.radians(cfg.seeker_gimbal_deg))
-        )
-        predicted_notch = (
-            missile.notch_timer_s + dt
-            if update_timers and seeker_geometry and target_beaming
-            else missile.notch_timer_s
-        )
-        seeker_notched = bool(
-            seeker_geometry
-            and target_beaming
-            and predicted_notch >= cfg.notch_break_s
-        )
         decoy_active = missile.decoy_timer_s > 0.0
-        seeker_locked = bool(
-            seeker_geometry and not seeker_notched and not decoy_active
-        )
         shooter_range_km = (
             vector_norm(target.position_ned_m - shooter.position_ned_m) / 1000.0
         )
@@ -177,9 +162,13 @@ class MissileModel:
             and shooter_range_km <= cfg.datalink_range_km
             and not decoy_active
         )
-        guided = bool(seeker_locked or datalink_locked)
+        # Semi-active homing has no autonomous acquisition: illumination loss
+        # makes the missile ballistic immediately, even inside its old active
+        # seeker range.
+        seeker_locked = False
+        guided = datalink_locked
         if update_timers:
-            if seeker_geometry and target_beaming:
+            if target_beaming and range_km >= cfg.notch_min_range_km:
                 missile.notch_timer_s += dt
             else:
                 missile.notch_timer_s = max(0.0, missile.notch_timer_s - dt)

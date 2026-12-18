@@ -131,7 +131,7 @@ def test_missile_stays_ballistic_outside_datalink_and_seeker_envelope() -> None:
     assert abs(float(missile.velocity_ned_mps[1])) < 1e-6
 
 
-def test_active_seeker_can_acquire_after_datalink_loss() -> None:
+def test_semi_active_missile_never_acquires_without_illumination() -> None:
     shooter = _aircraft([0.0, 0.0, -6000.0], [260.0, 0.0, 0.0])
     target = _aircraft([60_000.0, 800.0, -6000.0], [-250.0, 0.0, 0.0])
     model = MissileModel()
@@ -149,7 +149,6 @@ def test_active_seeker_can_acquire_after_datalink_loss() -> None:
     )
     assert not initial.guided
     rng = np.random.default_rng(1)
-    acquired = False
     for _ in range(800):
         outcome = model.step(
             missile,
@@ -159,15 +158,16 @@ def test_active_seeker_can_acquire_after_datalink_loss() -> None:
             dt=0.1,
             rng=rng,
         )
-        acquired = acquired or outcome.guided
-        if outcome.hit:
+        assert not outcome.guided
+        assert not outcome.seeker_locked
+        if outcome.expired:
             break
-    assert acquired
-    assert outcome.hit
+    assert outcome.expired
+    assert not outcome.hit
     assert not outcome.datalink_locked
 
 
-def test_sustained_notch_breaks_seeker_but_datalink_needs_radar_lock() -> None:
+def test_semi_active_guidance_requires_continuous_radar_illumination() -> None:
     model = MissileModel()
     missile = MissileState(
         missile_id=3,
@@ -189,7 +189,9 @@ def test_sustained_notch_breaks_seeker_but_datalink_needs_radar_lock() -> None:
         update_timers=True,
     )
     assert first.target_beaming
-    assert first.seeker_locked
+    assert first.datalink_locked
+    assert first.guided
+    assert not first.seeker_locked
     for _ in range(3):
         status = model.guidance_status(
             missile,
@@ -213,6 +215,14 @@ def test_sustained_notch_breaks_seeker_but_datalink_needs_radar_lock() -> None:
     assert not without_radar.seeker_locked
     assert not without_radar.datalink_locked
     assert not without_radar.guided
+    # SARH may resume only if the launch aircraft restores illumination.
+    restored = model.guidance_status(
+        missile,
+        shooter=shooter,
+        target=target,
+        shooter_has_radar_lock=True,
+    )
+    assert restored.guided
 
 
 def test_chaff_can_decoy_guided_missile_for_limited_duration() -> None:
@@ -319,4 +329,4 @@ def test_missile_expires_and_respects_configured_lifetime() -> None:
     assert not missile.alive
     assert missile.age_s >= config.lifetime_s
     # No thrust and no drag: speed stays at launch speed plus the ejection kick.
-    assert np.isclose(missile.speed_mps, 330.0)
+    assert np.isclose(missile.speed_mps, 325.0)

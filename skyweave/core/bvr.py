@@ -1,10 +1,11 @@
-"""1v1 beyond-visual-range environment with active-radar missiles.
+"""1v1 beyond-visual-range environment with semi-active radar-homing missiles.
 
 The environment is a deliberately transparent training vertical slice:
 
 * both aircraft use the existing 3-DoF kinematic flight model;
 * the generic missile model models boost, sustain, drag, proportional
-  navigation, an active seeker and shooter datalink support;
+  navigation and fire-control datalink command guidance; the shooter radar
+  must continuously illuminate the target, and there is no autonomous seeker;
 * observation is privileged ground truth in this first version, while the
   named sensor flags and missile-state channels make clear which information
   a later radar/RWR/ECM layer must estimate;
@@ -85,12 +86,12 @@ BVR_PRIVILEGED_OBSERVATION_NAMES: tuple[str, ...] = (
     "nearest_incoming_range_norm",
     "nearest_incoming_closure_norm",
     "incoming_bearing_error_norm",
-    "incoming_seeker_locked",
+    "incoming_sarh_illumination",
     "incoming_datalink_locked",
     "incoming_beam_quality",
     "active_outgoing_missile_count_norm",
     "nearest_outgoing_range_norm",
-    "outgoing_seeker_locked",
+    "outgoing_sarh_illumination",
     "outgoing_datalink_locked",
     "launch_ready",
     "countermeasure_ready",
@@ -113,7 +114,7 @@ _SENSOR_OBSERVATION_REPLACEMENTS = {
     "nearest_incoming_range_norm": "rwr_emitter_bearing_norm",
     "incoming_closure_norm": "rwr_contact_age_norm",
     "incoming_bearing_error_norm": "rwr_launch_age_norm",
-    "incoming_seeker_locked": "rwr_launch_signal_strength_norm",
+    "incoming_sarh_illumination": "rwr_launch_signal_strength_norm",
     "incoming_datalink_locked": "radar_track_age_norm",
     "incoming_beam_quality": "radar_track_quality_est",
 }
@@ -135,17 +136,20 @@ class BVRRewardConfig:
     """
 
     time_step_penalty: float = -0.005
-    action_smoothness_coef: float = 0.02
-    weapon_switch_coef: float = 0.005
-    radar_track_reward: float = 0.005
+    action_smoothness_coef: float = 0.04
+    weapon_switch_coef: float = 0.02
+    radar_track_reward: float = 0.02
     first_launch_bonus: float = 3.0
     repeat_launch_bonus: float = 0.5
-    missile_hit_bonus: float = 60.0
-    kill_bonus: float = 80.0
-    death_penalty: float = -160.0
-    missile_defeated_bonus: float = 4.0
-    notch_bonus: float = 2.0
-    decoy_bonus: float = 2.0
+    missile_hit_bonus: float = 80.0
+    kill_bonus: float = 100.0
+    death_penalty: float = -180.0
+    missile_defeated_bonus: float = 6.0
+    illumination_support_bonus: float = 0.06
+    illumination_break_penalty: float = -3.0
+    wasted_missile_penalty: float = -10.0
+    notch_bonus: float = 3.0
+    decoy_bonus: float = 3.0
     defense_response_bonus: float = 0.15
     wasted_chaff_penalty: float = -0.05
     wvr_transition_bonus: float = 0.25
@@ -171,10 +175,11 @@ class BVRRulePilot:
 
     Priority:
 
-    1. If an incoming missile is still guided, turn to the closest beam
-       tangent and release chaff inside its modelled effective range.
+    1. If an incoming missile is active, beam/chaff unless this aircraft has an
+       older semi-active missile already in flight. In that first-shot case it
+       preserves radar illumination and releases chaff.
     2. Otherwise fly a lead-pursuit intercept and launch when radar custody and
-       the generic launch envelope are both valid.
+       the semi-active launch envelope are both valid.
     """
 
     name = "bvr_rule"
@@ -192,13 +197,23 @@ class BVRRulePilot:
             for missile in incoming
             if env.missile_guidance_flags(missile.missile_id).guided
         ]
-        if guided_incoming:
-            threat = min(
+        own_outgoing = env.outgoing_missiles_for(index)
+        threat = (
+            min(
                 guided_incoming,
                 key=lambda missile: vector_norm(
                     own.position_ned_m - missile.position_ned_m
                 ),
             )
+            if guided_incoming
+            else None
+        )
+        keep_illuminating = bool(
+            threat is not None
+            and own_outgoing
+            and min(m.age_s for m in own_outgoing) >= threat.age_s + 0.1
+        )
+        if guided_incoming and threat is not None and not keep_illuminating:
             heading, flight_path = env.beam_guidance_for(index, threat)
             speed = clamp(max(own.speed_mps, 290.0), 250.0, 340.0)
             deploy = bool(
@@ -244,16 +259,23 @@ class BVRRulePilot:
             speed_mps=285.0,
             flight_path_angle_rad=flight_path,
         )
-        own_outgoing = env.outgoing_missiles_for(index)
         launch = bool(
             env.launch_ready_for(index)
             and own.missiles > 0
             and not own_outgoing
         )
+        deploy = bool(
+            keep_illuminating
+            and threat is not None
+            and own.flares > 0
+            and env.countermeasure_cooldown_s[index] <= 0.0
+            and vector_norm(own.position_ned_m - threat.position_ned_m)
+            <= env.missile_model.config.chaff_range_km * 1000.0
+        )
         return env.flight_target_to_action(
             index,
             target,
-            weapon=-1.0 if launch else 0.0,
+            weapon=1.0 if deploy else (-1.0 if launch else 0.0),
         )
 
     def _sensor_action(
@@ -264,7 +286,15 @@ class BVRRulePilot:
         """Rule pilot restricted to radar-track and RWR estimates."""
         own = env.agents[index]
         rwr = env.sensor_model.rwr[index]
-        if rwr.launch_warning:
+        own_outgoing = env.outgoing_missiles_for(index)
+        keep_illuminating = bool(
+            rwr.launch_warning
+            and own_outgoing
+            and rwr.launch_age_s is not None
+            and min(m.age_s for m in own_outgoing)
+            >= rwr.launch_age_s + 0.1
+        )
+        if rwr.launch_warning and not keep_illuminating:
             heading, flight_path = env.sensor_beam_guidance_for(index)
             target = FlightTarget(
                 heading_rad=heading,
@@ -342,16 +372,21 @@ class BVRRulePilot:
             speed_mps=285.0,
             flight_path_angle_rad=flight_path,
         )
-        own_outgoing = env.outgoing_missiles_for(index)
         launch = bool(
             env.launch_ready_for(index)
             and own.missiles > 0
             and not own_outgoing
         )
+        deploy = bool(
+            keep_illuminating
+            and own.flares > 0
+            and env.countermeasure_cooldown_s[index] <= 0.0
+            and rwr.launch_strength >= 0.78
+        )
         return env.flight_target_to_action(
             index,
             target,
-            weapon=-1.0 if launch else 0.0,
+            weapon=1.0 if deploy else (-1.0 if launch else 0.0),
         )
 
 
@@ -435,7 +470,7 @@ class BVREnv(gym.Env):
         sensor_config: SensorConfig | None = None,
         reward_config: BVRRewardConfig | None = None,
         observation_mode: str = "privileged",
-        max_launch_range_km: float = 60.0,
+        max_launch_range_km: float = 50.0,
         min_launch_range_km: float = 5.0,
         radar_gimbal_deg: float = 60.0,
         launch_cooldown_s: float = 1.5,
@@ -1080,10 +1115,6 @@ class BVREnv(gym.Env):
 
     def _guidance_loss_cause(self, missile: MissileState, outcome: Any) -> str:
         target = self.agents[missile.target_index]
-        if not self.agents[missile.owner_index].alive:
-            return "shooter_lost"
-        if not self.radar_lock[missile.owner_index]:
-            return "radar_lock_lost"
         relative = target.position_ned_m - missile.position_ned_m
         los = unit_vector(relative)
         target_speed = max(target.speed_mps, 1e-6)
@@ -1096,9 +1127,11 @@ class BVREnv(gym.Env):
         )
         if beaming and not outcome.seeker_locked and not outcome.datalink_locked:
             return "notch"
-        if not outcome.seeker_locked:
-            return "seeker_lost"
-        return "guidance_lost"
+        if not self.agents[missile.owner_index].alive:
+            return "shooter_lost"
+        if not self.radar_lock[missile.owner_index]:
+            return "radar_lock_lost"
+        return "datalink_lost"
 
     def _apply_damage(self, events: list[dict[str, Any]]) -> None:
         for event in events:
@@ -1550,7 +1583,7 @@ class BVREnv(gym.Env):
                 nearest_outgoing.missile_id,
                 (False, False, False),
             )
-            if (flags[1] or flags[2]) and metrics is not None:
+            if flags[2] and metrics is not None:
                 estimated_target_position = np.asarray(
                     metrics["position_ned_m"],
                     dtype=float,
@@ -1565,7 +1598,7 @@ class BVREnv(gym.Env):
                 )
             else:
                 outgoing_range = 1.0
-            outgoing_seeker = float(flags[1])
+            outgoing_seeker = float(flags[2])
             outgoing_datalink = float(flags[2])
         else:
             outgoing_range = 1.0
@@ -1705,7 +1738,7 @@ class BVREnv(gym.Env):
                 nearest_incoming.missile_id,
                 (False, False, False),
             )
-            incoming_seeker = float(flags[1])
+            incoming_seeker = float(flags[2])
             incoming_datalink = float(flags[2])
             own_speed = max(own.speed_mps, 1e-6)
             own_velocity_dir = own.velocity_ned_mps / own_speed
@@ -1743,7 +1776,7 @@ class BVREnv(gym.Env):
                 nearest_outgoing.missile_id,
                 (False, False, False),
             )
-            outgoing_seeker = float(flags[1])
+            outgoing_seeker = float(flags[2])
             outgoing_datalink = float(flags[2])
         else:
             outgoing_range = 1.0
@@ -1830,9 +1863,12 @@ class BVREnv(gym.Env):
             "action_smoothness": 0.0,
             "weapon_switch": 0.0,
             "radar_track": 0.0,
+            "illumination_support": 0.0,
+            "illumination_break": 0.0,
             "first_launch": 0.0,
             "repeat_launch": 0.0,
             "missile_hit": 0.0,
+            "wasted_missile": 0.0,
             "kill": 0.0,
             "death": 0.0,
             "missile_defeated": 0.0,
@@ -1854,6 +1890,17 @@ class BVREnv(gym.Env):
             )
         if self.radar_lock[0] and self.agents[1].alive:
             terms["radar_track"] = cfg.radar_track_reward
+        supported_sarh = sum(
+            1
+            for missile in self.outgoing_missiles_for(0)
+            if self._missile_guidance.get(
+                missile.missile_id,
+                (False, False, False),
+            )[2]
+        )
+        terms["illumination_support"] = (
+            cfg.illumination_support_bonus * min(supported_sarh, 2)
+        )
 
         for event in state.events:
             event_type = event["type"]
@@ -1879,8 +1926,16 @@ class BVREnv(gym.Env):
                 terms["missile_hit"] += cfg.missile_hit_bonus
             elif event_type == "missile_expired" and event["target"] == 0:
                 terms["missile_defeated"] += cfg.missile_defeated_bonus
+            elif event_type == "missile_expired" and event["actor"] == 0:
+                terms["wasted_missile"] += cfg.wasted_missile_penalty
             elif event_type == "decoyed" and event["target"] == 0:
                 terms["decoy"] += cfg.decoy_bonus
+            elif (
+                event_type == "guidance_lost"
+                and event["actor"] == 0
+                and event.get("cause") in {"radar_lock_lost", "shooter_lost"}
+            ):
+                terms["illumination_break"] += cfg.illumination_break_penalty
             elif (
                 event_type == "guidance_lost"
                 and event["target"] == 0
@@ -1917,7 +1972,7 @@ class BVREnv(gym.Env):
                         for missile in self.incoming_missiles_for(0)
                     ):
                         return "defensive_countermeasure"
-                    return "countermeasure_without_active_guidance"
+                    return "countermeasure_without_guidance_custody"
         if mode == "launch":
             for event in events:
                 if event["type"] == "launch" and event["actor"] == 0:
@@ -1959,6 +2014,7 @@ class BVREnv(gym.Env):
             "guided": flags[0],
             "seeker_locked": flags[1],
             "datalink_locked": flags[2],
+            "sarh_illuminated": flags[2],
             "decoy_timer_s": missile.decoy_timer_s,
             "notch_timer_s": missile.notch_timer_s,
             "min_target_range_m": missile.min_target_range_m,
@@ -1999,6 +2055,9 @@ class BVREnv(gym.Env):
                         self._missile_guidance[missile.missile_id][1]
                     ),
                     "datalink_locked": bool(
+                        self._missile_guidance[missile.missile_id][2]
+                    ),
+                    "sarh_illuminated": bool(
                         self._missile_guidance[missile.missile_id][2]
                     ),
                 }

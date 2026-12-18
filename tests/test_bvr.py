@@ -178,8 +178,8 @@ def test_bvr_missile_hit_terminates_as_win_with_separate_reward_terms() -> None:
     assert env.agents[1].health == 0.0
     assert terminated and not truncated
     assert env.termination_reason == "blue_win"
-    assert info["reward_terms"]["missile_hit"] == 60.0
-    assert info["reward_terms"]["kill"] == 80.0
+    assert info["reward_terms"]["missile_hit"] == 80.0
+    assert info["reward_terms"]["kill"] == 100.0
     assert reward == sum(info["reward_terms"].values())
     assert info["total_reward"] == reward
 
