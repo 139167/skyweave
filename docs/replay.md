@@ -112,9 +112,52 @@ FFA 复盘记录四架飞机的真实状态、动作、目标、奖励和所有�
 该回合（seed 10023）持续 44.0 秒，通用残差模型完成 2 次击杀并成为最后存活者，
 最终回报 638.4；视频为 1280×720、10 fps、455 帧（45.5 秒，含 1.5 秒定格）。
 
+## 选择载机查看机载传感器
+
+`bvr-replay --view-aircraft blue|red` 不再绘制全局真值目标/导弹，而是把主画面
+换成所选载机的机载传感器工作站：
+
+- 航向向上的 120 km 雷达 PPI、距离环、罗盘、航迹位置/速度领先线、估计误差圈；
+- 锁定框、航迹来源（radar/visual/memory）、航迹年龄、质量、位置/速度 σ；
+- RWR 外环：照射、锁定、发射告警、信号强度与含噪粗方位；
+- 本机遥测、本机发射导弹遥测；
+- 只包含该机可知事件的 cockpit event feed（如 OWN LAUNCH、RWR MISSILE
+  LAUNCH WARNING、RADAR TRACK LOST），不显示对手内部发射/诱骗/制导状态；
+- 无当前航迹时只显示合法的“最后已知位置”，不显示真实目标或真实导弹。
+
+选中蓝方：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-replay \
+  --checkpoint artifacts/ppo_bvr_sensor.pt \
+  --seed 20006 --view-aircraft blue \
+  --output artifacts/videos/bvr_sensor_blue.mp4 \
+  --poster artifacts/videos/bvr_sensor_blue.png
+```
+
+选中红方（同一场真实对局）：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-replay \
+  --checkpoint artifacts/ppo_bvr_sensor.pt \
+  --seed 20006 --view-aircraft red \
+  --output artifacts/videos/bvr_sensor_red.mp4 \
+  --poster artifacts/videos/bvr_sensor_red.png
+```
+
+当前示例：
+
+- 蓝方载机：[bvr_sensor_blue.mp4](../artifacts/videos/bvr_sensor_blue.mp4)
+- 红方载机：[bvr_sensor_red.mp4](../artifacts/videos/bvr_sensor_red.mp4)
+- 封面：[bvr_sensor_blue.png](../artifacts/videos/bvr_sensor_blue.png)、
+  [bvr_sensor_red.png](../artifacts/videos/bvr_sensor_red.png)
+
+同一 seed 20006 对局持续 88.5 秒；录像以双方各自传感器画面展示首个 120 km
+锁定和 RWR 照射告警，不向任一方展示目标真值。
+
 ## 后续扩展
 
-1. 加入独立的侧视高度图和速度/能量曲线。
+1. 加入可暂停/切换载机的实时传感器工作站；当前通过 CLI 参数选择并渲染蓝/红独立视频。
 2. 支持可交互 3D 摄像机、Three.js/Unreal 渲染。
 3. 输出多个对局并排对比（PPO vs 规则 vs 随机）。
 4. 接入 Tacview/ACMI 格式，便于外部分析。

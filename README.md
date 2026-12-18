@@ -182,6 +182,21 @@ BVR 模型假设、53 维特权观测、奖励分项与局限见
   --poster artifacts/videos/bvr_missile_3d.png
 ```
 
+按载机选择只看机载传感器的复盘：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-replay \
+  --checkpoint artifacts/ppo_bvr_sensor.pt \
+  --seed 20006 --view-aircraft blue \
+  --output artifacts/videos/bvr_sensor_blue.mp4 \
+  --poster artifacts/videos/bvr_sensor_blue.png
+```
+
+把 `blue` 改为 `red` 可在同一场真实对局中切换为红方雷达/RWR 视角。示例：
+[蓝方传感器视角](artifacts/videos/bvr_sensor_blue.mp4)、
+[红方传感器视角](artifacts/videos/bvr_sensor_red.mp4)。画面只显示所选载机的
+雷达估计、RWR 和本机遥测，不绘制目标真值或对手内部事件。
+
 BVR→WVR 完整空战链默认 BVR 模型为
 [ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：按下游 WVR 专家的
 续战价值重新标定 BVR 交接奖励 +180 后训练。三组 100 局整场评测中，学习
