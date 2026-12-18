@@ -27,6 +27,9 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 冻结 1v1 BFM 主干 + FFA 残差头：保持 90% 的 WVR 能力，同时学习多人态势修正
 - 对手联赛与自博弈接口：支持多历史快照 + 规则混合、4 机共享策略 fleet self-play（含死亡 mask）和近距残局课程
 - 多目标管理与控制消融：nearest/vulnerable/third-party/energy 目标策略，以及 heading/rate 控制模式
+- 1v1 BVR 导弹垂直切片：3D 飞机运动、主动雷达弹 boost/sustain/drag 与比例导引、载机数据链、主动导引头截获、RWR 告警、有限导弹/干扰弹
+- BVR 可解释动作与奖励：4 维动作 `[航向增量, 航迹角增量, 速度增量, 武器指令]`，导弹发射/干扰弹/拒绝原因、告警、断锁与规避奖励逐项记录
+- BVR 规则基线、BC/DAgger 预热和 PPO 训练入口；进入 10 km 目视范围且无未决导弹时记录 `wvr_transition`，供后续接入 WVR 策略
 
 ## 环境
 
@@ -141,6 +144,30 @@ JSBSim 6DoF 演示：
 因此作为可选模型保留，默认仍使用通用版。设计与负向结论见
 [0010-ffa-snapshot-league.md](docs/experiments/0010-ffa-snapshot-league.md)。
 
+训练 1v1 BVR 导弹策略（规则教师 BC/DAgger 预热后 PPO）：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-train \
+  --config configs/ppo_bvr_40k_seed0.json \
+  --output runs/bvr_ppo_40k
+```
+
+评测 BVR checkpoint 并与规则/随机基线对比：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-eval \
+  --checkpoint artifacts/ppo_bvr_missile.pt \
+  --episodes 100 \
+  --seed 20000
+```
+
+BVR 模型假设、53 维特权观测、奖励分项与局限见
+[docs/experiments/0011-bvr-missile.md](docs/experiments/0011-bvr-missile.md)。
+40k BC/DAgger+PPO 模型保存为 [ppo_bvr_missile.pt](artifacts/ppo_bvr_missile.pt)：
+三组 100 局平均胜率 **35.3%**（规则教师 21.3%、随机 10.7%），导弹命中率
+**28.3%**，但阵亡率 34.3%（规则 26.7%），属于“更积极的 BVR 策略”而不是
+全面占优模型。逐 seed 汇总见 [bvr_eval.json](artifacts/bvr_eval.json)。
+
 ## 结构
 
 ```text
@@ -180,6 +207,6 @@ WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/exper
 
 1. 在 JSBSim F-16 6DoF 上验证 WVR 训练/评测闭环，并比较 3DoF 与 6DoF 的策略迁移。
 2. 用雷达/RWR/目视传感器模型替换特权相对真值观测。
-3. 把 BVR 雷达、导弹包线、RWR 和防御机动从占位概念升级为独立传感器/武器模块。
+3. 把 BVR 特权真值观测替换为带噪声、延迟、扫描周期和截获概率的雷达/RWR/ECM 估计层，并接入真实 WVR 策略完成端到端交接。
 4. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
 5. 扩展 2v2、僚机、预警机和防空/电子战代理。
