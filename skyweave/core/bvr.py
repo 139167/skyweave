@@ -1216,6 +1216,23 @@ class BVREnv(gym.Env):
                 and angle_deg <= self.radar_gimbal_deg
                 and not self._target_beaming_against(index, 1 - index)
             )
+        # Privileged control still keeps a shadow sensor picture so replay and
+        # telemetry can inspect either aircraft's onboard view without changing
+        # the privileged policy's physics or observations.
+        step_dt = (
+            self.tactical.decision_interval_s if dt is None else float(dt)
+        )
+        self.sensor_model.update(
+            self.agents,
+            time_s=self.time_s,
+            dt=step_dt,
+            rng=self.rng,
+        )
+        self.sensor_model.update_incoming(
+            self.agents,
+            self.missiles,
+            time_s=self.time_s,
+        )
 
     def _sensor_target_metrics(
         self,

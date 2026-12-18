@@ -528,6 +528,8 @@ class TrackState:
     age_s: float = math.inf
     quality: float = 0.0
     source: str = "none"
+    position_sigma_m: float = math.inf
+    velocity_sigma_mps: float = math.inf
 
 
 @dataclass
@@ -664,6 +666,8 @@ class RadarRWRModel:
                     if previous_track.position_ned_m is not None
                     else "none"
                 ),
+                position_sigma_m=math.inf,
+                velocity_sigma_mps=math.inf,
             )
             if visual_perception.detected:
                 track.valid = True
@@ -671,6 +675,8 @@ class RadarRWRModel:
                 track.position_ned_m = visual_perception.track_position_ned_m
                 track.velocity_ned_mps = visual_perception.track_velocity_ned_mps
                 track.age_s = visual_perception.age_s
+                track.position_sigma_m = visual_perception.position_sigma_m
+                track.velocity_sigma_mps = visual_perception.velocity_sigma_mps
                 track.quality = float(
                     clamp(
                         1.0
@@ -690,6 +696,8 @@ class RadarRWRModel:
                 track.position_ned_m = radar_perception.track_position_ned_m
                 track.velocity_ned_mps = radar_perception.track_velocity_ned_mps
                 track.age_s = radar_perception.age_s
+                track.position_sigma_m = radar_perception.position_sigma_m
+                track.velocity_sigma_mps = radar_perception.velocity_sigma_mps
                 track.quality = float(
                     clamp(
                         1.0
@@ -853,6 +861,16 @@ class RadarRWRModel:
             ),
             "quality": float(track.quality),
             "source": track.source,
+            "position_sigma_m": (
+                float(track.position_sigma_m)
+                if math.isfinite(track.position_sigma_m)
+                else None
+            ),
+            "velocity_sigma_mps": (
+                float(track.velocity_sigma_mps)
+                if math.isfinite(track.velocity_sigma_mps)
+                else None
+            ),
         }
 
     def rwr_snapshot(self, index: int) -> dict[str, Any]:

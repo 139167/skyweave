@@ -332,6 +332,15 @@ def build_parser() -> argparse.ArgumentParser:
     bvr_replay.add_argument("--width", type=int, default=1280)
     bvr_replay.add_argument("--height", type=int, default=720)
     bvr_replay.add_argument(
+        "--view-aircraft",
+        choices=("none", "blue", "red"),
+        default="none",
+        help=(
+            "Select an aircraft and render its onboard sensor station only. "
+            "'none' keeps the omniscient 3D replay."
+        ),
+    )
+    bvr_replay.add_argument(
         "--output",
         type=str,
         default="artifacts/videos/bvr_missile_3d.mp4",
@@ -812,6 +821,9 @@ def main(argv: list[str] | None = None) -> int:
             height=args.height,
             fps=args.fps,
             title=args.title,
+            view_aircraft=(
+                None if args.view_aircraft == "none" else args.view_aircraft
+            ),
         )
         print(json.dumps(result, indent=2))
         return 0
