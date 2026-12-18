@@ -816,7 +816,8 @@ function drawSensorSidebar(frame,st,track,rwr,metrics,fi){
   row('EMITTER',rwr.lock_warning?'LOCK WARNING':(rwr.emitter_warning?'EMITTER':'CLEAR'),rwr.lock_warning?'#fb7185':DDI_TEXT);
   row('SIGNAL',rwr.emitter_warning?Math.round((rwr.signal_strength||0)*100)+'%':'--');
   row('LAUNCH',rwr.launch_warning?`YES ${Math.round((rwr.launch_strength||0)*100)}%`:'NO',rwr.launch_warning?'#fb7185':DDI_TEXT);
-  row('BEARING / AGE',`${bearing} / ${rwr.launch_warning&&rwr.launch_age_s!=null?Number(rwr.launch_age_s).toFixed(1)+'S':'--'}`);
+  const launchAgeText=rwr.launch_age_s!=null?Number(rwr.launch_age_s).toFixed(1)+'S'+(rwr.launch_warning?'':' MEM'):'--';
+  row('BEARING / AGE',`${bearing} / ${launchAgeText}`);
   const own=(frame.missiles1||[]).filter(m=>m.alive&&m.owner_index===selected);
   const ownText=own.length?own.slice(0,2).map(m=>`M${m.missile_id}:${m.datalink_locked?'ILLUM':'BALLISTIC'}`).join('  '):'NONE';
   row('OWN MSL',ownText);

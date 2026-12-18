@@ -743,9 +743,12 @@ class RadarRWRModel:
                 )
             )
             state.contact_age_s = 0.0 if state.emitter_warning else math.inf
-            if state.launch_warning:
+            if math.isfinite(state.launch_age_s):
                 state.launch_age_s += max(0.0, float(dt))
-                state.launch_strength *= math.exp(-0.012 * max(0.0, float(dt)))
+                if state.launch_warning:
+                    state.launch_strength *= math.exp(
+                        -0.012 * max(0.0, float(dt))
+                    )
                 if state.launch_age_s > self.config.rwr_launch_memory_s:
                     state.launch_warning = False
                     state.launch_strength = 0.0
@@ -809,11 +812,25 @@ class RadarRWRModel:
                 for missile in missiles
                 if missile.alive and int(missile.target_index) == target_index
             ]
+            illuminated_incoming = [
+                missile
+                for missile in incoming
+                if self.tracks[int(missile.owner_index)].lock
+            ]
             state = self.rwr[target_index]
-            if not incoming:
+            if not illuminated_incoming:
+                if state.launch_warning:
+                    # Semi-active SARH has no autonomous seeker. Once the
+                    # launch aircraft stops illumination, the RWR launch tone
+                    # is no longer supported even if the ballistic missile is
+                    # still physically in the air.
+                    state.launch_warning = False
+                    state.launch_strength = 0.0
+                    # Retain launch age as a tactical hazard memory. The
+                    # missile may reacquire if illumination is restored later.
                 continue
             nearest = min(
-                incoming,
+                illuminated_incoming,
                 key=lambda missile: vector_norm(
                     missile.position_ned_m - own.position_ned_m
                 ),

@@ -49,9 +49,10 @@ from .state import AircraftState
 DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
 DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD = 0.25
 DEFAULT_MAX_SPEED_DELTA_MPS = 10.0
+DEFAULT_FLIGHT_ACTION_FILTER_ALPHA = 0.55
 
-WEAPON_LAUNCH_THRESHOLD = -0.5
-WEAPON_DEPLOY_THRESHOLD = 0.5
+WEAPON_LAUNCH_THRESHOLD = -0.8
+WEAPON_DEPLOY_THRESHOLD = 0.8
 
 BVR_PRIVILEGED_OBSERVATION_NAMES: tuple[str, ...] = (
     "own_health",
@@ -136,24 +137,29 @@ class BVRRewardConfig:
     """
 
     time_step_penalty: float = -0.005
-    action_smoothness_coef: float = 0.04
-    weapon_switch_coef: float = 0.02
+    action_smoothness_coef: float = 0.03
+    control_effort_coef: float = 0.002
+    heading_reversal_penalty: float = -0.08
+    heading_reversal_threshold: float = 0.55
+    weapon_switch_coef: float = 0.01
+    weapon_mode_change_penalty: float = -0.03
     radar_track_reward: float = 0.02
     first_launch_bonus: float = 3.0
     repeat_launch_bonus: float = 0.5
+    rejected_launch_penalty: float = -0.20
     missile_hit_bonus: float = 80.0
     kill_bonus: float = 100.0
     death_penalty: float = -180.0
     missile_defeated_bonus: float = 6.0
     illumination_support_bonus: float = 0.06
-    illumination_break_penalty: float = -3.0
-    wasted_missile_penalty: float = -10.0
+    illumination_break_penalty: float = -1.5
+    wasted_missile_penalty: float = -4.0
     notch_bonus: float = 3.0
     decoy_bonus: float = 3.0
     defense_response_bonus: float = 0.15
-    wasted_chaff_penalty: float = -0.05
+    wasted_chaff_penalty: float = -0.08
     wvr_transition_bonus: float = 0.25
-    timeout_penalty: float = -25.0
+    timeout_penalty: float = -80.0
 
 
 @dataclass
@@ -164,6 +170,7 @@ class BVRStepState:
     action_targets: list[FlightTarget]
     weapon_modes: list[str]
     had_incoming_at_start: bool
+    guided_incoming_at_start: bool
     nearest_incoming_range_m: float | None
     deploy_flags: list[bool]
     events: list[dict[str, Any]]
@@ -213,7 +220,7 @@ class BVRRulePilot:
             and own_outgoing
             and min(m.age_s for m in own_outgoing) >= threat.age_s + 0.1
         )
-        if guided_incoming and threat is not None and not keep_illuminating:
+        if threat is not None and not keep_illuminating:
             heading, flight_path = env.beam_guidance_for(index, threat)
             speed = clamp(max(own.speed_mps, 290.0), 250.0, 340.0)
             deploy = bool(
@@ -287,14 +294,22 @@ class BVRRulePilot:
         own = env.agents[index]
         rwr = env.sensor_model.rwr[index]
         own_outgoing = env.outgoing_missiles_for(index)
-        keep_illuminating = bool(
+        launch_memory_active = bool(
             rwr.launch_warning
+            or (
+                math.isfinite(rwr.launch_age_s)
+                and rwr.launch_age_s
+                < env.sensor_model.config.rwr_launch_memory_s
+            )
+        )
+        keep_illuminating = bool(
+            launch_memory_active
             and own_outgoing
-            and rwr.launch_age_s is not None
+            and math.isfinite(rwr.launch_age_s)
             and min(m.age_s for m in own_outgoing)
             >= rwr.launch_age_s + 0.1
         )
-        if rwr.launch_warning and not keep_illuminating:
+        if launch_memory_active and not keep_illuminating:
             heading, flight_path = env.sensor_beam_guidance_for(index)
             target = FlightTarget(
                 heading_rad=heading,
@@ -307,7 +322,7 @@ class BVRRulePilot:
             deploy = bool(
                 own.flares > 0
                 and env.countermeasure_cooldown_s[index] <= 0.0
-                and rwr.launch_strength >= 0.78
+                and 0.78 <= rwr.launch_strength <= 0.90
             )
             return env.flight_target_to_action(
                 index,
@@ -379,9 +394,10 @@ class BVRRulePilot:
         )
         deploy = bool(
             keep_illuminating
+            and rwr.launch_warning
             and own.flares > 0
             and env.countermeasure_cooldown_s[index] <= 0.0
-            and rwr.launch_strength >= 0.78
+            and 0.78 <= rwr.launch_strength <= 0.90
         )
         return env.flight_target_to_action(
             index,
@@ -449,11 +465,12 @@ class BVREnv(gym.Env):
     """Two-aircraft 1v1 BVR environment.
 
     Action (4,): ``[heading_delta, flight_path_delta, speed_delta,
-    weapon_command]``. The first three dimensions use the same physical limits
-    as the WVR environment. The fourth is quantized:
+    weapon_command]``. The first three dimensions pass through an actuator
+    low-pass (alpha 0.55) before conversion to physical flight targets. The
+    fourth is quantized with wide confidence thresholds:
 
-    * ``weapon_command <= -0.5`` requests a missile launch;
-    * ``weapon_command >= +0.5`` requests one countermeasure packet;
+    * ``weapon_command <= -0.8`` requests a missile launch;
+    * ``weapon_command >= +0.8`` requests one countermeasure packet;
     * values in between keep the current weapon state.
     """
 
@@ -480,6 +497,7 @@ class BVREnv(gym.Env):
         max_heading_delta_rad: float = DEFAULT_MAX_HEADING_DELTA_RAD,
         max_flight_path_delta_rad: float = DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
         max_speed_delta_mps: float = DEFAULT_MAX_SPEED_DELTA_MPS,
+        flight_action_filter_alpha: float = DEFAULT_FLIGHT_ACTION_FILTER_ALPHA,
     ) -> None:
         super().__init__()
         self.rng = np.random.default_rng(seed)
@@ -516,6 +534,11 @@ class BVREnv(gym.Env):
         self.max_heading_delta_rad = float(max_heading_delta_rad)
         self.max_flight_path_delta_rad = float(max_flight_path_delta_rad)
         self.max_speed_delta_mps = float(max_speed_delta_mps)
+        if not 0.0 < flight_action_filter_alpha <= 1.0:
+            raise ValueError(
+                "flight_action_filter_alpha must lie in (0, 1]."
+            )
+        self.flight_action_filter_alpha = float(flight_action_filter_alpha)
         self.rule_pilot = BVRRulePilot()
 
         self.agents: list[AircraftState] = []
@@ -531,6 +554,8 @@ class BVREnv(gym.Env):
         self._missile_guidance_previous: dict[int, bool] = {}
         self._missile_loss_reported: set[int] = set()
         self._last_action = np.zeros(4, dtype=np.float32)
+        self._last_raw_action = np.zeros(4, dtype=np.float32)
+        self._filtered_flight_actions = np.zeros((2, 3), dtype=np.float64)
         self._has_last_action = False
         self.time_s = 0.0
         self.step_count = 0
@@ -625,6 +650,8 @@ class BVREnv(gym.Env):
         self._missile_guidance_previous = {}
         self._missile_loss_reported = set()
         self._last_action = np.zeros(4, dtype=np.float32)
+        self._last_raw_action = np.zeros(4, dtype=np.float32)
+        self._filtered_flight_actions[:] = 0.0
         self._has_last_action = False
         self.time_s = 0.0
         self.step_count = 0
@@ -764,18 +791,44 @@ class BVREnv(gym.Env):
                 f"Expected action shape (4,), got {learner_action.shape}"
             )
         learner_action = np.clip(learner_action, -1.0, 1.0)
-        actions = [
+        raw_actions = [
             learner_action.astype(np.float32),
             self.rule_action(1),
         ]
         previous_action = (
             self._last_action.copy() if self._has_last_action else None
         )
-        self._last_action = learner_action.astype(np.float32)
+        actions: list[NDArray[np.float32]] = []
+        alpha = self.flight_action_filter_alpha
+        for index, raw_action in enumerate(raw_actions):
+            raw_array = np.asarray(raw_action, dtype=np.float64).reshape(-1)
+            previous_filtered = self._filtered_flight_actions[index]
+            filtered = (
+                alpha * raw_array[:3]
+                + (1.0 - alpha) * previous_filtered
+            )
+            self._filtered_flight_actions[index] = filtered
+            actions.append(
+                np.array(
+                    [
+                        filtered[0],
+                        filtered[1],
+                        filtered[2],
+                        raw_array[3],
+                    ],
+                    dtype=np.float32,
+                )
+            )
+        self._last_raw_action = raw_actions[0].astype(np.float32)
+        self._last_action = actions[0]
         self._has_last_action = True
 
-        had_incoming_at_start = bool(self.incoming_missiles_for(0))
         incoming_at_start = self.incoming_missiles_for(0)
+        had_incoming_at_start = bool(incoming_at_start)
+        guided_incoming_at_start = any(
+            self.missile_guidance_flags(missile.missile_id).guided
+            for missile in incoming_at_start
+        )
         nearest_incoming_range = (
             min(
                 vector_norm(
@@ -887,6 +940,7 @@ class BVREnv(gym.Env):
             action_targets=action_targets,
             weapon_modes=weapon_modes,
             had_incoming_at_start=had_incoming_at_start,
+            guided_incoming_at_start=guided_incoming_at_start,
             nearest_incoming_range_m=nearest_incoming_range,
             deploy_flags=deploy_flags,
             events=events,
@@ -904,6 +958,12 @@ class BVREnv(gym.Env):
             step_state=step_state,
         )
         info["total_reward"] = reward
+        info["raw_control_action"] = [
+            float(value) for value in raw_actions[0]
+        ]
+        info["applied_control_action"] = [
+            float(value) for value in actions[0]
+        ]
         terminated = bool(
             self.done and self.termination_reason not in {"timeout"}
         )
@@ -1418,14 +1478,19 @@ class BVREnv(gym.Env):
                 ),
                 missile_inbound=bool(rwr.launch_warning),
             )
+        guided_incoming = [
+            missile
+            for missile in self.incoming_missiles_for(index)
+            if self.missile_guidance_flags(missile.missile_id).guided
+        ]
         return SensorPicture(
             target_detected=self._target_detected(index),
             radar_lock=bool(self.radar_lock[index]),
             rwr_warning=bool(
                 self.radar_lock[1 - index]
-                or bool(self.incoming_missiles_for(index))
+                or bool(guided_incoming)
             ),
-            missile_inbound=bool(self.incoming_missiles_for(index)),
+            missile_inbound=bool(guided_incoming),
         )
 
     def _beam_cue_for(self, index: int) -> tuple[float, float]:
@@ -1563,7 +1628,7 @@ class BVREnv(gym.Env):
         )
         launch_age_norm = (
             clamp(rwr.launch_age_s / 12.0, 0.0, 1.0)
-            if launch_warning
+            if math.isfinite(rwr.launch_age_s)
             else 1.0
         )
         track_age_norm = (
@@ -1702,7 +1767,11 @@ class BVREnv(gym.Env):
         sensor = self._sensor_picture(index)
 
         incoming = sorted(
-            self.incoming_missiles_for(index),
+            (
+                missile
+                for missile in self.incoming_missiles_for(index)
+                if self.missile_guidance_flags(missile.missile_id).guided
+            ),
             key=lambda missile: vector_norm(
                 missile.position_ned_m - own.position_ned_m
             ),
@@ -1861,12 +1930,16 @@ class BVREnv(gym.Env):
         terms = {
             "time_step": cfg.time_step_penalty,
             "action_smoothness": 0.0,
+            "control_effort": 0.0,
+            "heading_reversal": 0.0,
             "weapon_switch": 0.0,
+            "weapon_mode_change": 0.0,
             "radar_track": 0.0,
             "illumination_support": 0.0,
             "illumination_break": 0.0,
             "first_launch": 0.0,
             "repeat_launch": 0.0,
+            "launch_rejected": 0.0,
             "missile_hit": 0.0,
             "wasted_missile": 0.0,
             "kill": 0.0,
@@ -1885,9 +1958,38 @@ class BVREnv(gym.Env):
                 -cfg.action_smoothness_coef
                 * float(np.mean(delta[:3].astype(float) ** 2))
             )
+            terms["control_effort"] = (
+                -cfg.control_effort_coef
+                * float(np.mean(self._last_action[:3].astype(float) ** 2))
+            )
+            heading_now = float(self._last_action[0])
+            heading_prev = float(state.previous_action[0])
+            fpa_now = float(self._last_action[1])
+            fpa_prev = float(state.previous_action[1])
+            threshold = cfg.heading_reversal_threshold
+            strong_heading_reversal = (
+                heading_now * heading_prev < 0.0
+                and abs(heading_now) >= threshold
+                and abs(heading_prev) >= threshold
+            )
+            strong_fpa_reversal = (
+                fpa_now * fpa_prev < 0.0
+                and abs(fpa_now) >= threshold
+                and abs(fpa_prev) >= threshold
+            )
+            if strong_heading_reversal or strong_fpa_reversal:
+                terms["heading_reversal"] = cfg.heading_reversal_penalty
             terms["weapon_switch"] = (
                 -cfg.weapon_switch_coef * float(delta[3]) ** 2
             )
+            previous_mode = self.action_to_weapon_mode(
+                float(state.previous_action[3])
+            )
+            current_mode = self.action_to_weapon_mode(
+                float(self._last_action[3])
+            )
+            if previous_mode != current_mode:
+                terms["weapon_mode_change"] = cfg.weapon_mode_change_penalty
         if self.radar_lock[0] and self.agents[1].alive:
             terms["radar_track"] = cfg.radar_track_reward
         supported_sarh = sum(
@@ -1910,10 +2012,12 @@ class BVREnv(gym.Env):
                         terms["first_launch"] = cfg.first_launch_bonus
                     else:
                         terms["repeat_launch"] = cfg.repeat_launch_bonus
+                elif not event["accepted"] and event["actor"] == 0:
+                    terms["launch_rejected"] += cfg.rejected_launch_penalty
             elif event_type == "countermeasure" and event["actor"] == 0:
                 if state.deploy_flags[0]:
                     defensive = bool(
-                        state.had_incoming_at_start
+                        state.guided_incoming_at_start
                         and state.nearest_incoming_range_m is not None
                         and state.nearest_incoming_range_m
                         <= self.missile_model.config.chaff_range_km * 1000.0

@@ -14,6 +14,7 @@ from torch import nn
 
 from ..core.bvr import (
     BVRRulePilot,
+    DEFAULT_FLIGHT_ACTION_FILTER_ALPHA,
     BVR_OBSERVATION_NAMES,
     BVRRewardConfig,
     BVREnv,
@@ -616,6 +617,7 @@ def train_bvr(
         action_dim,
         hidden_sizes=tuple(config.hidden_sizes),
     ).to(device)
+    loaded_reference_actor: nn.Module | None = None
     if init_checkpoint is not None:
         source, source_metadata = load_policy_checkpoint(init_checkpoint)
         source_mode = source_metadata.get("observation_mode", "privileged")
@@ -633,6 +635,10 @@ def train_bvr(
                 f"{observation_dim} and action_dim={action_dim}."
             )
         policy.load_state_dict(source.state_dict())
+        loaded_reference_actor = copy.deepcopy(policy.actor).to(device)
+        loaded_reference_actor.eval()
+        for parameter in loaded_reference_actor.parameters():
+            parameter.requires_grad_(False)
     if init_action_std is not None:
         if init_action_std <= 0.0:
             raise ValueError("init_action_std must be positive.")
@@ -698,6 +704,10 @@ def train_bvr(
         for parameter in reference_actor.parameters():
             parameter.requires_grad_(False)
         bc_completed = True
+    elif loaded_reference_actor is not None:
+        # Fine-tuning a preserved BC/DAgger stage: use it as the behavior
+        # prior instead of dropping config.behavior_coef when BC is skipped.
+        reference_actor = loaded_reference_actor
 
     reward_config = resolved_reward_config
     config_payload = asdict(config)
@@ -705,6 +715,7 @@ def train_bvr(
         {
             "observation_names": list(observation_names),
             "observation_mode": observation_mode,
+            "flight_action_filter_alpha": DEFAULT_FLIGHT_ACTION_FILTER_ALPHA,
             "sensor_config": asdict(sensor_config or SensorConfig()),
             "action_dim": action_dim,
             "bc_steps": bc_steps,
@@ -728,6 +739,7 @@ def train_bvr(
     metadata = {
         "observation_names": list(observation_names),
         "observation_mode": observation_mode,
+        "flight_action_filter_alpha": DEFAULT_FLIGHT_ACTION_FILTER_ALPHA,
         "sensor_config": asdict(sensor_config or SensorConfig()),
         "action_dim": action_dim,
         "bvr_reward": asdict(reward_config),
