@@ -217,19 +217,21 @@ TWS/LOCK、trackfile、目标 Mach/高度/Vc/高差/航迹角、LAR、估计误�
 BVR→WVR 完整空战链默认 BVR 模型为
 [ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：半主动 SARH 必须
 由载机雷达持续照射，重新标定导弹参数/照射与浪费惩罚，并使用武器维加权 BC、
-五轮 DAgger 与强教师正则后训练。三组 100 局整场评测中，学习 SARH BVR+冻结
-WVR 胜率 **89.3%**、阵亡 4.0%、互毁 0%、超时 6.7%，平均回报 162.21；
-规则 SARH BVR+WVR 为 87.0% / 1.3% / 1.3% / 10.3%，回报 149.27。旧主动弹
+五轮 DAgger、执行器低通与强教师正则后训练。三组 100 局整场评测中，学习
+SARH BVR+冻结 WVR 胜率 **97.7%**、阵亡 0%、互毁 0%、超时 2.3%，平均回报
+187.15；规则 SARH BVR+WVR 为 97.0% / 0% / 0% / 3.0%，回报 186.35。
+行为审计显示大幅反转从 133 次/局降到 0.03、武器切换从 21 次降到 2.1、
+无意义 chaff 从 8.67 包降到 0。旧主动弹
 模型保留为 `*_active_radar.pt` 备份。完整参数、奖励和训练/拒绝结果见
 [0015-semi-active-sarh-retrain.md](docs/experiments/0015-semi-active-sarh-retrain.md)，
 逐 seed 结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
 
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
-76%；传感器 SARH 整链三组 100 局为 **52.3%** 胜、43.3% 阵亡、1.0% 超时，
-平均回报 51.20；传感器规则教师为 53.7% / 37.7% / 1.3%，回报 61.38。学习
-模型较旧主动弹传感器版胜率 +3.0、超时 -9.0、回报 +8.4，但仍略逊教师且阵亡
-更高。模型与结果见
+76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、
+2.7% 超时，平均回报 86.11；传感器规则教师为 49.7% / 35.0% / 12.0% / 3.3%，
+回报 66.34。学习模型已稳定超过规则教师，较旧主动弹传感器版胜率 +8.4、阵亡
+-9.0、超时 -7.3、回报 +43.3。模型与结果见
 `artifacts/ppo_bvr_sensor.pt`、`artifacts/ppo_wvr_sensor.pt`、
 [a2a_sensor_eval.json](artifacts/a2a_sensor_eval.json)，设计与负向结论见
 [0013-sensor-no-god-view.md](docs/experiments/0013-sensor-no-god-view.md)。
