@@ -264,6 +264,15 @@ def build_parser() -> argparse.ArgumentParser:
     bvr_train.add_argument("--learning-rate", type=float, default=1e-4)
     bvr_train.add_argument("--behavior-coef", type=float, default=0.20)
     bvr_train.add_argument("--init-std", type=float, default=0.12)
+    bvr_train.add_argument(
+        "--wvr-transition-bonus",
+        type=float,
+        default=0.25,
+        help=(
+            "Terminal value assigned to a clean WVR hand-off during BVR "
+            "training. Raise it when a reliable WVR continuation expert exists."
+        ),
+    )
     bvr_train.add_argument("--bc-steps", type=int, default=8_192)
     bvr_train.add_argument("--bc-epochs", type=int, default=60)
     bvr_train.add_argument("--dagger-rounds", type=int, default=1)
@@ -321,6 +330,38 @@ def build_parser() -> argparse.ArgumentParser:
         "--title",
         type=str,
         default="Skyweave | 1v1 BVR | Active-Radar Missile Slice",
+    )
+
+    a2a_eval = subparsers.add_parser(
+        "a2a-eval",
+        help="Evaluate the frozen BVR→WVR hierarchical policies and rule BVR baseline.",
+    )
+    a2a_eval.add_argument(
+        "--bvr-checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_continuation.pt",
+    )
+    a2a_eval.add_argument(
+        "--wvr-checkpoint",
+        type=str,
+        default="artifacts/ppo_wvr_smooth_best.pt",
+    )
+    a2a_eval.add_argument("--episodes", type=int, default=100)
+    a2a_eval.add_argument("--seed", type=int, default=20_000)
+    a2a_eval.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Optional list of evaluation seeds; overrides --seed.",
+    )
+    a2a_eval.add_argument("--max-bvr-time", type=float, default=360.0)
+    a2a_eval.add_argument("--max-wvr-time", type=float, default=150.0)
+    a2a_eval.add_argument("--output", type=str, default=None)
+    a2a_eval.add_argument(
+        "--no-randomize",
+        action="store_true",
+        help="Evaluate only the fixed initial geometry.",
     )
     return parser
 
@@ -613,6 +654,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "bvr-train":
         from .training.bvr import train_bvr
+        from .core.bvr import BVRRewardConfig
         from .training.ppo import PPOConfig
 
         if args.config:
@@ -659,6 +701,9 @@ def main(argv: list[str] | None = None) -> int:
             dagger_steps=args.dagger_steps,
             dagger_epochs=args.dagger_epochs,
             init_action_std=args.init_std,
+            reward_config=BVRRewardConfig(
+                wvr_transition_bonus=args.wvr_transition_bonus,
+            ),
             progress_callback=bvr_report,
         )
         print(
@@ -721,6 +766,90 @@ def main(argv: list[str] | None = None) -> int:
             title=args.title,
         )
         print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "a2a-eval":
+        from .training.a2a import (
+            evaluate_a2a_hierarchical,
+            load_hierarchical_policy,
+        )
+
+        seeds = list(args.seeds) if args.seeds else [args.seed]
+        learned_policy, learned_metadata = load_hierarchical_policy(
+            bvr_checkpoint=args.bvr_checkpoint,
+            wvr_checkpoint=args.wvr_checkpoint,
+            bvr_mode="ppo",
+        )
+        rule_policy, rule_metadata = load_hierarchical_policy(
+            bvr_checkpoint=args.bvr_checkpoint,
+            wvr_checkpoint=args.wvr_checkpoint,
+            bvr_mode="rule",
+        )
+        common = {
+            "episodes": args.episodes,
+            "randomize": not args.no_randomize,
+            "max_bvr_time_s": args.max_bvr_time,
+            "max_wvr_time_s": args.max_wvr_time,
+        }
+        per_seed: dict[str, dict] = {}
+        for seed in seeds:
+            learned = evaluate_a2a_hierarchical(
+                learned_policy,
+                seed=seed,
+                **common,
+            )
+            rule = evaluate_a2a_hierarchical(
+                rule_policy,
+                seed=seed,
+                **common,
+            )
+            per_seed[str(seed)] = {
+                "learned_bvr_wvr": learned,
+                "rule_bvr_wvr": rule,
+            }
+
+        aggregate: dict[str, dict] = {}
+        for side in ("learned_bvr_wvr", "rule_bvr_wvr"):
+            side_rows = [per_seed[str(seed)][side] for seed in seeds]
+            aggregated: dict = {}
+            for key in side_rows[0]:
+                if key in {"episodes"}:
+                    continue
+                values = [
+                    float(row[key])
+                    for row in side_rows
+                    if row[key] is not None
+                ]
+                aggregated[key] = float(sum(values) / len(values)) if values else None
+            aggregated["episodes"] = args.episodes * len(seeds)
+            aggregate[side] = aggregated
+        report_data = {
+            "mode": "zero_shot_frozen_bvr_and_wvr",
+            "checkpoints": {
+                "bvr": args.bvr_checkpoint,
+                "wvr": args.wvr_checkpoint,
+            },
+            "metadata": {
+                "learned": learned_metadata,
+                "rule": rule_metadata,
+            },
+            "seeds": seeds,
+            "episodes_per_seed": args.episodes,
+            "max_bvr_time_s": args.max_bvr_time,
+            "max_wvr_time_s": args.max_wvr_time,
+            "aggregate": aggregate,
+            "per_seed": per_seed,
+        }
+        if args.output:
+            from pathlib import Path
+
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report_data, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report_data["aggregate"], indent=2))
         return 0
 
     scenario = SCENARIOS[args.scenario]

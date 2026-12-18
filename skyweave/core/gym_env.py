@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -15,10 +16,16 @@ except ImportError as exc:  # pragma: no cover
         "Gymnasium is required for AirCombatEnv. Install with: pip install -e '.[sim]'"
     ) from exc
 
-from .decision import FlightTarget
+from .decision import FlightTarget, MissionContext
 from .geometry import bearing_to_points, clamp, wrap_angle
 from .opponent import ReactiveTargetPolicy
-from .simulation import SCENARIOS, AirCombatWorld, Scenario, sample_wvr_scenario
+from .simulation import (
+    SCENARIOS,
+    AirCombatWorld,
+    Scenario,
+    TargetBehavior,
+    sample_wvr_scenario,
+)
 
 DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
 DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD = 0.25
@@ -192,6 +199,77 @@ class AirCombatEnv(gym.Env):
             "backend": self.world.own_fidelity,
             "time_s": self.world.time_s,
             "observation_names": OBSERVATION_NAMES,
+        }
+        return self._observation(concepts), info
+
+    def reset_from_state(
+        self,
+        own: Any,
+        target: Any,
+        *,
+        seed: int | None = None,
+        max_time_s: float = 90.0,
+        require_merge: bool = True,
+        reactive_target: bool = True,
+        objective: str = "wvr_guns",
+    ) -> tuple[NDArray[np.float32], dict[str, Any]]:
+        """Reset the WVR gun environment from externally supplied aircraft.
+
+        This is the hand-off API used by the BVR→WVR manager. It preserves the
+        exact aircraft kinematics, fuel, ammunition, health and remaining
+        stores instead of generating a fresh head-on scenario. The original
+        ``reset()`` path is unchanged.
+        """
+        super().reset(seed=seed)
+        own_state = own.copy()
+        target_state = target.copy()
+        self.scenario = replace(
+            self._base_scenario,
+            name="wvr_handoff",
+            own=own_state,
+            target=target_state,
+            mission=MissionContext(
+                task="wvr_dogfight",
+                cruise_heading_rad=own_state.yaw_rad,
+                cruise_altitude_m=own_state.altitude_m,
+                cruise_speed_mps=own_state.speed_mps,
+                base_heading_rad=own_state.yaw_rad,
+            ),
+            target_behavior=TargetBehavior(),
+            max_time_s=float(max_time_s),
+            objective=objective,
+            require_merge=bool(require_merge),
+            reactive_target=bool(reactive_target),
+        )
+        self.world = AirCombatWorld(
+            self.scenario,
+            own_backend=self.backend,
+            target_backend=self.target_backend,
+        )
+        self.world.reset(seed=seed)
+        self.opponent.reset()
+        self._last_termination_reason = None
+        self._last_action = np.zeros(3, dtype=np.float32)
+        self._has_last_action = False
+        concepts = self.world.concepts()
+        relative = target_state.position_ned_m - own_state.position_ned_m
+        range_m = max(float(np.linalg.norm(relative)), 1e-6)
+        los = relative / range_m
+        closure = -float(
+            np.dot(
+                target_state.velocity_ned_mps - own_state.velocity_ned_mps,
+                los,
+            )
+        )
+        info = {
+            "concepts": concepts.to_dict(),
+            "backend": self.world.own_fidelity,
+            "time_s": self.world.time_s,
+            "observation_names": OBSERVATION_NAMES,
+            "state_source": "injected",
+            "require_merge": bool(require_merge),
+            "entry_range_km": range_m / 1000.0,
+            "entry_closure_mps": closure,
         }
         return self._observation(concepts), info
 

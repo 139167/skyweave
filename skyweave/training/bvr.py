@@ -220,6 +220,7 @@ def evaluate_bvr_policy(
     seed: int = 10_000,
     randomize: bool = True,
     max_time_s: float = 360.0,
+    reward_config: BVRRewardConfig | None = None,
 ) -> dict[str, Any]:
     device = next(policy.parameters()).device
     policy.eval()
@@ -227,6 +228,7 @@ def evaluate_bvr_policy(
         seed=seed,
         randomize=randomize,
         max_time_s=max_time_s,
+        reward_config=reward_config,
     )
     outcomes = [
         _run_policy_episode(
@@ -246,8 +248,14 @@ def evaluate_bvr_rule(
     seed: int = 10_000,
     randomize: bool = True,
     max_time_s: float = 360.0,
+    reward_config: BVRRewardConfig | None = None,
 ) -> dict[str, Any]:
-    env = BVREnv(seed=seed, randomize=randomize, max_time_s=max_time_s)
+    env = BVREnv(
+        seed=seed,
+        randomize=randomize,
+        max_time_s=max_time_s,
+        reward_config=reward_config,
+    )
 
     class _Rule:
         def __init__(self) -> None:
@@ -276,8 +284,14 @@ def evaluate_bvr_random(
     seed: int = 10_000,
     randomize: bool = True,
     max_time_s: float = 360.0,
+    reward_config: BVRRewardConfig | None = None,
 ) -> dict[str, Any]:
-    env = BVREnv(seed=seed, randomize=randomize, max_time_s=max_time_s)
+    env = BVREnv(
+        seed=seed,
+        randomize=randomize,
+        max_time_s=max_time_s,
+        reward_config=reward_config,
+    )
     rng = np.random.default_rng(seed + 91_337)
     outcomes: list[dict[str, float]] = []
     for episode in range(episodes):
@@ -304,8 +318,13 @@ def _collect_rule_dataset(
     steps: int,
     seed: int,
     randomize: bool,
+    reward_config: BVRRewardConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    env = BVREnv(seed=seed, randomize=randomize)
+    env = BVREnv(
+        seed=seed,
+        randomize=randomize,
+        reward_config=reward_config,
+    )
     observation, _ = env.reset(seed=seed)
     observations: list[np.ndarray] = []
     actions: list[np.ndarray] = []
@@ -366,8 +385,13 @@ def _collect_dagger_dataset(
     randomize: bool,
     policy: ActorCritic,
     device: torch.device,
+    reward_config: BVRRewardConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    env = BVREnv(seed=seed, randomize=randomize)
+    env = BVREnv(
+        seed=seed,
+        randomize=randomize,
+        reward_config=reward_config,
+    )
     observation, _ = env.reset(seed=seed)
     observations: list[np.ndarray] = []
     actions: list[np.ndarray] = []
@@ -530,6 +554,7 @@ def train_bvr(
     dagger_steps: int = 4096,
     dagger_epochs: int = 20,
     init_action_std: float | None = 0.12,
+    reward_config: BVRRewardConfig | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> BVRTrainResult:
     """Warm-start from the interpretable rule pilot, then fine-tune with PPO."""
@@ -544,6 +569,7 @@ def train_bvr(
 
     observation_dim = len(BVR_OBSERVATION_NAMES)
     action_dim = 4
+    resolved_reward_config = reward_config or BVRRewardConfig()
     policy = ActorCritic(
         observation_dim,
         action_dim,
@@ -575,6 +601,7 @@ def train_bvr(
             steps=bc_steps,
             seed=config.seed + 50_000,
             randomize=config.randomize,
+            reward_config=resolved_reward_config,
         )
         bc_loss = _behavior_clone_bvr(
             policy,
@@ -596,6 +623,7 @@ def train_bvr(
                 randomize=config.randomize,
                 policy=policy,
                 device=device,
+                reward_config=resolved_reward_config,
             )
             aggregated_obs = np.concatenate(
                 [aggregated_obs, dagger_obs],
@@ -620,7 +648,7 @@ def train_bvr(
             parameter.requires_grad_(False)
         bc_completed = True
 
-    reward_config = BVRRewardConfig()
+    reward_config = resolved_reward_config
     config_payload = asdict(config)
     config_payload.update(
         {
@@ -660,13 +688,18 @@ def train_bvr(
             episodes=config.eval_episodes,
             seed=config.seed + 10_000,
             randomize=config.randomize,
+            reward_config=resolved_reward_config,
         )
         if bc_completed
         else None
     )
 
     envs = [
-        BVREnv(seed=config.seed + env_index, randomize=config.randomize)
+        BVREnv(
+            seed=config.seed + env_index,
+            randomize=config.randomize,
+            reward_config=resolved_reward_config,
+        )
         for env_index in range(config.num_envs)
     ]
     observations = []
@@ -684,6 +717,11 @@ def train_bvr(
     best_win = -1.0
     best_hit_rate = -1.0
     best_return = float("-inf")
+    selection_metric = (
+        "continuation_return"
+        if resolved_reward_config.wvr_transition_bonus > 1.0
+        else "bvr_win"
+    )
     best_checkpoint: Path | None = None
     latest_eval: dict[str, Any] | None = None
 
@@ -723,16 +761,25 @@ def train_bvr(
                 episodes=config.eval_episodes,
                 seed=config.seed + 10_000,
                 randomize=config.randomize,
+                reward_config=resolved_reward_config,
             )
             row["eval"] = latest_eval
             win = float(latest_eval["win_rate"])
             hit_rate = float(latest_eval["missile_hit_rate"])
             mean_return = float(latest_eval["mean_return"])
-            if (win, hit_rate, mean_return) > (
-                best_win,
-                best_hit_rate,
-                best_return,
-            ):
+            if selection_metric == "continuation_return":
+                is_better = (mean_return, win, hit_rate) > (
+                    best_return,
+                    best_win,
+                    best_hit_rate,
+                )
+            else:
+                is_better = (win, hit_rate, mean_return) > (
+                    best_win,
+                    best_hit_rate,
+                    best_return,
+                )
+            if is_better:
                 best_win = win
                 best_hit_rate = hit_rate
                 best_return = mean_return
@@ -768,12 +815,14 @@ def train_bvr(
         episodes=config.eval_episodes,
         seed=config.seed + 10_000,
         randomize=config.randomize,
+        reward_config=resolved_reward_config,
     )
     summary = {
         "env_steps": iterations * batch_size,
         "bc_loss": bc_loss,
         "dagger_loss": dagger_loss,
         "bc_completed": bc_completed,
+        "selection_metric": selection_metric,
         "final_eval": final_eval,
         "checkpoint_path": str(final_checkpoint),
         "best_checkpoint_path": (
