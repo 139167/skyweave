@@ -197,6 +197,22 @@ BVR 模型假设、53 维特权观测、奖励分项与局限见
 [红方传感器视角](artifacts/videos/bvr_sensor_red.mp4)。画面只显示所选载机的
 雷达估计、RWR 和本机遥测，不绘制目标真值或对手内部事件。
 
+带选择按钮的离线交互观看器：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-viewer \
+  --checkpoint artifacts/ppo_bvr_sensor.pt \
+  --seed 20006 \
+  --output artifacts/viewer/bvr_interactive.html
+```
+
+打开 [bvr_interactive.html](artifacts/viewer/bvr_interactive.html) 后可切换
+`全局 / 载机视角 / 载机传感器`、蓝/红载机、播放暂停、倍速和时间轴。传感器页
+已按 DCS F/A-18C RDR ATTK 与 JF-17 KLJ-7 文档改成 B-scope 内容：距离/ATA 轴、
+TWS/LOCK、trackfile、目标 Mach/高度/Vc/高差/航迹角、LAR、估计误差，以及明确
+标为 N/A 的 bars/PRF/MSI。资料核对与模型缺口见
+[0014-radar-page-content-research.md](docs/experiments/0014-radar-page-content-research.md)。
+
 BVR→WVR 完整空战链默认 BVR 模型为
 [ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：按下游 WVR 专家的
 续战价值重新标定 BVR 交接奖励 +180 后训练。三组 100 局整场评测中，学习

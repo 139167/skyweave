@@ -163,13 +163,17 @@ WVR 视觉估计、无目视中性化、A2A 两阶段均标记为 sensor 且不�
 
 `bvr-replay --view-aircraft blue|red` 可在同一真实对局中选择任一载机：
 
-- `artifacts/videos/bvr_sensor_blue.mp4`：蓝方学习策略的方形雷达 B-scope / RWR 视角；
-- `artifacts/videos/bvr_sensor_red.mp4`：红方规则对手的方形雷达 B-scope / RWR 视角；
+- `artifacts/videos/bvr_sensor_blue.mp4`：蓝方学习策略的固定方形 PPI 预览；
+- `artifacts/videos/bvr_sensor_red.mp4`：红方规则对手的固定方形 PPI 预览；
 - 同步附带所选载机遥测、估计误差、航迹质量、自身导弹遥测和本机事件流。
 
 两段录像使用 seed 20006、同一传感器 checkpoint；画面不包含 3D 真值目标、
 敌方导弹或敌方内部决策。传感器记录独立于策略模式：即使回放特权策略，也可用
 双方“影子传感器”观察其机载视角，而不会把影子估计反馈给特权策略。
+
+可点击切换全局/载机视角/载机传感器和蓝红载机、并按 DCS RDR ATTK/KLJ-7
+信息内容重构的真正 B-scope 页面，是
+`artifacts/viewer/bvr_interactive.html`；固定 MP4 仅为早期 PPI 预览。
 
 ## 结论
 

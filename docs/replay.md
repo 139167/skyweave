@@ -114,6 +114,24 @@ FFA 复盘记录四架飞机的真实状态、动作、目标、奖励和所有�
 
 ## 选择载机查看机载传感器
 
+推荐使用带按钮的离线交互观看器：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-viewer \
+  --checkpoint artifacts/ppo_bvr_sensor.pt \
+  --seed 20006 \
+  --output artifacts/viewer/bvr_interactive.html
+```
+
+打开 `artifacts/viewer/bvr_interactive.html` 后可点击 `全局 / 载机视角 /
+载机传感器` 与 `蓝方载机 / 红方载机`，并有暂停、倍速和时间轴。传感器页按
+F/A-18C `RDR ATTK` 与 JF-17 KLJ-7 文档重构为 B-scope：横轴 ATA、纵轴距离，
+显示 TWS/LOCK、量程、扫描周期、trackfile、估计 Mach/高度/Vc/高差/航迹角、
+LAR、σ/age/quality；未建模的 bars/PRF/DT2/MSI 明确显示 N/A。研究依据见
+[0014-radar-page-content-research.md](experiments/0014-radar-page-content-research.md)。
+
+下方 MP4 是早期固定传感器页预览，不能点击切换；交互观看器取代其作为主演示。
+
 `bvr-replay --view-aircraft blue|red` 不再绘制全局真值目标/导弹，而是把主画面
 换成所选载机的机载传感器工作站：
 
