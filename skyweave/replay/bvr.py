@@ -864,23 +864,31 @@ def _draw_rwr_overlay(
     *,
     cx: float,
     cy: float,
-    radius: float,
+    half_extent: float,
     own_yaw_rad: float,
     rwr: dict[str, Any],
 ) -> None:
-    def polar(bearing_absolute: float, radial: float) -> tuple[float, float]:
+    def ray_components(
+        bearing_absolute: float,
+    ) -> tuple[float, float, float]:
         relative = wrap_angle(bearing_absolute - own_yaw_rad)
         angle = -math.pi / 2.0 + relative
-        return (
-            cx + math.cos(angle) * radial,
-            cy + math.sin(angle) * radial,
-        )
+        dx, dy = math.cos(angle), math.sin(angle)
+        edge = half_extent / max(abs(dx), abs(dy), 1e-6)
+        return dx, dy, edge
 
     if rwr.get("emitter_warning"):
         strength = float(rwr.get("signal_strength", 0.0) or 0.0)
         bearing = float(rwr.get("bearing_rad", own_yaw_rad) or 0.0)
-        inner = polar(bearing, radius * 0.94)
-        outer = polar(bearing, radius + 10.0 + 10.0 * strength)
+        dx, dy, edge = ray_components(bearing)
+        inner = (
+            cx + dx * edge * 0.94,
+            cy + dy * edge * 0.94,
+        )
+        outer = (
+            cx + dx * (edge + 10.0 + 10.0 * strength),
+            cy + dy * (edge + 10.0 + 10.0 * strength),
+        )
         color = RED if rwr.get("lock_warning") else ORANGE
         draw.line(
             [inner, outer],
@@ -899,12 +907,18 @@ def _draw_rwr_overlay(
         bearing = float(
             rwr.get("launch_bearing_rad", own_yaw_rad) or 0.0
         )
-        tip = polar(bearing, radius + 16.0)
-        left = polar(bearing - 0.055, radius + 4.0)
-        right = polar(bearing + 0.055, radius + 4.0)
+        dx, dy, edge = ray_components(bearing)
+        tip_distance = edge + 18.0
+        base_distance = edge + 5.0
+        tip = (cx + dx * tip_distance, cy + dy * tip_distance)
+        px, py = -dy, dx
+        base_cx = cx + dx * base_distance
+        base_cy = cy + dy * base_distance
+        left = (base_cx + px * 8.0, base_cy + py * 8.0)
+        right = (base_cx - px * 8.0, base_cy - py * 8.0)
         draw.polygon([tip, left, right], fill=RED, outline=WHITE)
-        pulse = radius + 24.0 + 14.0 * strength
-        draw.ellipse(
+        pulse = half_extent + 22.0 + 14.0 * strength
+        draw.rectangle(
             [
                 cx - pulse,
                 cy - pulse,
@@ -986,12 +1000,12 @@ def _draw_sensor_scope_frame(
     map_h = map_rect[3] - map_rect[1]
     cx = (map_rect[0] + map_rect[2]) / 2.0
     cy = (map_rect[1] + map_rect[3]) / 2.0
-    scope_radius = min(map_w, map_h) * 0.39
+    scope_half = min(map_w, map_h) * 0.40
     max_range_km = float(episode.tactical.radar_range_km)
 
     draw.text(
         (map_rect[0] + 16, map_rect[1] + 12),
-        f"{side_name} RADAR PPI / HEADING-UP / {max_range_km:.0f} KM",
+        f"{side_name} SQUARE RADAR B-SCOPE / HEADING-UP / {max_range_km:.0f} KM",
         font=_font(12, "bold"),
         fill=selected_color,
     )
@@ -1001,14 +1015,25 @@ def _draw_sensor_scope_frame(
         font=_font(9),
         fill=MUTED,
     )
+    draw.rectangle(
+        [
+            cx - scope_half,
+            cy - scope_half,
+            cx + scope_half,
+            cy + scope_half,
+        ],
+        fill=(5, 13, 24),
+        outline=selected_color,
+        width=2,
+    )
     for ring_index in range(1, 5):
-        ring_radius = scope_radius * ring_index / 4.0
-        draw.ellipse(
+        ring_half = scope_half * ring_index / 4.0
+        draw.rectangle(
             [
-                cx - ring_radius,
-                cy - ring_radius,
-                cx + ring_radius,
-                cy + ring_radius,
+                cx - ring_half,
+                cy - ring_half,
+                cx + ring_half,
+                cy + ring_half,
             ],
             outline=GRID,
             width=1,
@@ -1016,36 +1041,39 @@ def _draw_sensor_scope_frame(
         draw.text(
             (
                 cx + 4,
-                cy - ring_radius - 12,
+                cy - ring_half - 12,
             ),
             f"{max_range_km * ring_index / 4.0:.0f}",
             font=_font(8, "mono"),
             fill=MUTED,
         )
-    draw.line([(cx - scope_radius, cy), (cx + scope_radius, cy)], fill=GRID)
-    draw.line([(cx, cy - scope_radius), (cx, cy + scope_radius)], fill=GRID)
-    for tick_index in range(12):
-        relative = tick_index * math.pi / 6.0
+    draw.line([(cx - scope_half, cy), (cx + scope_half, cy)], fill=GRID)
+    draw.line([(cx, cy - scope_half), (cx, cy + scope_half)], fill=GRID)
+
+    for tick_index in range(24):
+        relative = tick_index * math.pi / 12.0
         angle = -math.pi / 2.0 + relative
-        inner = (
-            cx + math.cos(angle) * (scope_radius - 6.0),
-            cy + math.sin(angle) * (scope_radius - 6.0),
-        )
-        outer = (
-            cx + math.cos(angle) * (scope_radius + 5.0),
-            cy + math.sin(angle) * (scope_radius + 5.0),
-        )
+        dx, dy = math.cos(angle), math.sin(angle)
+        edge = scope_half / max(abs(dx), abs(dy), 1e-6)
+        inner = (cx + dx * (edge - 6.0), cy + dy * (edge - 6.0))
+        outer = (cx + dx * (edge + 2.0), cy + dy * (edge + 2.0))
         draw.line([inner, outer], fill=MUTED, width=1)
 
-    north_relative = wrap_angle(-own.yaw_rad)
-    for label, bearing in (("N", 0.0), ("E", math.pi / 2.0), ("S", math.pi), ("W", -math.pi / 2.0)):
-        angle = -math.pi / 2.0 + wrap_angle(bearing - own.yaw_rad)
+    for label, bearing in (
+        ("N", 0.0),
+        ("E", math.pi / 2.0),
+        ("S", math.pi),
+        ("W", -math.pi / 2.0),
+    ):
+        relative = wrap_angle(bearing - own.yaw_rad)
+        angle = -math.pi / 2.0 + relative
+        dx, dy = math.cos(angle), math.sin(angle)
+        edge = scope_half / max(abs(dx), abs(dy), 1e-6)
         label_pos = (
-            cx + math.cos(angle) * (scope_radius + 18.0) - 4.0,
-            cy + math.sin(angle) * (scope_radius + 18.0) - 6.0,
+            cx + dx * (edge + 14.0) - 4.0,
+            cy + dy * (edge + 14.0) - 6.0,
         )
         draw.text(label_pos, label, font=_font(10, "bold"), fill=MUTED)
-    del north_relative
 
     def to_scope(position_ned_m: list[float]) -> tuple[float, float]:
         relative = np.asarray(position_ned_m, dtype=float) - own.position_ned_m
@@ -1057,14 +1085,14 @@ def _draw_sensor_scope_frame(
             -float(relative[0]) * math.sin(own.yaw_rad)
             + float(relative[1]) * math.cos(own.yaw_rad)
         )
-        scale = scope_radius / (max_range_km * 1000.0)
+        scale = scope_half / (max_range_km * 1000.0)
         dx = right_m * scale
         dy = -forward_m * scale
-        length = math.hypot(dx, dy)
-        limit = scope_radius - 7.0
-        if length > limit and length > 0.0:
-            dx *= limit / length
-            dy *= limit / length
+        limit = scope_half - 7.0
+        overflow = max(abs(dx), abs(dy))
+        if overflow > limit and overflow > 0.0:
+            dx *= limit / overflow
+            dy *= limit / overflow
         return cx + dx, cy + dy
 
     track_position = track.get("position_ned_m")
@@ -1076,7 +1104,7 @@ def _draw_sensor_scope_frame(
         sigma_m = _finite(track.get("position_sigma_m"), 0.0)
         uncertainty = max(
             3.0,
-            min(42.0, sigma_m / (max_range_km * 1000.0) * scope_radius),
+            min(42.0, sigma_m / (max_range_km * 1000.0) * scope_half),
         )
         draw.ellipse(
             [
@@ -1099,7 +1127,7 @@ def _draw_sensor_scope_frame(
                 -float(relative_velocity[0]) * math.sin(own.yaw_rad)
                 + float(relative_velocity[1]) * math.cos(own.yaw_rad)
             )
-            scale = scope_radius / (max_range_km * 1000.0)
+            scale = scope_half / (max_range_km * 1000.0)
             vx = tx + right_v * 18.0 * scale
             vy = ty - forward_v * 18.0 * scale
             draw.line([(tx, ty), (vx, vy)], fill=ORANGE, width=2)
@@ -1133,7 +1161,7 @@ def _draw_sensor_scope_frame(
         )
     else:
         draw.text(
-            (cx - 48, cy + scope_radius * 0.45),
+            (cx - 48, cy + scope_half * 0.45),
             "NO RADAR TRACK",
             font=_font(12, "bold"),
             fill=MUTED,
@@ -1143,7 +1171,7 @@ def _draw_sensor_scope_frame(
         draw,
         cx=cx,
         cy=cy,
-        radius=scope_radius,
+        half_extent=scope_half,
         own_yaw_rad=own.yaw_rad,
         rwr=rwr,
     )
@@ -1155,7 +1183,7 @@ def _draw_sensor_scope_frame(
     )
     draw.text(
         (map_rect[0] + 16, map_rect[3] - 28),
-        "PI REPLAY: TRUE TARGET/MISSILE POSITIONS ARE NOT DRAWN IN THIS VIEW",
+        "B-SCOPE REPLAY: TRUE TARGET/MISSILE POSITIONS ARE NOT DRAWN IN THIS VIEW",
         font=_font(9),
         fill=MUTED,
     )
