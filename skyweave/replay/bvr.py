@@ -6,7 +6,7 @@ import copy
 import math
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +44,11 @@ GREEN = (52, 211, 153)
 ORANGE = (251, 146, 60)
 MISSILE_BLUE = (125, 211, 252)
 MISSILE_RED = (253, 186, 116)
+DDI_BG = (2, 13, 6)
+DDI_GREEN = (104, 247, 139)
+DDI_DIM = (26, 105, 52)
+DDI_TEXT = (183, 255, 198)
+DDI_AMBER = (255, 199, 86)
 
 
 @dataclass
@@ -79,6 +84,7 @@ class BVRReplayEpisode:
     randomize: bool
     max_time_s: float
     observation_mode: str = "privileged"
+    sensor_config: dict[str, Any] | None = None
 
 
 def record_bvr_episode(
@@ -164,6 +170,7 @@ def record_bvr_episode(
         randomize=randomize,
         max_time_s=max_time_s,
         observation_mode=observation_mode,
+        sensor_config=asdict(env.sensor_model.config),
     )
 
 
@@ -993,7 +1000,7 @@ def _draw_sensor_scope_frame(
     draw.rounded_rectangle(
         map_rect,
         radius=10,
-        fill=(7, 17, 29),
+        fill=(2, 9, 5),
         outline=BORDER,
     )
     map_w = map_rect[2] - map_rect[0]
@@ -1005,15 +1012,15 @@ def _draw_sensor_scope_frame(
 
     draw.text(
         (map_rect[0] + 16, map_rect[1] + 12),
-        f"{side_name} SQUARE RADAR B-SCOPE / HEADING-UP / {max_range_km:.0f} KM",
+        f"{side_name} LEGACY RADAR PPI PREVIEW / HEADING-UP / {max_range_km:.0f} KM",
         font=_font(12, "bold"),
-        fill=selected_color,
+        fill=DDI_GREEN,
     )
     draw.text(
         (map_rect[0] + 16, map_rect[1] + 31),
         "ONLY FILTERED TRACK ESTIMATES — GROUND TRUTH HIDDEN",
         font=_font(9),
-        fill=MUTED,
+        fill=DDI_DIM,
     )
     draw.rectangle(
         [
@@ -1022,9 +1029,21 @@ def _draw_sensor_scope_frame(
             cx + scope_half,
             cy + scope_half,
         ],
-        fill=(5, 13, 24),
-        outline=selected_color,
+        fill=DDI_BG,
+        outline=DDI_GREEN,
         width=2,
+    )
+    draw.text(
+        (cx - scope_half + 8, cy - scope_half + 7),
+        "TWS",
+        font=_font(10, "bold"),
+        fill=DDI_GREEN,
+    )
+    draw.text(
+        (cx + scope_half - 52, cy - scope_half + 7),
+        "AUTO",
+        font=_font(10, "bold"),
+        fill=DDI_GREEN,
     )
     for ring_index in range(1, 5):
         ring_half = scope_half * ring_index / 4.0
@@ -1035,7 +1054,7 @@ def _draw_sensor_scope_frame(
                 cx + ring_half,
                 cy + ring_half,
             ],
-            outline=GRID,
+            outline=DDI_DIM,
             width=1,
         )
         draw.text(
@@ -1045,10 +1064,21 @@ def _draw_sensor_scope_frame(
             ),
             f"{max_range_km * ring_index / 4.0:.0f}",
             font=_font(8, "mono"),
-            fill=MUTED,
+            fill=DDI_GREEN,
         )
-    draw.line([(cx - scope_half, cy), (cx + scope_half, cy)], fill=GRID)
-    draw.line([(cx, cy - scope_half), (cx, cy + scope_half)], fill=GRID)
+    draw.line([(cx - scope_half, cy), (cx + scope_half, cy)], fill=DDI_DIM)
+    draw.line([(cx, cy - scope_half), (cx, cy + scope_half)], fill=DDI_DIM)
+    circle_radius = scope_half * 0.52
+    draw.ellipse(
+        [
+            cx - circle_radius,
+            cy - circle_radius,
+            cx + circle_radius,
+            cy + circle_radius,
+        ],
+        outline=DDI_DIM,
+        width=1,
+    )
 
     for tick_index in range(24):
         relative = tick_index * math.pi / 12.0
@@ -1057,7 +1087,7 @@ def _draw_sensor_scope_frame(
         edge = scope_half / max(abs(dx), abs(dy), 1e-6)
         inner = (cx + dx * (edge - 6.0), cy + dy * (edge - 6.0))
         outer = (cx + dx * (edge + 2.0), cy + dy * (edge + 2.0))
-        draw.line([inner, outer], fill=MUTED, width=1)
+        draw.line([inner, outer], fill=DDI_DIM, width=1)
 
     for label, bearing in (
         ("N", 0.0),
@@ -1073,7 +1103,7 @@ def _draw_sensor_scope_frame(
             cx + dx * (edge + 14.0) - 4.0,
             cy + dy * (edge + 14.0) - 6.0,
         )
-        draw.text(label_pos, label, font=_font(10, "bold"), fill=MUTED)
+        draw.text(label_pos, label, font=_font(10, "bold"), fill=DDI_GREEN)
 
     def to_scope(position_ned_m: list[float]) -> tuple[float, float]:
         relative = np.asarray(position_ned_m, dtype=float) - own.position_ned_m
@@ -1113,7 +1143,7 @@ def _draw_sensor_scope_frame(
                 tx + uncertainty,
                 ty + uncertainty,
             ],
-            outline=(251, 146, 60),
+            outline=DDI_AMBER,
             width=1,
         )
         velocity = track.get("velocity_ned_mps")
@@ -1130,13 +1160,13 @@ def _draw_sensor_scope_frame(
             scale = scope_half / (max_range_km * 1000.0)
             vx = tx + right_v * 18.0 * scale
             vy = ty - forward_v * 18.0 * scale
-            draw.line([(tx, ty), (vx, vy)], fill=ORANGE, width=2)
-        color = GREEN if track.get("lock") else ORANGE
-        draw.ellipse([tx - 5, ty - 5, tx + 5, ty + 5], fill=color, outline=WHITE)
+            draw.line([(tx, ty), (vx, vy)], fill=DDI_AMBER, width=2)
+        color = DDI_GREEN if track.get("lock") else DDI_AMBER
+        draw.ellipse([tx - 5, ty - 5, tx + 5, ty + 5], fill=color, outline=DDI_TEXT)
         if track.get("lock"):
             draw.rectangle(
                 [tx - 11, ty - 11, tx + 11, ty + 11],
-                outline=GREEN,
+                outline=DDI_GREEN,
                 width=2,
             )
         draw.text(
@@ -1149,7 +1179,7 @@ def _draw_sensor_scope_frame(
         tx, ty = to_scope(track_position)
         draw.polygon(
             [(tx, ty - 7), (tx + 7, ty), (tx, ty + 7), (tx - 7, ty)],
-            outline=MUTED,
+            outline=DDI_GREEN,
         )
         age = _finite(track.get("age_s"), -1.0)
         age_text = f"{age:.1f}s" if age >= 0.0 else "--"
@@ -1157,14 +1187,14 @@ def _draw_sensor_scope_frame(
             (tx + 10, ty - 8),
             f"LAST KNOWN {age_text}",
             font=_font(9, "mono"),
-            fill=MUTED,
+            fill=DDI_DIM,
         )
     else:
         draw.text(
             (cx - 48, cy + scope_half * 0.45),
             "NO RADAR TRACK",
             font=_font(12, "bold"),
-            fill=MUTED,
+            fill=DDI_DIM,
         )
 
     _draw_rwr_overlay(
@@ -1178,14 +1208,14 @@ def _draw_sensor_scope_frame(
     # Ownship symbol always points up in heading-up mode.
     draw.polygon(
         [(cx, cy - 13), (cx + 8, cy + 8), (cx, cy + 4), (cx - 8, cy + 8)],
-        fill=selected_color,
-        outline=WHITE,
+        fill=DDI_GREEN,
+        outline=DDI_TEXT,
     )
     draw.text(
         (map_rect[0] + 16, map_rect[3] - 28),
-        "B-SCOPE REPLAY: TRUE TARGET/MISSILE POSITIONS ARE NOT DRAWN IN THIS VIEW",
+        "PPI PREVIEW: TRUE TARGET/MISSILE POSITIONS ARE NOT DRAWN IN THIS VIEW",
         font=_font(9),
-        fill=MUTED,
+        fill=DDI_DIM,
     )
 
     panel_x0 = map_rect[2] + 24

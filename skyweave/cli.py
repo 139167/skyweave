@@ -356,6 +356,40 @@ def build_parser() -> argparse.ArgumentParser:
         default="Skyweave | 1v1 BVR | Active-Radar Missile Slice",
     )
 
+    bvr_viewer = subparsers.add_parser(
+        "bvr-viewer",
+        help=(
+            "Export an offline interactive replay with global, attached-aircraft "
+            "and onboard-sensor views plus blue/red selection."
+        ),
+    )
+    bvr_viewer.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_sensor.pt",
+    )
+    bvr_viewer.add_argument("--seed", type=int, default=20_006)
+    bvr_viewer.add_argument(
+        "--initial-view",
+        choices=("global", "chase", "sensor"),
+        default="global",
+    )
+    bvr_viewer.add_argument(
+        "--initial-aircraft",
+        choices=("blue", "red"),
+        default="blue",
+    )
+    bvr_viewer.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | Interactive BVR Replay",
+    )
+    bvr_viewer.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/viewer/bvr_interactive.html",
+    )
+
     a2a_eval = subparsers.add_parser(
         "a2a-eval",
         help="Evaluate the frozen BVR→WVR hierarchical policies and rule BVR baseline.",
@@ -824,6 +858,20 @@ def main(argv: list[str] | None = None) -> int:
             view_aircraft=(
                 None if args.view_aircraft == "none" else args.view_aircraft
             ),
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "bvr-viewer":
+        from .replay.bvr_interactive import build_bvr_checkpoint_viewer
+
+        result = build_bvr_checkpoint_viewer(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            initial_view=args.initial_view,
+            initial_aircraft=args.initial_aircraft,
+            title=args.title,
         )
         print(json.dumps(result, indent=2))
         return 0
