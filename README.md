@@ -30,6 +30,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - 1v1 BVR 导弹垂直切片：3D 飞机运动、主动雷达弹 boost/sustain/drag 与比例导引、载机数据链、主动导引头截获、RWR 告警、有限导弹/干扰弹
 - BVR 可解释动作与奖励：4 维动作 `[航向增量, 航迹角增量, 速度增量, 武器指令]`，导弹发射/干扰弹/拒绝原因、告警、断锁与规避奖励逐项记录
 - BVR 规则基线、BC/DAgger 预热和 PPO 训练入口；进入 10 km 目视范围且无未决导弹时记录 `wvr_transition`，供后续接入 WVR 策略
+- BVR→WVR 端到端分层空战：真实飞机状态注入、88 维专家联合观测、可解释阶段路由、统一 full-game 终局奖励与三组 100 局整场评测
 
 ## 环境
 
@@ -180,6 +181,15 @@ BVR 模型假设、53 维特权观测、奖励分项与局限见
   --poster artifacts/videos/bvr_missile_3d.png
 ```
 
+BVR→WVR 完整空战链默认 BVR 模型为
+[ppo_bvr_continuation.pt](artifacts/ppo_bvr_continuation.pt)：按下游 WVR 专家的
+续战价值重新标定 BVR 交接奖励 +180 后训练。三组 100 局整场评测中，学习
+BVR+冻结 WVR 胜率 **72.7%**、阵亡 21.0%、超时 3.3%；规则 BVR+WVR 为
+67.0% / 22.7% / 6.0%。模型交接率 46.7%，140 次真实交接由 WVR 专家取得
+100% 机炮胜率。联合观测、路由、统一奖励和 sweep 见
+[0012-bvr-wvr-handoff.md](docs/experiments/0012-bvr-wvr-handoff.md)，逐 seed
+结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
+
 ## 结构
 
 ```text
@@ -219,6 +229,6 @@ WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/exper
 
 1. 在 JSBSim F-16 6DoF 上验证 WVR 训练/评测闭环，并比较 3DoF 与 6DoF 的策略迁移。
 2. 用雷达/RWR/目视传感器模型替换特权相对真值观测。
-3. 把 BVR 特权真值观测替换为带噪声、延迟、扫描周期和截获概率的雷达/RWR/ECM 估计层，并接入真实 WVR 策略完成端到端交接。
+3. 把 BVR/WVR 特权真值观测替换为带噪声、延迟、扫描周期和截获概率的雷达/RWR/ECM 估计层，并保持已验证的 router/reward/hand-off 契约做配对消融。
 4. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
 5. 扩展 2v2、僚机、预警机和防空/电子战代理。
