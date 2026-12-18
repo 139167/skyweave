@@ -31,6 +31,7 @@ Interpretable multi-task air combat simulation and multi-agent decision platform
 - BVR 可解释动作与奖励：4 维动作 `[航向增量, 航迹角增量, 速度增量, 武器指令]`，导弹发射/干扰弹/拒绝原因、告警、断锁与规避奖励逐项记录
 - BVR 规则基线、BC/DAgger 预热和 PPO 训练入口；进入 10 km 目视范围且无未决导弹时记录 `wvr_transition`，供后续接入 WVR 策略
 - BVR→WVR 端到端分层空战：真实飞机状态注入、88 维专家联合观测、可解释阶段路由、统一 full-game 终局奖励与三组 100 局整场评测
+- 无上帝视角传感器层：有限扫描/概率检测/噪声/外推的机载雷达、只给强度与粗方位的 RWR、噪声视觉航迹；策略输入中移除目标真值与来袭弹精确制导状态
 
 ## 环境
 
@@ -190,6 +191,14 @@ BVR+冻结 WVR 胜率 **72.7%**、阵亡 21.0%、超时 3.3%；规则 BVR+WVR �
 [0012-bvr-wvr-handoff.md](docs/experiments/0012-bvr-wvr-handoff.md)，逐 seed
 结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
 
+无上帝视角版本已接入同一条 BVR→WVR 链：策略只看雷达估计航迹、RWR 告警/
+粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为 76%；
+传感器整链三组 100 局为 49.3% 胜、40.3% 阵亡、10.0% 超时，明显低于特权
+版本 72.7%，这是感知噪声下的真实退化。模型与结果见
+`artifacts/ppo_bvr_sensor.pt`、`artifacts/ppo_wvr_sensor.pt`、
+[a2a_sensor_eval.json](artifacts/a2a_sensor_eval.json)，设计与负向结论见
+[0013-sensor-no-god-view.md](docs/experiments/0013-sensor-no-god-view.md)。
+
 ## 结构
 
 ```text
@@ -228,7 +237,6 @@ WVR/BFM v2 实验见 [docs/experiments/0009-wvr-ffa-v2-win-reward.md](docs/exper
 ## 下一阶段
 
 1. 在 JSBSim F-16 6DoF 上验证 WVR 训练/评测闭环，并比较 3DoF 与 6DoF 的策略迁移。
-2. 用雷达/RWR/目视传感器模型替换特权相对真值观测。
-3. 把 BVR/WVR 特权真值观测替换为带噪声、延迟、扫描周期和截获概率的雷达/RWR/ECM 估计层，并保持已验证的 router/reward/hand-off 契约做配对消融。
-4. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
-5. 扩展 2v2、僚机、预警机和防空/电子战代理。
+2. 改进传感器估计层（多模型滤波、传感器域随机化、RWR 多威胁关联、主动导引头告警），缩小无上帝视角与特权性能的差距。
+3. 训练可解释 Router，对比规则 Router、监督预热和 Options/分层 RL。
+4. 扩展 2v2、僚机、预警机和防空/电子战代理。
