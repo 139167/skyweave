@@ -293,6 +293,35 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Evaluate only the fixed 80 km head-on geometry.",
     )
+
+    bvr_replay = subparsers.add_parser(
+        "bvr-replay",
+        help="Render a real 1v1 BVR missile episode to a 3D MP4 replay.",
+    )
+    bvr_replay.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_missile.pt",
+    )
+    bvr_replay.add_argument("--seed", type=int, default=20_028)
+    bvr_replay.add_argument("--fps", type=int, default=10)
+    bvr_replay.add_argument("--width", type=int, default=1280)
+    bvr_replay.add_argument("--height", type=int, default=720)
+    bvr_replay.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/videos/bvr_missile_3d.mp4",
+    )
+    bvr_replay.add_argument(
+        "--poster",
+        type=str,
+        default="artifacts/videos/bvr_missile_3d.png",
+    )
+    bvr_replay.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | 1v1 BVR | Active-Radar Missile Slice",
+    )
     return parser
 
 
@@ -676,6 +705,22 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         print(json.dumps(report_data, indent=2))
+        return 0
+
+    if args.command == "bvr-replay":
+        from .replay.bvr import render_bvr_checkpoint_replay
+
+        result = render_bvr_checkpoint_replay(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            poster_path=args.poster,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+            title=args.title,
+        )
+        print(json.dumps(result, indent=2))
         return 0
 
     scenario = SCENARIOS[args.scenario]
