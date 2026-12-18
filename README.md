@@ -168,6 +168,18 @@ BVR 模型假设、53 维特权观测、奖励分项与局限见
 **28.3%**，但阵亡率 34.3%（规则 26.7%），属于“更积极的 BVR 策略”而不是
 全面占优模型。逐 seed 汇总见 [bvr_eval.json](artifacts/bvr_eval.json)。
 
+真实 BVR 对局 3D 复盘见
+[bvr_missile_3d.mp4](artifacts/videos/bvr_missile_3d.mp4)：seed 20028，时长
+161 s，训练策略在 4 次发射、6 次 chaff 诱骗后取得 1 次命中并击毁红方。重渲染：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-replay \
+  --checkpoint artifacts/ppo_bvr_missile.pt \
+  --seed 20028 --fps 10 \
+  --output artifacts/videos/bvr_missile_3d.mp4 \
+  --poster artifacts/videos/bvr_missile_3d.png
+```
+
 ## 结构
 
 ```text

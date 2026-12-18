@@ -222,6 +222,28 @@ epochs 和 40,000 环境步 PPO。20 局训练内评测（seed 10,000）：
 - 规则和模型都被 chaff 显著影响：平均每局约 2 枚本方导弹被诱骗，模型拥有
   更高命中率不是因为忽略反制，而是在反制存在时提高了发射和进攻频率。
 
+### 3D 复盘视频
+
+`artifacts/videos/bvr_missile_3d.mp4` 是训练模型在 seed 20,028 的真实闭环
+录像，不是示意动画：模型对局持续 161 s，双方共发射 4 枚导弹，发生 6 次 chaff
+诱骗，蓝方最终以 1 次命中取得 `blue_win`。视频以 10 fps、1280×720/H.264
+渲染 162.5 s，包含：
+
+- 3D 双机与导弹轨迹、透视网格和高度夸张；
+- 制导状态（数据链 / 主动导引头 / 弹道）、来袭数和可用导弹/干扰弹；
+- 每一步的观测告警（雷达锁定、RWR、包线）、武器指令、决策意图和分项奖励；
+- 发射、chaff 诱骗、断制导、命中与结果 banner。
+
+重渲染入口：
+
+```bash
+./.venv/bin/python -m skyweave.cli bvr-replay \
+  --checkpoint artifacts/ppo_bvr_missile.pt \
+  --seed 20028 --fps 10 \
+  --output artifacts/videos/bvr_missile_3d.mp4 \
+  --poster artifacts/videos/bvr_missile_3d.png
+```
+
 ## 局限与下一步
 
 1. 当前是 3DoF 飞机 + 通用导弹，不是 6DoF 导弹气动；下一步先在 JSBSim F-16
