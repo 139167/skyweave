@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Any
 
@@ -16,9 +17,18 @@ except ImportError as exc:  # pragma: no cover
         "Gymnasium is required for AirCombatEnv. Install with: pip install -e '.[sim]'"
     ) from exc
 
+from .concepts import SensorPicture, extract_concepts
 from .decision import FlightTarget, MissionContext
-from .geometry import bearing_to_points, clamp, wrap_angle
+from .geometry import (
+    bearing_to_points,
+    clamp,
+    unit_vector,
+    vector_norm,
+    wrap_angle,
+)
 from .opponent import ReactiveTargetPolicy
+from .sensors import SensorConfig, VisualPerception, VisualSensor
+from .state import AircraftState
 from .simulation import (
     SCENARIOS,
     AirCombatWorld,
@@ -139,8 +149,21 @@ class AirCombatEnv(gym.Env):
         max_heading_delta_rad: float = DEFAULT_MAX_HEADING_DELTA_RAD,
         max_flight_path_delta_rad: float = DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
         max_speed_delta_mps: float = DEFAULT_MAX_SPEED_DELTA_MPS,
+        observation_mode: str = "privileged",
+        sensor_config: SensorConfig | None = None,
     ) -> None:
         super().__init__()
+        if observation_mode not in {"privileged", "sensor"}:
+            raise ValueError(
+                "observation_mode must be 'privileged' or 'sensor'."
+            )
+        self.observation_mode = observation_mode
+        self.sensor_config = sensor_config or SensorConfig()
+        self.visual_sensor = VisualSensor(self.sensor_config)
+        self.sensor_rng = np.random.default_rng(0)
+        self._visual_perception: VisualPerception | None = None
+        self._perceived_target: AircraftState | None = None
+        self._perceived_concepts: Any | None = None
         self.backend = backend
         self.target_backend = target_backend or backend
         self.randomize = randomize
@@ -190,6 +213,7 @@ class AirCombatEnv(gym.Env):
             )
         self.world.reset(seed=seed)
         self.opponent.reset()
+        self._reset_visual_sensor(seed)
         self._last_termination_reason = None
         self._last_action = np.zeros(3, dtype=np.float32)
         self._has_last_action = False
@@ -199,6 +223,10 @@ class AirCombatEnv(gym.Env):
             "backend": self.world.own_fidelity,
             "time_s": self.world.time_s,
             "observation_names": OBSERVATION_NAMES,
+            "observation_mode": self.observation_mode,
+            "policy_observation_uses_ground_truth_target": (
+                self.observation_mode == "privileged"
+            ),
         }
         return self._observation(concepts), info
 
@@ -248,6 +276,7 @@ class AirCombatEnv(gym.Env):
         )
         self.world.reset(seed=seed)
         self.opponent.reset()
+        self._reset_visual_sensor(seed)
         self._last_termination_reason = None
         self._last_action = np.zeros(3, dtype=np.float32)
         self._has_last_action = False
@@ -266,6 +295,10 @@ class AirCombatEnv(gym.Env):
             "backend": self.world.own_fidelity,
             "time_s": self.world.time_s,
             "observation_names": OBSERVATION_NAMES,
+            "observation_mode": self.observation_mode,
+            "policy_observation_uses_ground_truth_target": (
+                self.observation_mode == "privileged"
+            ),
             "state_source": "injected",
             "require_merge": bool(require_merge),
             "entry_range_km": range_m / 1000.0,
@@ -316,6 +349,7 @@ class AirCombatEnv(gym.Env):
             target_target=target_target,
             dt=self.scenario.decision_interval_s,
         )
+        self._update_visual_sensor()
         concepts = step_result.concepts
         reward_terms = self.reward_components(
             step_result,
@@ -334,6 +368,10 @@ class AirCombatEnv(gym.Env):
             "termination_reason": step_result.termination_reason,
             "reward_terms": reward_terms,
             "gun_event": step_result.gun_event,
+            "observation_mode": self.observation_mode,
+            "policy_observation_uses_ground_truth_target": (
+                self.observation_mode == "privileged"
+            ),
             "action_target": {
                 "heading_rad": target.heading_rad,
                 "altitude_m": target.altitude_m,
@@ -401,7 +439,161 @@ class AirCombatEnv(gym.Env):
                 terms["terminal"] = -50.0
         return terms
 
+    def _reset_visual_sensor(self, seed: int | None) -> None:
+        self.visual_sensor.reset()
+        if seed is not None:
+            sensor_seed = int(seed) ^ 0x51A7
+        elif hasattr(self, "np_random"):
+            sensor_seed = int(self.np_random.integers(0, 2**32 - 1))
+        else:
+            sensor_seed = 0
+        self.sensor_rng = np.random.default_rng(sensor_seed)
+        self._update_visual_sensor()
+
+    def _update_visual_sensor(self) -> None:
+        range_m = vector_norm(
+            self.world.target.position_ned_m
+            - self.world.own.position_ned_m
+        )
+        self._visual_perception = self.visual_sensor.update(
+            observer=self.world.own,
+            target=self.world.target,
+            time_s=self.world.time_s,
+            geometric_visibility=bool(
+                range_m / 1000.0
+                <= self.scenario.tactical.visual_range_km
+            ),
+            rng=self.sensor_rng,
+        )
+        if self._visual_perception.detected:
+            pass
+        else:
+            self._perceived_target = None
+            self._perceived_concepts = None
+
+    def perceived_concepts(self) -> Any | None:
+        """Latest concepts derived only from the estimated visual track."""
+        if self.observation_mode != "sensor":
+            return self.world.concepts()
+        self._sensor_observation()
+        return self._perceived_concepts
+
+    def perceived_target(self) -> AircraftState | None:
+        if self.observation_mode != "sensor":
+            return self.world.target.copy()
+        self._sensor_observation()
+        return (
+            self._perceived_target.copy()
+            if self._perceived_target is not None
+            else None
+        )
+
+    def _sensor_observation(self) -> NDArray[np.float32]:
+        own = self.world.own
+        perception = self._visual_perception
+        raw_sensor = self.world.sensor_picture()
+        if (
+            perception is not None
+            and perception.detected
+            and perception.track_position_ned_m is not None
+            and perception.track_velocity_ned_mps is not None
+        ):
+            estimated_position = np.asarray(
+                perception.track_position_ned_m,
+                dtype=float,
+            )
+            estimated_velocity = np.asarray(
+                perception.track_velocity_ned_mps,
+                dtype=float,
+            )
+            estimated_speed = vector_norm(estimated_velocity)
+            if estimated_speed > 1e-6:
+                estimated_yaw = math.atan2(
+                    float(estimated_velocity[1]),
+                    float(estimated_velocity[0]),
+                )
+                estimated_pitch = math.asin(
+                    clamp(
+                        -float(estimated_velocity[2]) / estimated_speed,
+                        -1.0,
+                        1.0,
+                    )
+                )
+            else:
+                estimated_yaw = own.yaw_rad
+                estimated_pitch = 0.0
+            estimated_target = AircraftState(
+                entity_id=self.world.target.entity_id,
+                team=self.world.target.team,
+                position_ned_m=estimated_position,
+                velocity_ned_mps=estimated_velocity,
+                yaw_rad=estimated_yaw,
+                pitch_rad=estimated_pitch,
+                alive=True,
+            )
+            estimated_range_km = float(perception.range_km or 0.0)
+            sensor_picture = SensorPicture(
+                target_detected=True,
+                radar_lock=False,
+                rwr_warning=bool(raw_sensor.rwr_warning),
+                missile_inbound=False,
+            )
+            concepts = extract_concepts(
+                own,
+                estimated_target,
+                self.scenario.tactical,
+                sensor_picture,
+                engagement_active=self.world.engagement_active,
+            )
+            self._perceived_target = estimated_target
+            self._perceived_concepts = concepts
+            observation = build_agent_observation(
+                own,
+                estimated_target,
+                concepts,
+                self._last_action,
+            )
+            # A visual track cannot provide a pulse-Doppler BVR envelope flag.
+            values = observation.copy()
+            name_to_index = {
+                name: index for index, name in enumerate(OBSERVATION_NAMES)
+            }
+            values[name_to_index["visual_contact"]] = float(
+                estimated_range_km
+                <= self.scenario.tactical.visual_range_km
+            )
+            values[name_to_index["within_bvr_envelope"]] = 0.0
+            return values
+
+        self._perceived_target = None
+        self._perceived_concepts = None
+        values_by_name = {
+            "roll_norm": own.roll_rad / np.pi,
+            "pitch_norm": own.pitch_rad / (np.pi / 2.0),
+            "load_factor_norm": own.load_factor / 9.0,
+            "yaw_sin": math.sin(own.yaw_rad),
+            "yaw_cos": math.cos(own.yaw_rad),
+            "altitude_norm": own.altitude_m / 15000.0,
+            "speed_norm": own.speed_mps / 350.0,
+            "fuel_fraction": own.fuel_fraction,
+            "ammo_fraction": own.ammo_fraction,
+            "rwr_warning": float(raw_sensor.rwr_warning),
+            "engagement_active": float(self.world.engagement_active),
+            "previous_heading_action": float(self._last_action[0]),
+            "previous_flight_path_action": float(self._last_action[1]),
+            "previous_speed_action": float(self._last_action[2]),
+        }
+        return np.asarray(
+            [
+                float(values_by_name.get(name, 0.0))
+                for name in OBSERVATION_NAMES
+            ],
+            dtype=np.float32,
+        )
+
     def _observation(self, concepts: Any) -> NDArray[np.float32]:
+        if self.observation_mode == "sensor":
+            return self._sensor_observation()
         return build_agent_observation(
             self.world.own,
             self.world.target,

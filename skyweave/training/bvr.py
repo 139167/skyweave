@@ -17,7 +17,9 @@ from ..core.bvr import (
     BVR_OBSERVATION_NAMES,
     BVRRewardConfig,
     BVREnv,
+    SENSOR_BVR_OBSERVATION_NAMES,
 )
+from ..core.sensors import SensorConfig
 from .policy import ActorCritic, load_policy_checkpoint, save_policy_checkpoint
 from .ppo import (
     PPOConfig,
@@ -221,6 +223,8 @@ def evaluate_bvr_policy(
     randomize: bool = True,
     max_time_s: float = 360.0,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     device = next(policy.parameters()).device
     policy.eval()
@@ -229,6 +233,8 @@ def evaluate_bvr_policy(
         randomize=randomize,
         max_time_s=max_time_s,
         reward_config=reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     outcomes = [
         _run_policy_episode(
@@ -249,12 +255,16 @@ def evaluate_bvr_rule(
     randomize: bool = True,
     max_time_s: float = 360.0,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     env = BVREnv(
         seed=seed,
         randomize=randomize,
         max_time_s=max_time_s,
         reward_config=reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
 
     class _Rule:
@@ -285,12 +295,16 @@ def evaluate_bvr_random(
     randomize: bool = True,
     max_time_s: float = 360.0,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     env = BVREnv(
         seed=seed,
         randomize=randomize,
         max_time_s=max_time_s,
         reward_config=reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     rng = np.random.default_rng(seed + 91_337)
     outcomes: list[dict[str, float]] = []
@@ -319,11 +333,15 @@ def _collect_rule_dataset(
     seed: int,
     randomize: bool,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     env = BVREnv(
         seed=seed,
         randomize=randomize,
         reward_config=reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     observation, _ = env.reset(seed=seed)
     observations: list[np.ndarray] = []
@@ -386,11 +404,15 @@ def _collect_dagger_dataset(
     policy: ActorCritic,
     device: torch.device,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     env = BVREnv(
         seed=seed,
         randomize=randomize,
         reward_config=reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     observation, _ = env.reset(seed=seed)
     observations: list[np.ndarray] = []
@@ -555,6 +577,8 @@ def train_bvr(
     dagger_epochs: int = 20,
     init_action_std: float | None = 0.12,
     reward_config: BVRRewardConfig | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> BVRTrainResult:
     """Warm-start from the interpretable rule pilot, then fine-tune with PPO."""
@@ -567,7 +591,14 @@ def train_bvr(
     output_path.mkdir(parents=True, exist_ok=True)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
-    observation_dim = len(BVR_OBSERVATION_NAMES)
+    if observation_mode not in {"privileged", "sensor"}:
+        raise ValueError("observation_mode must be 'privileged' or 'sensor'.")
+    observation_names = (
+        SENSOR_BVR_OBSERVATION_NAMES
+        if observation_mode == "sensor"
+        else BVR_OBSERVATION_NAMES
+    )
+    observation_dim = len(observation_names)
     action_dim = 4
     resolved_reward_config = reward_config or BVRRewardConfig()
     policy = ActorCritic(
@@ -576,7 +607,13 @@ def train_bvr(
         hidden_sizes=tuple(config.hidden_sizes),
     ).to(device)
     if init_checkpoint is not None:
-        source, _ = load_policy_checkpoint(init_checkpoint)
+        source, source_metadata = load_policy_checkpoint(init_checkpoint)
+        source_mode = source_metadata.get("observation_mode", "privileged")
+        if source_mode != observation_mode:
+            raise ValueError(
+                f"Cannot initialize {observation_mode} BVR policy from "
+                f"{source_mode} checkpoint {init_checkpoint}."
+            )
         if (
             source.observation_dim != observation_dim
             or source.action_dim != action_dim
@@ -602,6 +639,8 @@ def train_bvr(
             seed=config.seed + 50_000,
             randomize=config.randomize,
             reward_config=resolved_reward_config,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
         )
         bc_loss = _behavior_clone_bvr(
             policy,
@@ -624,6 +663,8 @@ def train_bvr(
                 policy=policy,
                 device=device,
                 reward_config=resolved_reward_config,
+                observation_mode=observation_mode,
+                sensor_config=sensor_config,
             )
             aggregated_obs = np.concatenate(
                 [aggregated_obs, dagger_obs],
@@ -652,7 +693,9 @@ def train_bvr(
     config_payload = asdict(config)
     config_payload.update(
         {
-            "observation_names": list(BVR_OBSERVATION_NAMES),
+            "observation_names": list(observation_names),
+            "observation_mode": observation_mode,
+            "sensor_config": asdict(sensor_config or SensorConfig()),
             "action_dim": action_dim,
             "bc_steps": bc_steps,
             "bc_epochs": bc_epochs,
@@ -673,7 +716,9 @@ def train_bvr(
     metrics_path = output_path / "metrics.jsonl"
     metrics_path.write_text("", encoding="utf-8")
     metadata = {
-        "observation_names": list(BVR_OBSERVATION_NAMES),
+        "observation_names": list(observation_names),
+        "observation_mode": observation_mode,
+        "sensor_config": asdict(sensor_config or SensorConfig()),
         "action_dim": action_dim,
         "bvr_reward": asdict(reward_config),
         "config": asdict(config),
@@ -681,6 +726,16 @@ def train_bvr(
             str(init_checkpoint) if init_checkpoint is not None else None
         ),
     }
+    if bc_completed:
+        save_policy_checkpoint(
+            checkpoint_dir / "post_bc.pt",
+            policy,
+            {
+                **metadata,
+                "stage": "post_bc",
+                "env_steps": 0,
+            },
+        )
 
     pre_train_eval = (
         evaluate_bvr_policy(
@@ -689,6 +744,8 @@ def train_bvr(
             seed=config.seed + 10_000,
             randomize=config.randomize,
             reward_config=resolved_reward_config,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
         )
         if bc_completed
         else None
@@ -699,6 +756,8 @@ def train_bvr(
             seed=config.seed + env_index,
             randomize=config.randomize,
             reward_config=resolved_reward_config,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
         )
         for env_index in range(config.num_envs)
     ]
@@ -762,6 +821,8 @@ def train_bvr(
                 seed=config.seed + 10_000,
                 randomize=config.randomize,
                 reward_config=resolved_reward_config,
+                observation_mode=observation_mode,
+                sensor_config=sensor_config,
             )
             row["eval"] = latest_eval
             win = float(latest_eval["win_rate"])
@@ -816,6 +877,8 @@ def train_bvr(
         seed=config.seed + 10_000,
         randomize=config.randomize,
         reward_config=resolved_reward_config,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     summary = {
         "env_steps": iterations * batch_size,

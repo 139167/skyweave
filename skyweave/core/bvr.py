@@ -42,6 +42,7 @@ from .geometry import (
     wrap_angle,
 )
 from .missiles import MissileConfig, MissileGuidance, MissileModel, MissileState
+from .sensors import RadarRWRModel, SensorConfig
 from .state import AircraftState
 
 DEFAULT_MAX_HEADING_DELTA_RAD = 0.20
@@ -51,7 +52,7 @@ DEFAULT_MAX_SPEED_DELTA_MPS = 10.0
 WEAPON_LAUNCH_THRESHOLD = -0.5
 WEAPON_DEPLOY_THRESHOLD = 0.5
 
-BVR_OBSERVATION_NAMES: tuple[str, ...] = (
+BVR_PRIVILEGED_OBSERVATION_NAMES: tuple[str, ...] = (
     "own_health",
     "fuel_fraction",
     "flares_fraction",
@@ -106,6 +107,21 @@ BVR_OBSERVATION_NAMES: tuple[str, ...] = (
     "previous_speed_action",
     "previous_weapon_action",
 )
+
+_SENSOR_OBSERVATION_REPLACEMENTS = {
+    "active_incoming_missile_count_norm": "rwr_signal_strength_norm",
+    "nearest_incoming_range_norm": "rwr_emitter_bearing_norm",
+    "incoming_closure_norm": "rwr_contact_age_norm",
+    "incoming_bearing_error_norm": "rwr_launch_age_norm",
+    "incoming_seeker_locked": "rwr_launch_signal_strength_norm",
+    "incoming_datalink_locked": "radar_track_age_norm",
+    "incoming_beam_quality": "radar_track_quality_est",
+}
+SENSOR_BVR_OBSERVATION_NAMES: tuple[str, ...] = tuple(
+    _SENSOR_OBSERVATION_REPLACEMENTS.get(name, name)
+    for name in BVR_PRIVILEGED_OBSERVATION_NAMES
+)
+BVR_OBSERVATION_NAMES: tuple[str, ...] = BVR_PRIVILEGED_OBSERVATION_NAMES
 
 
 @dataclass(frozen=True)
@@ -167,6 +183,8 @@ class BVRRulePilot:
         own = env.agents[index]
         if not own.alive or env.done:
             return np.zeros(4, dtype=np.float32)
+        if env.observation_mode == "sensor":
+            return self._sensor_action(env, index)
 
         incoming = env.incoming_missiles_for(index)
         guided_incoming = [
@@ -221,6 +239,104 @@ class BVRRulePilot:
             heading_rad=heading,
             altitude_m=max(
                 target_aircraft.altitude_m,
+                env.tactical.min_safe_altitude_m + 300.0,
+            ),
+            speed_mps=285.0,
+            flight_path_angle_rad=flight_path,
+        )
+        own_outgoing = env.outgoing_missiles_for(index)
+        launch = bool(
+            env.launch_ready_for(index)
+            and own.missiles > 0
+            and not own_outgoing
+        )
+        return env.flight_target_to_action(
+            index,
+            target,
+            weapon=-1.0 if launch else 0.0,
+        )
+
+    def _sensor_action(
+        self,
+        env: "BVREnv",
+        index: int,
+    ) -> NDArray[np.float32]:
+        """Rule pilot restricted to radar-track and RWR estimates."""
+        own = env.agents[index]
+        rwr = env.sensor_model.rwr[index]
+        if rwr.launch_warning:
+            heading, flight_path = env.sensor_beam_guidance_for(index)
+            target = FlightTarget(
+                heading_rad=heading,
+                altitude_m=own.altitude_m,
+                speed_mps=clamp(max(own.speed_mps, 290.0), 250.0, 340.0),
+                flight_path_angle_rad=flight_path,
+            )
+            # RWR has signal strength but not range. Chaff is reserved for
+            # high signal strength rather than granted a magic distance.
+            deploy = bool(
+                own.flares > 0
+                and env.countermeasure_cooldown_s[index] <= 0.0
+                and rwr.launch_strength >= 0.78
+            )
+            return env.flight_target_to_action(
+                index,
+                target,
+                weapon=1.0 if deploy else 0.0,
+            )
+
+        metrics = env._sensor_target_metrics(index)
+        if metrics is None:
+            track = env.sensor_model.tracks[index]
+            if track.position_ned_m is not None:
+                search_heading = bearing_to_points(
+                    own.position_ned_m,
+                    track.position_ned_m,
+                )
+            elif env.sensor_model.rwr[index].emitter_warning:
+                search_heading = env.sensor_model.rwr[index].bearing_rad
+            else:
+                search_heading = own.yaw_rad
+            target = FlightTarget(
+                heading_rad=search_heading,
+                altitude_m=own.altitude_m,
+                speed_mps=clamp(max(own.speed_mps, 280.0), 250.0, 320.0),
+                flight_path_angle_rad=own.pitch_rad,
+            )
+            return env.flight_target_to_action(
+                index,
+                target,
+                weapon=0.0,
+            )
+
+        estimated_position = np.asarray(
+            metrics["position_ned_m"],
+            dtype=float,
+        )
+        estimated_velocity = np.asarray(
+            metrics["velocity_ned_mps"],
+            dtype=float,
+        )
+        heading = lead_pursuit_heading(
+            own.position_ned_m,
+            own.speed_mps,
+            estimated_position,
+            estimated_velocity,
+        )
+        relative = estimated_position - own.position_ned_m
+        horizontal = max(
+            math.hypot(float(relative[0]), float(relative[1])),
+            1.0,
+        )
+        flight_path = clamp(
+            math.atan2(-float(relative[2]), horizontal),
+            -0.15,
+            0.15,
+        )
+        target = FlightTarget(
+            heading_rad=heading,
+            altitude_m=max(
+                float(metrics["target_altitude_m"]),
                 env.tactical.min_safe_altitude_m + 300.0,
             ),
             speed_mps=285.0,
@@ -316,7 +432,9 @@ class BVREnv(gym.Env):
         max_time_s: float = 360.0,
         tactical: TacticalConfig | None = None,
         missile_config: MissileConfig | None = None,
+        sensor_config: SensorConfig | None = None,
         reward_config: BVRRewardConfig | None = None,
+        observation_mode: str = "privileged",
         max_launch_range_km: float = 60.0,
         min_launch_range_km: float = 5.0,
         radar_gimbal_deg: float = 60.0,
@@ -340,7 +458,18 @@ class BVREnv(gym.Env):
             min_safe_altitude_m=600.0,
             decision_interval_s=0.5,
         )
+        if observation_mode not in {"privileged", "sensor"}:
+            raise ValueError(
+                "observation_mode must be 'privileged' or 'sensor'."
+            )
+        self.observation_mode = observation_mode
+        self.observation_names = (
+            SENSOR_BVR_OBSERVATION_NAMES
+            if self.observation_mode == "sensor"
+            else BVR_PRIVILEGED_OBSERVATION_NAMES
+        )
         self.missile_model = MissileModel(missile_config)
+        self.sensor_model = RadarRWRModel(sensor_config, n_observers=2)
         self.reward_config = reward_config or BVRRewardConfig()
         self.max_launch_range_km = float(max_launch_range_km)
         self.min_launch_range_km = float(min_launch_range_km)
@@ -382,7 +511,7 @@ class BVREnv(gym.Env):
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(len(BVR_OBSERVATION_NAMES),),
+            shape=(len(self.observation_names),),
             dtype=np.float32,
         )
 
@@ -466,7 +595,8 @@ class BVREnv(gym.Env):
         self.step_count = 0
         self.done = False
         self.termination_reason = None
-        self._update_radar_locks()
+        self.sensor_model.reset(seed=int(self.rng.integers(0, 2**32 - 1)))
+        self._update_radar_locks(dt=0.0)
 
         observation = self._observation(0)
         return observation, self._info(
@@ -666,7 +796,7 @@ class BVREnv(gym.Env):
                 )
 
         deploy_flags = [False, False]
-        self._update_radar_locks()
+        self._update_radar_locks(dt=self.tactical.decision_interval_s)
 
         if all(agent.alive for agent in self.agents):
             for index in range(2):
@@ -697,6 +827,19 @@ class BVREnv(gym.Env):
                             ),
                             "time_s": self.time_s,
                         }
+                    )
+
+        if self.observation_mode == "sensor":
+            for event in events:
+                if event["type"] == "launch" and event.get("accepted"):
+                    actor = int(event["actor"])
+                    target_index = int(event["target"])
+                    self.sensor_model.notify_launch(
+                        target_index=target_index,
+                        shooter=self.agents[actor],
+                        target=self.agents[target_index],
+                        time_s=self.time_s,
+                        rng=self.rng,
                     )
 
         self._advance_missiles(deploy_flags, events)
@@ -790,12 +933,23 @@ class BVREnv(gym.Env):
             return False, "target_not_alive", None
         if not self.radar_lock[index]:
             return False, "no_radar_lock", None
-        range_km = vector_norm(target.position_ned_m - own.position_ned_m) / 1000.0
+        if self.observation_mode == "sensor":
+            metrics = self._sensor_target_metrics(index)
+            if metrics is None:
+                return False, "no_radar_track", None
+            range_km = float(metrics["range_km"])
+            target_aspect_deg = float(metrics["target_aspect_deg"])
+        else:
+            range_km = (
+                vector_norm(target.position_ned_m - own.position_ned_m)
+                / 1000.0
+            )
+            target_aspect_deg = self._target_aspect_deg(index)
         if range_km > self.max_launch_range_km:
             return False, "outside_max_launch_range", None
         if range_km < self.min_launch_range_km:
             return False, "inside_min_launch_range", None
-        if self._target_aspect_deg(index) > 75.0:
+        if target_aspect_deg > 75.0:
             return False, "target_aspect_too_high", None
         if not self._launch_envelope(index):
             return False, "outside_launch_envelope", None
@@ -1018,7 +1172,27 @@ class BVREnv(gym.Env):
             <= self.missile_model.config.notch_dot_threshold
         )
 
-    def _update_radar_locks(self) -> None:
+    def _update_radar_locks(self, dt: float | None = None) -> None:
+        if self.observation_mode == "sensor":
+            step_dt = (
+                self.tactical.decision_interval_s if dt is None else float(dt)
+            )
+            self.sensor_model.update(
+                self.agents,
+                time_s=self.time_s,
+                dt=step_dt,
+                rng=self.rng,
+            )
+            self.sensor_model.update_incoming(
+                self.agents,
+                self.missiles,
+                time_s=self.time_s,
+            )
+            for index in range(2):
+                self.radar_lock[index] = bool(
+                    self.sensor_model.tracks[index].lock
+                )
+            return
         for index in range(2):
             observer = self.agents[index]
             target = self.agents[1 - index]
@@ -1043,6 +1217,93 @@ class BVREnv(gym.Env):
                 and not self._target_beaming_against(index, 1 - index)
             )
 
+    def _sensor_target_metrics(
+        self,
+        index: int,
+    ) -> dict[str, float | np.ndarray] | None:
+        """Return geometry derived only from the observer's estimated track."""
+        if self.observation_mode != "sensor":
+            return None
+        own = self.agents[index]
+        track = self.sensor_model.tracks[index]
+        if (
+            not track.valid
+            or track.position_ned_m is None
+        ):
+            return None
+        estimated_position = np.asarray(
+            track.position_ned_m,
+            dtype=float,
+        )
+        estimated_velocity = np.asarray(
+            track.velocity_ned_mps,
+            dtype=float,
+        )
+        relative = estimated_position - own.position_ned_m
+        range_m = max(vector_norm(relative), 1e-6)
+        los = unit_vector(relative)
+        bearing_error = wrap_angle(
+            bearing_to_points(own.position_ned_m, estimated_position)
+            - own.yaw_rad
+        )
+        angle_off_deg = math.degrees(
+            math.acos(
+                clamp(
+                    float(np.dot(unit_vector(own.forward()), los)),
+                    -1.0,
+                    1.0,
+                )
+            )
+        )
+        target_speed = vector_norm(estimated_velocity)
+        if target_speed > 20.0:
+            target_forward = unit_vector(estimated_velocity)
+            aspect_dot = float(np.dot(target_forward, -los))
+            target_aspect_deg = math.degrees(
+                math.acos(clamp(aspect_dot, -1.0, 1.0))
+            )
+        else:
+            target_aspect_deg = 90.0
+        relative_velocity = estimated_velocity - own.velocity_ned_mps
+        closure = -float(np.dot(relative_velocity, los))
+        estimated_altitude = float(-estimated_position[2])
+        estimated_energy = (
+            estimated_altitude + target_speed * target_speed / (2.0 * G0)
+        )
+        energy_advantage = own.energy_height_m(G0) - estimated_energy
+        return {
+            "position_ned_m": estimated_position,
+            "velocity_ned_mps": estimated_velocity,
+            "relative_ned_m": relative,
+            "range_m": range_m,
+            "range_km": range_m / 1000.0,
+            "los": los,
+            "closure_mps": closure,
+            "bearing_error_rad": bearing_error,
+            "angle_off_deg": angle_off_deg,
+            "target_aspect_deg": target_aspect_deg,
+            "target_altitude_m": estimated_altitude,
+            "target_speed_mps": target_speed,
+            "energy_advantage_m": energy_advantage,
+        }
+
+    def sensor_beam_guidance_for(self, index: int) -> tuple[float, float]:
+        """Beam cue from RWR bearing only (azimuth; no elevation or range)."""
+        state = self.sensor_model.rwr[index]
+        if not state.launch_warning:
+            return self.agents[index].yaw_rad, 0.0
+        bearing = state.launch_bearing_rad
+        own = self.agents[index]
+        candidates = [
+            wrap_angle(bearing + math.pi / 2.0),
+            wrap_angle(bearing - math.pi / 2.0),
+        ]
+        heading = min(
+            candidates,
+            key=lambda candidate: abs(wrap_angle(candidate - own.yaw_rad)),
+        )
+        return heading, 0.0
+
     def _target_aspect_deg(self, index: int) -> float:
         own = self.agents[index]
         target = self.agents[1 - index]
@@ -1065,6 +1326,16 @@ class BVREnv(gym.Env):
             return False
         if not self.radar_lock[index]:
             return False
+        if self.observation_mode == "sensor":
+            metrics = self._sensor_target_metrics(index)
+            if metrics is None:
+                return False
+            range_km = float(metrics["range_km"])
+            target_aspect_deg = float(metrics["target_aspect_deg"])
+            return bool(
+                self.min_launch_range_km <= range_km <= self.max_launch_range_km
+                and target_aspect_deg <= 75.0
+            )
         range_km = vector_norm(target.position_ned_m - own.position_ned_m) / 1000.0
         return bool(
             self.min_launch_range_km <= range_km <= self.max_launch_range_km
@@ -1072,6 +1343,8 @@ class BVREnv(gym.Env):
         )
 
     def _target_detected(self, index: int) -> bool:
+        if self.observation_mode == "sensor":
+            return bool(self.sensor_model.tracks[index].valid)
         target = self.agents[index]
         other = self.agents[1 - index]
         return bool(
@@ -1082,6 +1355,19 @@ class BVREnv(gym.Env):
         )
 
     def _sensor_picture(self, index: int) -> SensorPicture:
+        if self.observation_mode == "sensor":
+            rwr = self.sensor_model.rwr[index]
+            track = self.sensor_model.tracks[index]
+            return SensorPicture(
+                target_detected=bool(track.valid),
+                radar_lock=bool(self.radar_lock[index]),
+                rwr_warning=bool(
+                    rwr.emitter_warning
+                    or rwr.lock_warning
+                    or rwr.launch_warning
+                ),
+                missile_inbound=bool(rwr.launch_warning),
+            )
         return SensorPicture(
             target_detected=self._target_detected(index),
             radar_lock=bool(self.radar_lock[index]),
@@ -1093,6 +1379,16 @@ class BVREnv(gym.Env):
         )
 
     def _beam_cue_for(self, index: int) -> tuple[float, float]:
+        if self.observation_mode == "sensor":
+            state = self.sensor_model.rwr[index]
+            if not state.launch_warning:
+                return 0.0, 0.0
+            heading, _ = self.sensor_beam_guidance_for(index)
+            own = self.agents[index]
+            return (
+                float(wrap_angle(heading - own.yaw_rad) / math.pi),
+                0.0,
+            )
         incoming = [
             missile
             for missile in self.incoming_missiles_for(index)
@@ -1116,7 +1412,220 @@ class BVREnv(gym.Env):
             float(flight_path / 0.7),
         )
 
+    def _sensor_observation(self, index: int) -> NDArray[np.float32]:
+        """Build the 53-D observation without target ground truth."""
+        own = self.agents[index]
+        sensor = self._sensor_picture(index)
+        rwr = self.sensor_model.rwr[index]
+        track = self.sensor_model.tracks[index]
+        metrics = self._sensor_target_metrics(index)
+        if metrics is not None:
+            range_km = float(metrics["range_km"])
+            relative = np.asarray(metrics["relative_ned_m"], dtype=float)
+            closure = float(metrics["closure_mps"])
+            bearing_error = float(metrics["bearing_error_rad"])
+            angle_off_deg = float(metrics["angle_off_deg"])
+            target_aspect_deg = float(metrics["target_aspect_deg"])
+            relative_altitude = (
+                float(metrics["target_altitude_m"]) - own.altitude_m
+            )
+            relative_speed = (
+                float(metrics["target_speed_mps"]) - own.speed_mps
+            )
+            energy_advantage = float(metrics["energy_advantage_m"])
+            within_visual = track.source == "visual"
+            estimated_position = np.asarray(
+                metrics["position_ned_m"],
+                dtype=float,
+            )
+            estimated_velocity = np.asarray(
+                metrics["velocity_ned_mps"],
+                dtype=float,
+            )
+            if vector_norm(estimated_velocity) > 20.0:
+                intercept_heading = lead_pursuit_heading(
+                    own.position_ned_m,
+                    own.speed_mps,
+                    estimated_position,
+                    estimated_velocity,
+                )
+                target_cue = wrap_angle(
+                    intercept_heading - own.yaw_rad
+                ) / math.pi
+            else:
+                target_cue = 0.0
+        else:
+            range_km = self.tactical.radar_range_km
+            relative = np.zeros(3, dtype=float)
+            closure = 0.0
+            bearing_error = 0.0
+            angle_off_deg = 180.0
+            target_aspect_deg = 90.0
+            relative_altitude = 0.0
+            relative_speed = 0.0
+            energy_advantage = 0.0
+            within_visual = False
+            if track.position_ned_m is not None:
+                memory_bearing = bearing_to_points(
+                    own.position_ned_m,
+                    track.position_ned_m,
+                )
+                target_cue = wrap_angle(
+                    memory_bearing - own.yaw_rad
+                ) / math.pi
+            else:
+                target_cue = 0.0
+
+        launch_warning = bool(rwr.launch_warning)
+        emitter_warning = bool(
+            rwr.emitter_warning or rwr.lock_warning
+        )
+        signal_strength = (
+            rwr.signal_strength if emitter_warning else 0.0
+        )
+        launch_strength = (
+            rwr.launch_strength if launch_warning else 0.0
+        )
+        signal_strength = clamp(
+            max(signal_strength, launch_strength),
+            0.0,
+            1.0,
+        )
+        if launch_warning:
+            bearing_reference = rwr.launch_bearing_rad
+        elif emitter_warning:
+            bearing_reference = rwr.bearing_rad
+        else:
+            bearing_reference = own.yaw_rad
+        rwr_bearing_norm = (
+            wrap_angle(bearing_reference - own.yaw_rad) / math.pi
+            if (launch_warning or emitter_warning)
+            else 0.0
+        )
+        contact_age_norm = (
+            0.0
+            if emitter_warning
+            else (
+                clamp(rwr.contact_age_s / 10.0, 0.0, 1.0)
+                if math.isfinite(rwr.contact_age_s)
+                else 1.0
+            )
+        )
+        launch_age_norm = (
+            clamp(rwr.launch_age_s / 12.0, 0.0, 1.0)
+            if launch_warning
+            else 1.0
+        )
+        track_age_norm = (
+            clamp(track.age_s / 6.0, 0.0, 1.0)
+            if math.isfinite(track.age_s)
+            else 1.0
+        )
+        track_quality = float(track.quality) if track.valid else 0.0
+
+        outgoing = sorted(
+            self.outgoing_missiles_for(index),
+            key=lambda missile: missile.missile_id,
+        )
+        if outgoing:
+            nearest_outgoing = outgoing[0]
+            flags = self._missile_guidance.get(
+                nearest_outgoing.missile_id,
+                (False, False, False),
+            )
+            if (flags[1] or flags[2]) and metrics is not None:
+                estimated_target_position = np.asarray(
+                    metrics["position_ned_m"],
+                    dtype=float,
+                )
+                outgoing_range = clamp(
+                    vector_norm(
+                        estimated_target_position - nearest_outgoing.position_ned_m
+                    )
+                    / 80_000.0,
+                    0.0,
+                    1.5,
+                )
+            else:
+                outgoing_range = 1.0
+            outgoing_seeker = float(flags[1])
+            outgoing_datalink = float(flags[2])
+        else:
+            outgoing_range = 1.0
+            outgoing_seeker = 0.0
+            outgoing_datalink = 0.0
+
+        beam_cue_heading, beam_cue_fpa = self._beam_cue_for(index)
+        speed_cue = clamp((285.0 - own.speed_mps) / 60.0, -1.0, 1.0)
+        values = [
+            own.health,
+            own.fuel_fraction,
+            own.flares / max(self.max_flares, 1),
+            own.missiles / max(self.max_missiles, 1),
+            own.speed_mps / 400.0,
+            own.altitude_m / 15_000.0,
+            math.sin(own.yaw_rad),
+            math.cos(own.yaw_rad),
+            own.pitch_rad / 0.7,
+            own.load_factor / 9.0,
+            range_km / 120.0,
+            float(relative[0]) / 120_000.0,
+            float(relative[1]) / 120_000.0,
+            float(relative[2]) / 20_000.0,
+            closure / 800.0,
+            bearing_error / math.pi,
+            angle_off_deg / 180.0,
+            target_aspect_deg / 180.0,
+            relative_altitude / 10_000.0,
+            relative_speed / 200.0,
+            energy_advantage / 20_000.0,
+            float(sensor.target_detected),
+            float(sensor.radar_lock),
+            float(rwr.lock_warning),
+            float(sensor.rwr_warning),
+            float(sensor.missile_inbound),
+            float(self._launch_envelope(index)),
+            float(within_visual),
+            signal_strength,
+            rwr_bearing_norm,
+            contact_age_norm,
+            launch_age_norm,
+            launch_strength,
+            track_age_norm,
+            track_quality,
+            len(outgoing) / 4.0,
+            outgoing_range,
+            outgoing_seeker,
+            outgoing_datalink,
+            float(self.launch_ready_for(index)),
+            float(
+                own.flares > 0
+                and self.countermeasure_cooldown_s[index] <= 0.0
+            ),
+            self.launch_cooldown_s[index]
+            / max(self.launch_cooldown_limit_s, 1e-6),
+            self.countermeasure_cooldown_s[index]
+            / max(self.countermeasure_cooldown_limit_s, 1e-6),
+            clamp(
+                (self.max_time_s - self.time_s) / self.max_time_s,
+                0.0,
+                1.0,
+            ),
+            beam_cue_heading,
+            beam_cue_fpa,
+            target_cue,
+            speed_cue,
+            float(self.termination_reason != "wvr_transition"),
+            float(self._last_action[0]),
+            float(self._last_action[1]),
+            float(self._last_action[2]),
+            float(self._last_action[3]),
+        ]
+        return np.asarray(values, dtype=np.float32)
+
     def _observation(self, index: int) -> NDArray[np.float32]:
+        if self.observation_mode == "sensor":
+            return self._sensor_observation(index)
         own = self.agents[index]
         target = self.agents[1 - index]
         relative = target.position_ned_m - own.position_ned_m
@@ -1451,7 +1960,8 @@ class BVREnv(gym.Env):
         own = self.agents[0]
         target = self.agents[1]
         info: dict[str, Any] = {
-            "observation_names": BVR_OBSERVATION_NAMES,
+            "observation_names": self.observation_names,
+            "observation_mode": self.observation_mode,
             "time_s": self.time_s,
             "range_km": vector_norm(
                 target.position_ned_m - own.position_ned_m
@@ -1504,6 +2014,12 @@ class BVREnv(gym.Env):
             "termination_reason": self.termination_reason,
             "done": self.done,
         }
+        if self.observation_mode == "sensor":
+            info["sensor_track"] = self.sensor_model.track_snapshot(0)
+            info["rwr_state"] = self.sensor_model.rwr_snapshot(0)
+            info["policy_observation_uses_ground_truth_target"] = False
+        else:
+            info["policy_observation_uses_ground_truth_target"] = True
         if action_targets is not None:
             info["action_target"] = {
                 "heading_rad": action_targets[0].heading_rad,

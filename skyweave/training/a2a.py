@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from ..core.a2a import A2AEnv
+from ..core.sensors import SensorConfig
 from .policy import ActorCritic, load_policy_checkpoint
 
 
@@ -330,6 +331,9 @@ def evaluate_a2a_hierarchical(
     max_bvr_time_s: float = 360.0,
     max_wvr_time_s: float = 150.0,
     wvr_require_merge_closure_mps: float = 150.0,
+    bvr_observation_mode: str = "privileged",
+    wvr_observation_mode: str | None = None,
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     env = A2AEnv(
         seed=seed,
@@ -337,6 +341,9 @@ def evaluate_a2a_hierarchical(
         max_bvr_time_s=max_bvr_time_s,
         max_wvr_time_s=max_wvr_time_s,
         wvr_require_merge_closure_mps=wvr_require_merge_closure_mps,
+        bvr_observation_mode=bvr_observation_mode,
+        wvr_observation_mode=wvr_observation_mode,
+        sensor_config=sensor_config,
     )
     outcomes = [
         _run_episode(env, policy, seed=seed + episode)

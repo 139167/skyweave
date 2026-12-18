@@ -17,6 +17,7 @@ from torch import nn
 from ..core.gym_env import OBSERVATION_NAMES, AirCombatEnv
 from ..core.geometry import wrap_angle
 from ..core.router import RuleBasedRouter
+from ..core.sensors import SensorConfig
 from ..core.simulation import SCENARIOS, Scenario
 from ..core.skills import SkillLibrary
 from .policy import ActorCritic, save_policy_checkpoint
@@ -411,11 +412,16 @@ def _ppo_update(
 def _collect_expert_dataset(
     scenario: Scenario,
     config: PPOConfig,
+    *,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     env = AirCombatEnv(
         scenario,
         backend=config.backend,
         randomize=config.randomize,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     observations: list[np.ndarray] = []
     actions: list[np.ndarray] = []
@@ -479,11 +485,15 @@ def _collect_dagger_dataset(
     *,
     seed: int,
     steps: int,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     env = AirCombatEnv(
         scenario,
         backend=config.backend,
         randomize=config.randomize,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
     )
     observation, _ = env.reset(seed=seed)
     observations: list[np.ndarray] = []
@@ -520,9 +530,13 @@ def train_ppo(
     output_dir: str | Path,
     *,
     scenario: Scenario | None = None,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> TrainResult:
     scenario = scenario or SCENARIOS["wvr"]
+    if observation_mode not in {"privileged", "sensor"}:
+        raise ValueError("observation_mode must be 'privileged' or 'sensor'.")
     set_global_seed(config.seed)
     device = torch.device(config.device)
     batch_size = config.num_envs * config.rollout_steps
@@ -533,7 +547,13 @@ def train_ppo(
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     envs = [
-        AirCombatEnv(scenario, backend=config.backend, randomize=config.randomize)
+        AirCombatEnv(
+            scenario,
+            backend=config.backend,
+            randomize=config.randomize,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
+        )
         for _ in range(config.num_envs)
     ]
     initial_observations = []
@@ -562,7 +582,12 @@ def train_ppo(
     bc_completed = False
     reference_actor: nn.Module | None = None
     if config.bc_steps > 0 and config.bc_epochs > 0:
-        bc_observations, bc_actions = _collect_expert_dataset(scenario, config)
+        bc_observations, bc_actions = _collect_expert_dataset(
+            scenario,
+            config,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
+        )
         bc_loss = _behavior_clone_actor(
             policy,
             bc_observations,
@@ -582,6 +607,8 @@ def train_ppo(
                 device,
                 seed=config.seed + 60_000 + round_index,
                 steps=config.dagger_steps,
+                observation_mode=observation_mode,
+                sensor_config=sensor_config,
             )
             aggregated_observations = np.concatenate(
                 [aggregated_observations, dagger_observations],
@@ -607,6 +634,8 @@ def train_ppo(
             backend=config.backend,
             randomize=config.randomize,
             seed=config.seed + 10_000,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
         )
         reference_actor = copy.deepcopy(policy.actor).to(device)
         reference_actor.eval()
@@ -616,6 +645,8 @@ def train_ppo(
 
     config_payload = asdict(config)
     config_payload["observation_names"] = list(OBSERVATION_NAMES)
+    config_payload["observation_mode"] = observation_mode
+    config_payload["sensor_config"] = asdict(sensor_config or SensorConfig())
     (output_path / "config.json").write_text(
         json.dumps(config_payload, indent=2),
         encoding="utf-8",
@@ -632,6 +663,8 @@ def train_ppo(
     metadata = {
         "config": asdict(config),
         "observation_names": list(OBSERVATION_NAMES),
+        "observation_mode": observation_mode,
+        "sensor_config": asdict(sensor_config or SensorConfig()),
     }
     if bc_completed:
         save_policy_checkpoint(
@@ -679,6 +712,8 @@ def train_ppo(
                 backend=config.backend,
                 randomize=config.randomize,
                 seed=config.seed + 10_000,
+                observation_mode=observation_mode,
+                sensor_config=sensor_config,
             )
             row["eval"] = latest_eval
             if latest_eval["success_rate"] > best_eval_success or (
@@ -812,6 +847,8 @@ def evaluate_policy(
     randomize: bool = True,
     seed: int = 10_000,
     deterministic: bool = True,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     scenario = scenario or SCENARIOS["wvr"]
     if policy.observation_dim != len(OBSERVATION_NAMES):
@@ -820,7 +857,13 @@ def evaluate_policy(
             f"{policy.observation_dim} does not match current environment "
             f"dimension {len(OBSERVATION_NAMES)}. Retrain the checkpoint."
         )
-    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    env = AirCombatEnv(
+        scenario,
+        backend=backend,
+        randomize=randomize,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
+    )
     device = next(policy.parameters()).device
 
     def action_fn(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
@@ -840,14 +883,21 @@ def evaluate_policy(
 
 def rule_action(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
     del observation
-    concepts = env.world.concepts()
+    if env.observation_mode == "sensor":
+        concepts = env.perceived_concepts()
+        perceived_target = env.perceived_target()
+        if concepts is None or perceived_target is None:
+            return np.zeros(3, dtype=np.float32)
+    else:
+        concepts = env.world.concepts()
+        perceived_target = env.world.target
     router = RuleBasedRouter(env.scenario.tactical)
     routing = router.route(concepts)
     proposal = SkillLibrary().propose(
         routing.selected_skill,
         concepts,
         env.world.own,
-        env.world.target,
+        perceived_target,
         env.scenario.mission,
         env.scenario.tactical,
     )
@@ -879,9 +929,17 @@ def evaluate_rule_baseline(
     backend: str = "kinematic",
     randomize: bool = True,
     seed: int = 10_000,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     scenario = scenario or SCENARIOS["wvr"]
-    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    env = AirCombatEnv(
+        scenario,
+        backend=backend,
+        randomize=randomize,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
+    )
     env.action_space.seed(seed)
     try:
         return _run_evaluation(env, rule_action, episodes=episodes, seed=seed)
@@ -896,9 +954,17 @@ def evaluate_random_baseline(
     backend: str = "kinematic",
     randomize: bool = True,
     seed: int = 10_000,
+    observation_mode: str = "privileged",
+    sensor_config: SensorConfig | None = None,
 ) -> dict[str, Any]:
     scenario = scenario or SCENARIOS["wvr"]
-    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    env = AirCombatEnv(
+        scenario,
+        backend=backend,
+        randomize=randomize,
+        observation_mode=observation_mode,
+        sensor_config=sensor_config,
+    )
 
     def action_fn(env: AirCombatEnv, observation: np.ndarray) -> np.ndarray:
         del observation

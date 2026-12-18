@@ -39,6 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Load PPOConfig from a JSON file; other training options are ignored.",
     )
     train.add_argument("--backend", choices=("kinematic", "jsbsim"), default="kinematic")
+    train.add_argument(
+        "--observation-mode",
+        choices=("privileged", "sensor"),
+        default="privileged",
+        help="Use noisy visual-track estimates instead of target ground truth.",
+    )
     train.add_argument("--steps", type=int, default=20_000)
     train.add_argument("--num-envs", type=int, default=8)
     train.add_argument("--rollout-steps", type=int, default=64)
@@ -282,6 +288,15 @@ def build_parser() -> argparse.ArgumentParser:
     bvr_train.add_argument("--eval-interval", type=int, default=5_000)
     bvr_train.add_argument("--save-interval", type=int, default=5_000)
     bvr_train.add_argument("--init-checkpoint", type=str, default=None)
+    bvr_train.add_argument(
+        "--observation-mode",
+        choices=("privileged", "sensor"),
+        default="privileged",
+        help=(
+            "Policy input mode. 'sensor' exposes only noisy/delayed radar "
+            "tracks and RWR estimates, never target ground truth."
+        ),
+    )
     bvr_train.add_argument("--output", type=str, default="runs/bvr_ppo")
     bvr_train.add_argument(
         "--no-randomize",
@@ -357,6 +372,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     a2a_eval.add_argument("--max-bvr-time", type=float, default=360.0)
     a2a_eval.add_argument("--max-wvr-time", type=float, default=150.0)
+    a2a_eval.add_argument(
+        "--bvr-observation-mode",
+        choices=("privileged", "sensor"),
+        default=None,
+        help="Defaults to the BVR checkpoint's training observation_mode.",
+    )
+    a2a_eval.add_argument(
+        "--wvr-observation-mode",
+        choices=("privileged", "sensor"),
+        default=None,
+        help="Defaults to the WVR checkpoint's training observation_mode.",
+    )
     a2a_eval.add_argument("--output", type=str, default=None)
     a2a_eval.add_argument(
         "--no-randomize",
@@ -414,7 +441,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"kl={row['approx_kl']:.4f}{eval_text}"
             )
 
-        result = train_ppo(config, args.output, progress_callback=report)
+        result = train_ppo(
+            config,
+            args.output,
+            observation_mode=args.observation_mode,
+            progress_callback=report,
+        )
         print(f"checkpoint={result.checkpoint_path} env_steps={result.env_steps}")
         if result.pre_train_eval is not None:
             print(json.dumps({"pre_train_eval": result.pre_train_eval}, indent=2))
@@ -423,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "eval":
+        from .core.sensors import SensorConfig
         from .training.policy import load_policy_checkpoint
         from .training.ppo import (
             evaluate_policy,
@@ -430,13 +463,19 @@ def main(argv: list[str] | None = None) -> int:
             evaluate_rule_baseline,
         )
 
-        policy, _ = load_policy_checkpoint(args.checkpoint)
+        policy, metadata = load_policy_checkpoint(args.checkpoint)
         randomize = not args.no_randomize
+        observation_mode = metadata.get("observation_mode", "privileged")
+        sensor_config = SensorConfig(
+            **dict(metadata.get("sensor_config", {}))
+        )
         common = {
             "episodes": args.episodes,
             "backend": args.backend,
             "randomize": randomize,
             "seed": args.seed,
+            "observation_mode": observation_mode,
+            "sensor_config": sensor_config,
         }
         report_data = {
             "ppo": evaluate_policy(policy, **common),
@@ -704,6 +743,7 @@ def main(argv: list[str] | None = None) -> int:
             reward_config=BVRRewardConfig(
                 wvr_transition_bonus=args.wvr_transition_bonus,
             ),
+            observation_mode=args.observation_mode,
             progress_callback=bvr_report,
         )
         print(
@@ -728,12 +768,20 @@ def main(argv: list[str] | None = None) -> int:
         )
         from .training.policy import load_policy_checkpoint
 
-        policy, _ = load_policy_checkpoint(args.checkpoint)
+        from .core.sensors import SensorConfig
+
+        policy, metadata = load_policy_checkpoint(args.checkpoint)
+        observation_mode = metadata.get("observation_mode", "privileged")
+        sensor_config = SensorConfig(
+            **dict(metadata.get("sensor_config", {}))
+        )
         randomize = not args.no_randomize
         common = {
             "episodes": args.episodes,
             "seed": args.seed,
             "randomize": randomize,
+            "observation_mode": observation_mode,
+            "sensor_config": sensor_config,
         }
         report_data = {
             "learned": evaluate_bvr_policy(policy, **common),
@@ -769,6 +817,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "a2a-eval":
+        from .core.sensors import SensorConfig
         from .training.a2a import (
             evaluate_a2a_hierarchical,
             load_hierarchical_policy,
@@ -785,11 +834,34 @@ def main(argv: list[str] | None = None) -> int:
             wvr_checkpoint=args.wvr_checkpoint,
             bvr_mode="rule",
         )
+        learned_bvr_metadata = learned_metadata.get("bvr_metadata") or {}
+        learned_wvr_metadata = learned_metadata.get("wvr_metadata") or {}
+        resolve_bvr_mode = (
+            args.bvr_observation_mode
+            or learned_bvr_metadata.get("observation_mode", "privileged")
+        )
+        resolve_wvr_mode = (
+            args.wvr_observation_mode
+            or learned_wvr_metadata.get("observation_mode", "privileged")
+        )
+        raw_sensor_config = (
+            learned_bvr_metadata.get("sensor_config")
+            if resolve_bvr_mode == "sensor"
+            else learned_wvr_metadata.get("sensor_config")
+        )
+        sensor_config = (
+            SensorConfig(**dict(raw_sensor_config))
+            if raw_sensor_config
+            else None
+        )
         common = {
             "episodes": args.episodes,
             "randomize": not args.no_randomize,
             "max_bvr_time_s": args.max_bvr_time,
             "max_wvr_time_s": args.max_wvr_time,
+            "bvr_observation_mode": resolve_bvr_mode,
+            "wvr_observation_mode": resolve_wvr_mode,
+            "sensor_config": sensor_config,
         }
         per_seed: dict[str, dict] = {}
         for seed in seeds:
@@ -837,6 +909,8 @@ def main(argv: list[str] | None = None) -> int:
             "episodes_per_seed": args.episodes,
             "max_bvr_time_s": args.max_bvr_time,
             "max_wvr_time_s": args.max_wvr_time,
+            "bvr_observation_mode": resolve_bvr_mode,
+            "wvr_observation_mode": resolve_wvr_mode,
             "aggregate": aggregate,
             "per_seed": per_seed,
         }

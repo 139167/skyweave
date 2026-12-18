@@ -20,6 +20,7 @@ from numpy.typing import NDArray
 from .bvr import BVRRewardConfig, BVR_OBSERVATION_NAMES, BVREnv
 from .geometry import G0, unit_vector, vector_norm
 from .gym_env import OBSERVATION_NAMES, AirCombatEnv
+from .sensors import SensorConfig
 
 A2A_OBSERVATION_NAMES: tuple[str, ...] = (
     *(f"bvr__{name}" for name in BVR_OBSERVATION_NAMES),
@@ -89,6 +90,9 @@ class A2AEnv(gym.Env):
         wvr_require_merge_closure_mps: float = 150.0,
         reward_config: A2ARewardConfig | None = None,
         bvr_reward_config: BVRRewardConfig | None = None,
+        bvr_observation_mode: str = "privileged",
+        wvr_observation_mode: str | None = None,
+        sensor_config: SensorConfig | None = None,
     ) -> None:
         super().__init__()
         if wvr_require_merge_closure_mps < 0.0:
@@ -114,8 +118,25 @@ class A2AEnv(gym.Env):
             randomize=randomize,
             max_time_s=max_bvr_time_s,
             reward_config=self.bvr_reward_config,
+            observation_mode=bvr_observation_mode,
+            sensor_config=sensor_config,
         )
-        self.wvr = AirCombatEnv()
+        resolved_wvr_mode = wvr_observation_mode or bvr_observation_mode
+        self.bvr_observation_mode = bvr_observation_mode
+        self.wvr_observation_mode = resolved_wvr_mode
+        self.wvr = AirCombatEnv(
+            observation_mode=resolved_wvr_mode,
+            sensor_config=sensor_config,
+        )
+        self.bvr_observation_names = tuple(self.bvr.observation_names)
+        self.observation_names: tuple[str, ...] = (
+            *(f"bvr__{name}" for name in self.bvr_observation_names),
+            *(f"wvr__{name}" for name in OBSERVATION_NAMES),
+            "router__phase_bvr",
+            "router__phase_wvr",
+        )
+        self._bvr_dim = len(self.bvr_observation_names)
+        self._wvr_dim = len(OBSERVATION_NAMES)
 
         self.action_space = spaces.Box(
             low=-1.0,
@@ -126,7 +147,7 @@ class A2AEnv(gym.Env):
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(len(A2A_OBSERVATION_NAMES),),
+            shape=(len(self.observation_names),),
             dtype=np.float32,
         )
 
@@ -193,12 +214,13 @@ class A2AEnv(gym.Env):
         return observation, info
 
     def global_observation(self) -> NDArray[np.float32]:
-        observation = np.zeros(len(A2A_OBSERVATION_NAMES), dtype=np.float32)
+        observation = np.zeros(len(self.observation_names), dtype=np.float32)
         if self.phase == "bvr":
-            observation[A2A_BVR_SLICE] = self._bvr_observation
+            observation[: self._bvr_dim] = self._bvr_observation
             observation[-2] = 1.0
         else:
-            observation[A2A_WVR_SLICE] = self._wvr_observation
+            start = self._bvr_dim
+            observation[start : start + self._wvr_dim] = self._wvr_observation
             observation[-1] = 1.0
         return observation
 
@@ -508,6 +530,40 @@ class A2AEnv(gym.Env):
         trigger: str,
     ) -> RouterDecision:
         sensor = bvr_info.get("sensor_picture", {})
+        if self.bvr.observation_mode == "sensor":
+            metrics = self.bvr._sensor_target_metrics(0)
+            range_km = (
+                float(metrics["range_km"])
+                if metrics is not None
+                else self.bvr.tactical.radar_range_km
+            )
+            closure = (
+                float(metrics["closure_mps"]) if metrics is not None else 0.0
+            )
+            defensive = bool(sensor.get("missile_inbound", False))
+            return RouterDecision(
+                selected_expert="BVR",
+                tactical_mode="DEFENSIVE" if defensive else "INTERCEPT",
+                trigger=(
+                    "rwr_launch_warning"
+                    if defensive
+                    else ("sensor_reset" if trigger == "reset" else "bvr_continuing")
+                ),
+                reason=(
+                    "RWR launch warning; BVR expert executes estimated "
+                    "beam/notch/chaff without missile range truth"
+                    if defensive
+                    else "radar-track estimate outside visual boundary or "
+                    "unresolved missile state; maintain sensor-based BVR"
+                ),
+                range_km=range_km,
+                closure_mps=closure,
+                active_missiles=0,
+                guided_incoming=0,
+                phase="bvr",
+                phase_time_s=self.bvr.time_s,
+                total_time_s=self.bvr.time_s,
+            )
         incoming = self.bvr.incoming_missiles_for(0)
         guided = sum(
             1
@@ -544,14 +600,28 @@ class A2AEnv(gym.Env):
         reason: str,
     ) -> RouterDecision:
         concepts = self.wvr.world.concepts()
+        if (
+            self.wvr.observation_mode == "sensor"
+            and self.wvr._visual_perception is not None
+            and self.wvr._visual_perception.detected
+        ):
+            perceived_range_km = float(
+                self.wvr._visual_perception.range_km or 0.0
+            )
+            perceived_closure_mps = float(
+                self.wvr._visual_perception.closure_mps or 0.0
+            )
+        else:
+            perceived_range_km = float(concepts.range_km)
+            perceived_closure_mps = float(concepts.closure_mps)
         incoming = 0
         return RouterDecision(
             selected_expert="WVR",
             tactical_mode="GUNS",
             trigger=trigger,
             reason=reason,
-            range_km=float(concepts.range_km),
-            closure_mps=float(concepts.closure_mps),
+            range_km=perceived_range_km,
+            closure_mps=perceived_closure_mps,
             active_missiles=incoming,
             guided_incoming=0,
             phase="wvr",
