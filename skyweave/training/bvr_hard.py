@@ -51,11 +51,21 @@ def train_bvr_hard_challenger(
     *,
     init_checkpoint: str | Path,
     king_checkpoint: str | Path,
+    opponent_checkpoints: list[str | Path] | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     set_seed(config.seed)
     policy, metadata = load_option_checkpoint(init_checkpoint)
     king, _ = load_option_checkpoint(king_checkpoint)
+    opponent_pool = [king]
+    opponent_names = [str(king_checkpoint)]
+    for checkpoint in opponent_checkpoints or []:
+        if str(checkpoint) == str(king_checkpoint):
+            continue
+        opponent, _ = load_option_checkpoint(checkpoint)
+        opponent.eval()
+        opponent_pool.append(opponent)
+        opponent_names.append(str(checkpoint))
     policy.exploration_mix = 0.04
     king.exploration_mix = 0.0
     policy.eval()
@@ -68,6 +78,7 @@ def train_bvr_hard_challenger(
             max_time_s=config.max_time_s,
             learner_index=0,
             safety_supervisor=False,
+            scenario_mix=True,
         )
         for index in range(config.num_envs)
     ]
@@ -96,18 +107,32 @@ def train_bvr_hard_challenger(
     output_path = Path(output_dir)
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    initial_eval = evaluate_policy_match(
-        policy,
-        king,
-        episodes=config.eval_episodes,
-        seed=config.seed + 30_000,
-        max_time_s=config.max_time_s,
-        safety_supervisor=False,
-    )
-    best_score = (
-        initial_eval["candidate_a_direct_wins"]
-        - initial_eval["candidate_b_direct_wins"]
-    )
+    def evaluate_pool(seed_offset: int) -> dict[str, Any]:
+        matches = {}
+        wins = losses = 0
+        for pool_index, (name, opponent) in enumerate(
+            zip(opponent_names, opponent_pool)
+        ):
+            result = evaluate_policy_match(
+                policy,
+                opponent,
+                episodes=config.eval_episodes,
+                seed=config.seed + seed_offset + pool_index * 10_000,
+                max_time_s=config.max_time_s,
+                safety_supervisor=False,
+            )
+            matches[name] = result
+            wins += result["candidate_a_direct_wins"]
+            losses += result["candidate_b_direct_wins"]
+        return {
+            "pool_wins": wins,
+            "pool_losses": losses,
+            "net_wins": wins - losses,
+            "matches": matches,
+        }
+
+    initial_eval = evaluate_pool(30_000)
+    best_score = initial_eval["net_wins"]
     best_eval = initial_eval
     best_path = checkpoint_dir / "best.pt"
     save_option_checkpoint(
@@ -151,9 +176,10 @@ def train_bvr_hard_challenger(
             next_obs = np.empty_like(observations)
             for index, env in enumerate(envs):
                 red_obs = env._observation_for(1, int(previous_red[index]))
+                opponent = opponent_pool[index % len(opponent_pool)]
                 with torch.no_grad():
                     red_action = int(
-                        king.act(
+                        opponent.act(
                             torch.as_tensor(
                                 red_obs,
                                 dtype=torch.float32,
@@ -215,22 +241,12 @@ def train_bvr_hard_challenger(
             1,
             config.eval_interval // batch_size,
         ) == 0:
-            evaluation = evaluate_policy_match(
-                policy,
-                king,
-                episodes=config.eval_episodes,
-                seed=config.seed + completed,
-                max_time_s=config.max_time_s,
-                safety_supervisor=False,
-            )
-            score = (
-                evaluation["candidate_a_direct_wins"]
-                - evaluation["candidate_b_direct_wins"]
-            )
+            evaluation = evaluate_pool(completed)
+            score = evaluation["net_wins"]
             row.update(
                 {
-                    "eval_candidate_wins": evaluation["candidate_a_direct_wins"],
-                    "eval_king_wins": evaluation["candidate_b_direct_wins"],
+                    "eval_pool_wins": evaluation["pool_wins"],
+                    "eval_pool_losses": evaluation["pool_losses"],
                     "eval_score": score,
                 }
             )
@@ -251,18 +267,12 @@ def train_bvr_hard_challenger(
         history.append(row)
         if progress_callback is not None:
             progress_callback(row)
-    final_eval = evaluate_policy_match(
-        policy,
-        king,
-        episodes=config.eval_episodes,
-        seed=config.seed + 900_000,
-        max_time_s=config.max_time_s,
-        safety_supervisor=False,
-    )
+    final_eval = evaluate_pool(900_000)
     summary = {
         "config": asdict(config),
         "init_checkpoint": str(init_checkpoint),
         "king_checkpoint": str(king_checkpoint),
+        "opponent_pool": opponent_names,
         "initial_eval": initial_eval,
         "best_eval": best_eval,
         "final_eval": final_eval,

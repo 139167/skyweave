@@ -303,6 +303,17 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
   新 WVR 挑战者演示：
   [wvr_hard_challenger.mp4](artifacts/videos/wvr_hard_challenger.mp4)。
 
+多场景、多对手池课程见
+[0022-multiscenario-hard-pools.md](docs/experiments/0022-multiscenario-hard-pools.md)：
+
+- WVR pool_v4 对原王 8:5、对旧 smooth 7:1，但对 hard_v2 3:8，保留候选；
+  hard_v2 以综合 27胜15负成为当前 WVR 综合王；
+- 六类场景专项暴露低能量恢复全超时、对头点距全互毁等短板；
+- BVR 对旧王 + 初始战术对手池、多几何开局训练 12,288 步后最佳净胜仍为
+  0，最终 −3，旧 RWR 王继续保留；
+- 数据：[wvr_pool_v4_eval.json](artifacts/wvr_pool_v4_eval.json)、
+  [bvr_hard_pool_eval.json](artifacts/bvr_hard_pool_eval.json)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

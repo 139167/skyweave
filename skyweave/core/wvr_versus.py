@@ -9,6 +9,7 @@ import numpy as np
 
 from .gym_env import AirCombatEnv
 from .simulation import SCENARIOS
+from .state import AircraftState
 from .wvr_tactics import (
     OPTION_LEAD,
     WvrTacticRewardConfig,
@@ -25,9 +26,25 @@ class WvrVersusEnv:
         seed: int = 0,
         max_time_s: float = 90.0,
         observation_mode: str = "sensor",
+        curriculum_mix: bool = False,
+        start_kind: str | None = None,
     ) -> None:
         self.seed = int(seed)
         self.observation_mode = observation_mode
+        valid_kinds = {
+            None,
+            "standard",
+            "merge",
+            "defensive",
+            "offensive",
+            "low_energy",
+            "cross_angle",
+            "high_low",
+        }
+        if start_kind not in valid_kinds:
+            raise ValueError(f"Unknown WVR versus start kind {start_kind!r}")
+        self.curriculum_mix = bool(curriculum_mix)
+        self.start_kind = start_kind
         scenario = SCENARIOS["wvr"]
         if max_time_s != scenario.max_time_s:
             from dataclasses import replace
@@ -50,6 +67,7 @@ class WvrVersusEnv:
         self.done = False
         self.termination_reason: str | None = None
         self.time_s = 0.0
+        self._curriculum_rng = np.random.default_rng(self.seed + 1701)
 
     @staticmethod
     def _make_tactic_adapter(base: AirCombatEnv) -> WvrTacticsEnv:
@@ -70,9 +88,27 @@ class WvrVersusEnv:
     def reset(self, *, seed: int | None = None) -> dict[str, Any]:
         if seed is not None:
             self.seed = int(seed)
+            self._curriculum_rng = np.random.default_rng(self.seed + 1701)
         self.blue.reset(seed=self.seed)
         self.world = self.blue.world
         self.red.world = self.world
+        selected_kind = self.start_kind
+        if selected_kind is None and self.curriculum_mix:
+            selected_kind = str(
+                self._curriculum_rng.choice(
+                    [
+                        "standard",
+                        "merge",
+                        "defensive",
+                        "offensive",
+                        "low_energy",
+                        "cross_angle",
+                        "high_low",
+                    ]
+                )
+            )
+        if selected_kind not in {None, "standard"}:
+            self._apply_start_kind(selected_kind)
         # The red station has its own visual sensor noise sequence.
         self._swap()
         self.red._reset_visual_sensor(self.seed ^ 0x71A5)
@@ -83,6 +119,68 @@ class WvrVersusEnv:
         self.wt_blue = self._make_tactic_adapter(self.blue)
         self.wt_red = self._make_tactic_adapter(self.red)
         return {"time_s": 0.0}
+
+    def _apply_start_kind(self, kind: str) -> None:
+        own = self.world.own.copy()
+        target = self.world.target.copy()
+        altitude = 6500.0
+        if kind == "merge":
+            own_pos = np.array([-700.0, 0.0, -altitude])
+            target_pos = np.array([700.0, 0.0, -altitude])
+            own_vel = np.array([255.0, 0.0, 0.0])
+            target_vel = np.array([-255.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, math.pi
+        elif kind == "defensive":
+            own_pos = np.array([0.0, 0.0, -altitude])
+            target_pos = np.array([-1300.0, 0.0, -altitude])
+            own_vel = np.array([235.0, 0.0, 0.0])
+            target_vel = np.array([260.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, 0.0
+        elif kind == "offensive":
+            own_pos = np.array([-950.0, 0.0, -altitude])
+            target_pos = np.array([0.0, 0.0, -altitude])
+            own_vel = np.array([255.0, 0.0, 0.0])
+            target_vel = np.array([245.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, 0.0
+        elif kind == "low_energy":
+            own_pos = np.array([-1400.0, 180.0, -altitude])
+            target_pos = np.array([-250.0, -120.0, -altitude])
+            own_vel = np.array([165.0, 15.0, 0.0])
+            target_vel = np.array([250.0, -25.0, 0.0])
+            own_yaw = math.atan2(own_vel[1], own_vel[0])
+            target_yaw = math.atan2(target_vel[1], target_vel[0])
+        elif kind == "cross_angle":
+            own_pos = np.array([-1100.0, -500.0, -altitude])
+            target_pos = np.array([900.0, 550.0, -altitude])
+            own_vel = np.array([255.0, 25.0, 0.0])
+            target_vel = np.array([-235.0, -55.0, 0.0])
+            own_yaw = math.atan2(own_vel[1], own_vel[0])
+            target_yaw = math.atan2(target_vel[1], target_vel[0])
+        else:  # high_low
+            own_pos = np.array([-1000.0, 0.0, -7800.0])
+            target_pos = np.array([1000.0, 120.0, -4300.0])
+            own_vel = np.array([255.0, 0.0, 0.0])
+            target_vel = np.array([-250.0, -10.0, 0.0])
+            own_yaw, target_yaw = 0.0, math.pi
+        own.position_ned_m = own_pos
+        own.velocity_ned_mps = own_vel
+        own.yaw_rad = own_yaw
+        own.pitch_rad = 0.0
+        own.alive = True
+        own.health = 1.0
+        target.position_ned_m = target_pos
+        target.velocity_ned_mps = target_vel
+        target.yaw_rad = target_yaw
+        target.pitch_rad = 0.0
+        target.alive = True
+        target.health = 1.0
+        self.world.own = own
+        self.world.target = target
+        self.world.engagement_active = True
+        self.world.merge_time_s = 0.0
+        self.world.time_s = 0.0
+        self.world.done = False
+        self.world.termination_reason = None
 
     def base_observation(self, side: int) -> np.ndarray:
         if side == 0:

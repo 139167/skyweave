@@ -52,6 +52,28 @@ def test_duel_observation_is_sensor_only_and_finite() -> None:
     assert env.observation_space.shape == observation.shape
 
 
+def test_bvr_scenario_mix_builds_lookdown_and_flank_geometries() -> None:
+    lookdown = BVRDuelEnv(
+        seed=5,
+        randomize=False,
+        max_time_s=30.0,
+        start_kind="lookdown_low",
+    )
+    lookdown.reset(seed=5, options={"start_kind": "lookdown_low"})
+    blue, red = lookdown.env.agents
+    assert blue.altitude_m - red.altitude_m > 6000.0
+
+    flank = BVRDuelEnv(
+        seed=5,
+        randomize=False,
+        max_time_s=30.0,
+        start_kind="flank_offset",
+    )
+    flank.reset(seed=5, options={"start_kind": "flank_offset"})
+    blue, red = flank.env.agents
+    assert abs(float(blue.position_ned_m[1] - red.position_ned_m[1])) > 15_000.0
+
+
 def test_red_perspective_exposes_own_reward_and_observation() -> None:
     env = BVRDuelEnv(
         seed=12,

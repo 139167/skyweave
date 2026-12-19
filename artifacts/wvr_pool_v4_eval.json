@@ -1,0 +1,159 @@
+{
+  "model": "artifacts/ppo_wvr_sensor_pool_v4.pt",
+  "matches": {
+    "original_sensor": {
+      "episodes": 64,
+      "candidate_a_win_rate": 0.125,
+      "candidate_b_win_rate": 0.078125,
+      "candidate_a_wins": 8,
+      "candidate_b_wins": 5,
+      "mutual_rate": 0.0,
+      "timeout_rate": 0.796875,
+      "candidate_a_shot_hit_rate": 0.5714285714285714,
+      "candidate_b_shot_hit_rate": 0.625,
+      "candidate_a_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      },
+      "candidate_b_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      }
+    },
+    "hard_v2": {
+      "episodes": 64,
+      "candidate_a_win_rate": 0.046875,
+      "candidate_b_win_rate": 0.125,
+      "candidate_a_wins": 3,
+      "candidate_b_wins": 8,
+      "mutual_rate": 0.0,
+      "timeout_rate": 0.828125,
+      "candidate_a_shot_hit_rate": 0.6,
+      "candidate_b_shot_hit_rate": 0.8,
+      "candidate_a_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      },
+      "candidate_b_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      }
+    },
+    "old_smooth": {
+      "episodes": 64,
+      "candidate_a_win_rate": 0.109375,
+      "candidate_b_win_rate": 0.015625,
+      "candidate_a_wins": 7,
+      "candidate_b_wins": 1,
+      "mutual_rate": 0.0,
+      "timeout_rate": 0.875,
+      "candidate_a_shot_hit_rate": 0.5833333333333334,
+      "candidate_b_shot_hit_rate": 0.5,
+      "candidate_a_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      },
+      "candidate_b_options": {
+        "LEAD_PURSUIT": 0.0,
+        "PURE_PURSUIT": 0.0,
+        "LAG_PURSUIT": 0.0,
+        "HIGH_YOYO": 0.0,
+        "EXTEND_ACCELERATE": 0.0,
+        "BREAK_LEFT": 0.0,
+        "BREAK_RIGHT": 0.0,
+        "ENERGY_CLIMB": 0.0
+      }
+    }
+  },
+  "pool_wins": 18,
+  "pool_losses": 14,
+  "net_wins": 4,
+  "scenario_vs_original": {
+    "merge": {
+      "wins": 0,
+      "losses": 0,
+      "timeout": 0.0,
+      "mutual": 1.0
+    },
+    "defensive": {
+      "wins": 8,
+      "losses": 8,
+      "timeout": 0.0,
+      "mutual": 0.0
+    },
+    "offensive": {
+      "wins": 8,
+      "losses": 8,
+      "timeout": 0.0,
+      "mutual": 0.0
+    },
+    "low_energy": {
+      "wins": 0,
+      "losses": 0,
+      "timeout": 1.0,
+      "mutual": 0.0
+    },
+    "cross_angle": {
+      "wins": 2,
+      "losses": 3,
+      "timeout": 0.6875,
+      "mutual": 0.0
+    },
+    "high_low": {
+      "wins": 2,
+      "losses": 1,
+      "timeout": 0.8125,
+      "mutual": 0.0
+    }
+  },
+  "decision": "retain_hard_v2_overall_champion_v4_specialist_candidate",
+  "overall_standings": {
+    "hard_v2": {
+      "wins": 27,
+      "losses": 15,
+      "note": "8-6 original, 8-3 v4, 11-6 smooth"
+    },
+    "original_sensor": {
+      "wins": 21,
+      "losses": 19
+    },
+    "pool_v4": {
+      "wins": 18,
+      "losses": 14
+    },
+    "old_smooth": {
+      "wins": 3,
+      "losses": 27
+    }
+  }
+}

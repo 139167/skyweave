@@ -206,10 +206,22 @@ def train_wvr_hard_challenger(
     output_dir: str | Path,
     *,
     king_checkpoint: str | Path = "artifacts/ppo_wvr_sensor.pt",
+    opponent_checkpoints: list[str | Path] | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     set_global_seed(config.seed)
     king, king_metadata = load_wvr_king_policy(king_checkpoint)
+    opponent_pool = [king]
+    opponent_names = [str(king_checkpoint)]
+    for checkpoint in opponent_checkpoints or []:
+        if str(checkpoint) == str(king_checkpoint):
+            continue
+        opponent, _ = load_wvr_king_policy(checkpoint)
+        opponent.eval()
+        for parameter in opponent.parameters():
+            parameter.requires_grad_(False)
+        opponent_pool.append(opponent)
+        opponent_names.append(str(checkpoint))
     device = torch.device("cpu")
     king.eval()
     for parameter in king.parameters():
@@ -231,6 +243,7 @@ def train_wvr_hard_challenger(
             seed=config.seed + index,
             max_time_s=config.max_time_s,
             observation_mode="sensor",
+            curriculum_mix=True,
         )
         for index in range(config.num_envs)
     ]
@@ -262,16 +275,44 @@ def train_wvr_hard_challenger(
     output_path = Path(output_dir)
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    initial_eval = evaluate_wvr_match(
-        policy,
-        king,
-        episodes=config.eval_episodes,
-        seed=config.seed + 30_000,
-        max_time_s=config.max_time_s,
-    )
-    best_score = -float("inf")
-    best_eval: dict[str, Any] | None = None
+    def evaluate_pool(seed_offset: int) -> dict[str, Any]:
+        matches = {}
+        wins = losses = 0
+        for pool_index, (name, opponent) in enumerate(
+            zip(opponent_names, opponent_pool)
+        ):
+            result = evaluate_wvr_match(
+                policy,
+                opponent,
+                episodes=config.eval_episodes,
+                seed=config.seed + seed_offset + pool_index * 10_000,
+                max_time_s=config.max_time_s,
+            )
+            matches[name] = result
+            wins += result["candidate_a_wins"]
+            losses += result["candidate_b_wins"]
+        return {
+            "pool_wins": wins,
+            "pool_losses": losses,
+            "net_wins": wins - losses,
+            "matches": matches,
+        }
+
+    initial_eval = evaluate_pool(30_000)
+    best_score = float(initial_eval["net_wins"])
+    best_eval: dict[str, Any] | None = initial_eval
     best_path = checkpoint_dir / "best.pt"
+    save_wvr_hard_checkpoint(
+        best_path,
+        policy,
+        {
+            "stage": "wvr_hard_pool_init",
+            "king_checkpoint": str(king_checkpoint),
+            "opponent_pool": opponent_names,
+            "config": asdict(config),
+            "evaluation": initial_eval,
+        },
+    )
     history: list[dict[str, Any]] = []
     completed = 0
     for iteration in range(iterations):
@@ -301,7 +342,8 @@ def train_wvr_hard_challenger(
             for index, env in enumerate(envs):
                 learner_side = learner_sides[index]
                 opponent_side = 1 - learner_side
-                opponent_action = _king_action(env, king, opponent_side)
+                opponent = opponent_pool[index % len(opponent_pool)]
+                opponent_action = _king_action(env, opponent, opponent_side)
                 base_action = _king_action(env, king, learner_side)
                 if learner_side == 0:
                     blue_action, red_action = env_actions[index], opponent_action
@@ -384,27 +426,12 @@ def train_wvr_hard_challenger(
             1,
             config.eval_interval // batch_size,
         ) == 0:
-            evaluation = evaluate_wvr_match(
-                policy,
-                king,
-                episodes=config.eval_episodes,
-                seed=config.seed + completed,
-                max_time_s=config.max_time_s,
-            )
-            score = (
-                evaluation["candidate_a_wins"]
-                - evaluation["candidate_b_wins"]
-                + 2.0
-                * (
-                    evaluation["candidate_a_win_rate"]
-                    - evaluation["candidate_b_win_rate"]
-                )
-            )
+            evaluation = evaluate_pool(completed)
+            score = float(evaluation["net_wins"])
             row.update(
                 {
-                    "eval_a_wins": evaluation["candidate_a_wins"],
-                    "eval_b_wins": evaluation["candidate_b_wins"],
-                    "eval_timeout": evaluation["timeout_rate"],
+                    "eval_pool_wins": evaluation["pool_wins"],
+                    "eval_pool_losses": evaluation["pool_losses"],
                     "eval_score": score,
                 }
             )
@@ -425,13 +452,7 @@ def train_wvr_hard_challenger(
         history.append(row)
         if progress_callback is not None:
             progress_callback(row)
-    final_eval = evaluate_wvr_match(
-        policy,
-        king,
-        episodes=config.eval_episodes,
-        seed=config.seed + 900_000,
-        max_time_s=config.max_time_s,
-    )
+    final_eval = evaluate_pool(900_000)
     latest = checkpoint_dir / "latest.pt"
     save_wvr_hard_checkpoint(
         latest,
@@ -446,6 +467,7 @@ def train_wvr_hard_challenger(
     summary = {
         "config": asdict(config),
         "king_checkpoint": str(king_checkpoint),
+        "opponent_pool": opponent_names,
         "initial_eval": initial_eval,
         "best_eval": best_eval,
         "final_eval": final_eval,

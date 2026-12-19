@@ -24,6 +24,7 @@ from .bvr import (
 from .geometry import (
     bearing_to_points,
     clamp,
+    forward_vector,
     lead_pursuit_heading,
     unit_vector,
     vector_norm,
@@ -129,6 +130,8 @@ class BVRDuelEnv(gym.Env):
         launch_dlz_threshold: float = 0.90,
         learner_index: int = 0,
         safety_supervisor: bool = True,
+        scenario_mix: bool = False,
+        start_kind: str | None = None,
     ) -> None:
         super().__init__()
         if learner_index not in {0, 1}:
@@ -141,6 +144,20 @@ class BVRDuelEnv(gym.Env):
         self.launch_dlz_threshold = float(launch_dlz_threshold)
         self.safety_supervisor = bool(safety_supervisor)
         self.rwr_reaction_delay_s = 1.0
+        valid_kinds = {
+            None,
+            "standard",
+            "head_on",
+            "lookdown_low",
+            "flank_offset",
+            "high_low_energy",
+            "close_merge",
+            "low_altitude",
+        }
+        if start_kind not in valid_kinds:
+            raise ValueError(f"Unknown BVR start kind {start_kind!r}")
+        self.scenario_mix = bool(scenario_mix)
+        self.start_kind = start_kind
         self.env = BVREnv(
             seed=seed,
             randomize=randomize,
@@ -204,6 +221,27 @@ class BVRDuelEnv(gym.Env):
             self.rng = np.random.default_rng(int(seed) + 1_000_003)
         options = options or {}
         self.env.reset(seed=self.seed_value)
+        selected_kind = (
+            str(options.get("start_kind"))
+            if options.get("start_kind")
+            else self.start_kind
+        )
+        if selected_kind is None and self.scenario_mix:
+            selected_kind = str(
+                self.rng.choice(
+                    [
+                        "standard",
+                        "head_on",
+                        "lookdown_low",
+                        "flank_offset",
+                        "high_low_energy",
+                        "close_merge",
+                        "low_altitude",
+                    ]
+                )
+            )
+        if selected_kind not in {None, "standard"}:
+            self._apply_start_kind(selected_kind)
         requested_profile = options.get("opponent_profile")
         if requested_profile is not None:
             if str(requested_profile) not in OPPONENT_PROFILES:
@@ -230,8 +268,59 @@ class BVRDuelEnv(gym.Env):
             "opponent_side": self.opponent_side,
             "learner_index": self.learner_index,
             "opponent_index": self.opponent_index,
+            "start_kind": selected_kind or "standard",
             "bvr_step_info": {},
         }
+
+    def _apply_start_kind(self, kind: str) -> None:
+        env = self.env
+        blue = env.agents[0]
+        red = env.agents[1]
+        if kind == "head_on":
+            blue_pos = np.array([-40_000.0, 0.0, -8000.0])
+            red_pos = np.array([40_000.0, 0.0, -8000.0])
+            blue_speed, red_speed = 260.0, 260.0
+            blue_yaw, red_yaw = 0.0, math.pi
+        elif kind == "lookdown_low":
+            blue_pos = np.array([-35_000.0, 0.0, -9200.0])
+            red_pos = np.array([35_000.0, 2500.0, -1800.0])
+            blue_speed, red_speed = 275.0, 245.0
+            blue_yaw = 0.0
+            red_yaw = math.pi
+        elif kind == "flank_offset":
+            blue_pos = np.array([-38_000.0, -9000.0, -8500.0])
+            red_pos = np.array([32_000.0, 11_000.0, -8000.0])
+            blue_speed, red_speed = 265.0, 255.0
+            blue_yaw, red_yaw = 0.24, -2.82
+        elif kind == "high_low_energy":
+            blue_pos = np.array([-42_000.0, 0.0, -9800.0])
+            red_pos = np.array([42_000.0, 0.0, -6200.0])
+            blue_speed, red_speed = 300.0, 220.0
+            blue_yaw, red_yaw = 0.0, math.pi
+        elif kind == "close_merge":
+            blue_pos = np.array([-14_000.0, 0.0, -7800.0])
+            red_pos = np.array([14_000.0, 0.0, -7800.0])
+            blue_speed, red_speed = 260.0, 260.0
+            blue_yaw, red_yaw = 0.0, math.pi
+        else:  # low_altitude
+            blue_pos = np.array([-31_000.0, 0.0, -3200.0])
+            red_pos = np.array([31_000.0, 0.0, -1800.0])
+            blue_speed, red_speed = 270.0, 250.0
+            blue_yaw, red_yaw = 0.0, math.pi
+        blue.position_ned_m = blue_pos
+        blue.velocity_ned_mps = forward_vector(0.0, 0.0, blue_yaw) * blue_speed
+        blue.yaw_rad = blue_yaw
+        blue.pitch_rad = 0.0
+        blue.alive = True
+        blue.health = 1.0
+        red.position_ned_m = red_pos
+        red.velocity_ned_mps = forward_vector(0.0, 0.0, red_yaw) * red_speed
+        red.yaw_rad = red_yaw
+        red.pitch_rad = 0.0
+        red.alive = True
+        red.health = 1.0
+        env.sensor_model.reset(seed=int(self.rng.integers(0, 2**32 - 1)))
+        env._update_radar_locks(dt=0.0)
 
     def step(
         self,

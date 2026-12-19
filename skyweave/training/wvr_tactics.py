@@ -613,12 +613,14 @@ def evaluate_wvr_match(
     episodes: int = 64,
     seed: int = 950_000,
     max_time_s: float = 90.0,
+    start_kind: str | None = None,
 ) -> dict[str, Any]:
     """Direct sensor-vs-sensor match with red/blue assignments alternated."""
     env = WvrVersusEnv(
         seed=seed,
         max_time_s=max_time_s,
         observation_mode="sensor",
+        start_kind=start_kind,
     )
     a_wins = 0
     b_wins = 0

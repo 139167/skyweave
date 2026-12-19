@@ -110,6 +110,36 @@ def test_wvr_versus_env_has_two_independent_sensor_stations() -> None:
     assert info["time_s"] > 0.0
 
 
+def test_wvr_versus_scenario_kinds_change_initial_geometry() -> None:
+    merge = WvrVersusEnv(seed=9, max_time_s=30.0, start_kind="merge")
+    merge.reset(seed=9)
+    merge_range = np.linalg.norm(
+        merge.world.target.position_ned_m - merge.world.own.position_ned_m
+    )
+    defensive = WvrVersusEnv(
+        seed=9,
+        max_time_s=30.0,
+        start_kind="defensive",
+    )
+    defensive.reset(seed=9)
+    defensive_range = np.linalg.norm(
+        defensive.world.target.position_ned_m
+        - defensive.world.own.position_ned_m
+    )
+    high_low = WvrVersusEnv(
+        seed=9,
+        max_time_s=30.0,
+        start_kind="high_low",
+    )
+    high_low.reset(seed=9)
+    assert merge_range < 2000.0
+    assert defensive_range > merge_range
+    assert (
+        high_low.world.own.altitude_m - high_low.world.target.altitude_m
+        > 2000.0
+    )
+
+
 def test_hard_residual_starts_equivalent_to_frozen_king(tmp_path) -> None:
     king = ActorCritic(33, 3, hidden_sizes=(16, 16))
     challenger = WvrHardResidualPolicy(king, hidden_sizes=(16, 16))
