@@ -76,7 +76,7 @@ def test_bvr_launch_command_consumes_missile_and_enters_guidance() -> None:
     event = _launch_event(info)
     assert event["accepted"]
     assert event["reason"] == "launched"
-    assert env.agents[0].missiles == 3
+    assert env.agents[0].missiles == env.max_missiles - 1
     assert env.launch_count_by_owner[0] == 1
     assert len(env.missiles) == 1
     assert env.missiles[0].owner_index == 0

@@ -11,9 +11,13 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 > 从全局几何 RWR 回退。此前所有“360° 视觉”下得到的 WVR 胜率已经失效，不能
 > 作为当前部署成绩。
 >
-> 当前 WVR 只有 FOV 重训基线 `artifacts/ppo_wvr_fov_tactics_v1.pt`，还没有通过
-> 公平硬对手循环赛的最终王者；旧 WVR 权重只保留为历史/迁移参考。完整说明见
-> [FOV 非全知修正](docs/experiments/0023-forward-cone-non-omniscience.md)。
+> 当前 WVR 行为候选为 `artifacts/ppo_wvr_tactics_v2.pt`；模型对模型王者联赛
+> 已产出 `artifacts/ppo_wvr_league_v3_king.pt` 与
+> `artifacts/ppo_bvr_league_v3_king.pt`（0025），挑战者只对战冻结王者模型，
+> 循环赛选王、冠军成为下一轮王者，不再用静态目标训练/评测。旧 WVR 权重只保留
+> 为历史/迁移参考。完整说明见
+> [FOV 非全知修正](docs/experiments/0023-forward-cone-non-omniscience.md) 与
+> [模型对模型王者联赛](docs/experiments/0025-model-vs-model-king-league.md)。
 
 ## 快速开始
 
@@ -44,15 +48,46 @@ chflags -R nohidden .venv
 ```bash
 # 传感器 WVR 战术模型
 ./.venv/bin/python -m skyweave.cli wvr-tactics-train \
-  --steps 12288 --bc-steps 12000 --output runs/wvr_tactics
+  --steps 98304 --bc-steps 20000 --output runs/wvr_tactics_expanded
 ./.venv/bin/python -m skyweave.cli wvr-tactics-eval \
-  --checkpoint artifacts/ppo_wvr_fov_tactics_v1.pt --episodes 100
+  --checkpoint artifacts/ppo_wvr_tactics_v2.pt --episodes 100
+./.venv/bin/python -m skyweave.cli wvr-tactics-replay \
+  --checkpoint artifacts/ppo_wvr_tactics_v2.pt --seed 730000 \
+  --output artifacts/videos/wvr_tactics_expanded.mp4
 
-# BVR 自博弈与评估
-./.venv/bin/python -m skyweave.cli bvr-duel-selfplay-train \
-  --steps 16384 --bc-steps 16000 --output runs/bvr_duel
+# BVR 选项训练、评估与回放
+./.venv/bin/python -m skyweave.cli bvr-duel-train \
+  --steps 102400 --bc-steps 24000 --output runs/bvr_duel_expanded
 ./.venv/bin/python -m skyweave.cli bvr-duel-eval \
-  --checkpoint artifacts/ppo_bvr_tactical.pt --episodes-per-profile 24
+  --checkpoint artifacts/ppo_bvr_duel_v2.pt --episodes-per-profile 24
+./.venv/bin/python -m skyweave.cli bvr-duel-replay \
+  --checkpoint artifacts/ppo_bvr_duel_v2.pt --no-self-play \
+  --opponent-profile ace_crank --seed 30008 \
+  --output artifacts/videos/bvr_duel_expanded.mp4
+
+# 模型对模型王者联赛、头对头匹配与模型对模型回放
+./.venv/bin/python -m skyweave.cli wvr-league-train \
+  --initial-king-checkpoint artifacts/ppo_wvr_tactics_v2.pt \
+  --generations 2 --candidates 2 --steps 16384 \
+  --output runs/wvr_league_v3
+./.venv/bin/python -m skyweave.cli wvr-tactics-match \
+  --checkpoint-a artifacts/ppo_wvr_league_v3_king.pt \
+  --checkpoint-b artifacts/ppo_wvr_tactics_v2.pt --episodes 64
+./.venv/bin/python -m skyweave.cli bvr-duel-league-train \
+  --initial-king-checkpoint artifacts/ppo_bvr_duel_v2.pt \
+  --generations 2 --candidates 2 --iteration-steps 4096 \
+  --output runs/bvr_league_v3
+./.venv/bin/python -m skyweave.cli bvr-duel-match \
+  --checkpoint-a artifacts/ppo_bvr_league_v3_king.pt \
+  --checkpoint-b artifacts/ppo_bvr_duel_v2.pt --episodes 64
+./.venv/bin/python -m skyweave.cli wvr-tactics-replay \
+  --checkpoint artifacts/ppo_wvr_tactics_v2.pt \
+  --opponent-checkpoint artifacts/ppo_wvr_league_v3_king.pt \
+  --seed 700005 --output artifacts/videos/wvr_league_v3_vs_initial.mp4
+./.venv/bin/python -m skyweave.cli bvr-duel-replay \
+  --checkpoint artifacts/ppo_bvr_league_v3_king.pt \
+  --opponent-checkpoint artifacts/ppo_bvr_duel_v2.pt --seed 800022 \
+  --output artifacts/videos/bvr_league_v3_vs_initial.mp4
 
 # 4v4 共享战场
 ./.venv/bin/python -m skyweave.cli bvr-team-eval \
@@ -68,9 +103,12 @@ chflags -R nohidden .venv
 
 | 模块 | 当前有效/参考产物 | 状态 |
 |---|---|---|
-| BVR 1v1 硬对抗 | `artifacts/ppo_bvr_duel_league_rwr_king.pt` | 对当前 BVR 挑战者 4:2，暂列对比王 |
-| BVR 战术候选 | `artifacts/ppo_bvr_tactical.pt` | 519 个持续发射告警步中 92.1% notch；硬对抗 2:4 未夺冠 |
-| WVR FOV 基线 | `artifacts/ppo_wvr_fov_tactics_v1.pt` | 非全知重训起点；尚未通过硬对手循环赛 |
+| BVR 联赛王者 | `artifacts/ppo_bvr_league_v3_king.pt` | 模型对模型联赛冠军；对初始王 v2 64 场 8-8 持平、超时 26.6%、融合 48.4%；视频 `videos/bvr_league_v3_vs_initial.mp4` |
+| BVR 行为候选 | `artifacts/ppo_bvr_duel_v2.pt` | 新 82维契约；直接胜 22.9%、支持比 32.4%、箔条 0.773/发射；阵亡 6.25%；联赛初始王 |
+| BVR 旧契约参考 | `artifacts/ppo_bvr_duel_league_rwr_king.pt` 等 | **81 维旧契约，新加载器不兼容** |
+| WVR 联赛王者 | `artifacts/ppo_wvr_league_v3_king.pt` | 模型对模型联赛冠军；对初始王 v2 64 场 21-15、超时 43.75%、命中率 50%；自博弈 48 场 18-18；视频 `videos/wvr_league_v3_vs_initial.mp4` |
+| WVR 行为候选 | `artifacts/ppo_wvr_tactics_v2.pt` | 新 59维/9选项；标准胜 55% 超时 45%，防御开局胜 98%；联赛初始王 |
+| WVR 旧 FOV 基线 | `artifacts/ppo_wvr_fov_tactics_v1.pt` | **54维/8选项旧契约，新加载器不兼容** |
 | WVR 旧王者 | `artifacts/ppo_wvr_sensor.pt` 等 | **360° 视觉下训练，FOV 后成绩失效** |
 | 4v4 研究模型 | `artifacts/ppo_bvr_team4v4.pt` | 共享八机世界；依赖延迟安全罩，FOV 修正后仍需重测/重训 |
 | FFA 特权基线 | `artifacts/ppo_ffa_residual.pt` | 多机研究基线，不是受限传感器部署权重 |
@@ -109,7 +147,9 @@ scripts/                   # 清理等维护脚本
 - [复盘系统](docs/replay.md)
 - [模型登记表](docs/operations/model-registry.md)
 - [工程结构与清理](docs/operations/project-layout.md)
-- [最新 FOV 非全知修正](docs/experiments/0023-forward-cone-non-omniscience.md)
+- [模型对模型王者联赛](docs/experiments/0025-model-vs-model-king-league.md)
+- [战术行为修正与重训](docs/experiments/0024-tactical-behavior-v2.md)
+- [FOV 非全知修正](docs/experiments/0023-forward-cone-non-omniscience.md)
 - [多场景强对手池](docs/experiments/0022-multiscenario-hard-pools.md)
 - [BVR/WVR 战术重训](docs/experiments/0019-tactical-bvr-wvr-retrain.md)
 - [SARH 连续照射与联赛](docs/experiments/0017-pd-radar-sarh-league.md)

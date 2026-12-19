@@ -29,33 +29,45 @@ from .wvr_tactics import evaluate_wvr_match
 
 
 class WvrResidualActor(nn.Module):
-    """Frozen 33-D BFM king plus a zero-initialized 21-D tactical correction."""
+    """Frozen BFM king plus a zero-initialized tactical correction."""
 
     def __init__(
         self,
         base_actor: nn.Module,
         *,
-        residual_start: int = 33,
-        base_input_dim: int = 33,
+        base_feature_indices: tuple[int, ...] | list[int],
+        residual_feature_indices: tuple[int, ...] | list[int],
     ) -> None:
         super().__init__()
         self.base_actor = copy.deepcopy(base_actor)
-        self.residual_start = int(residual_start)
-        self.base_input_dim = int(base_input_dim)
+        self.base_feature_indices = tuple(int(v) for v in base_feature_indices)
+        self.residual_feature_indices = tuple(
+            int(v) for v in residual_feature_indices
+        )
         for parameter in self.base_actor.parameters():
             parameter.requires_grad_(False)
-        self.residual = nn.Linear(21, 3)
+        self.register_buffer(
+            "_base_index",
+            torch.tensor(self.base_feature_indices, dtype=torch.long),
+            persistent=False,
+        )
+        self.register_buffer(
+            "_residual_index",
+            torch.tensor(self.residual_feature_indices, dtype=torch.long),
+            persistent=False,
+        )
+        self.residual = nn.Linear(len(self.residual_feature_indices), 3)
         nn.init.zeros_(self.residual.weight)
         nn.init.zeros_(self.residual.bias)
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        base_observations = (
-            observations[:, : self.residual_start]
-            if self.base_input_dim == self.residual_start
-            else observations
+        base_observations = observations.index_select(1, self._base_index)
+        residual_observations = observations.index_select(
+            1,
+            self._residual_index,
         )
         base = self.base_actor(base_observations)
-        return base + self.residual(observations[:, self.residual_start :])
+        return base + self.residual(residual_observations)
 
 
 class WvrHardResidualPolicy(ActorCritic):
@@ -72,10 +84,24 @@ class WvrHardResidualPolicy(ActorCritic):
             hidden_sizes=hidden_sizes,
             init_log_std=float(init_log_std),
         )
+        names = WVR_TACTICS_OBSERVATION_NAMES
+        if king_policy.observation_dim == len(OBSERVATION_NAMES):
+            base_names = tuple(OBSERVATION_NAMES)
+        elif king_policy.observation_dim == len(names):
+            base_names = names
+        else:
+            raise ValueError(
+                "King observation dimension does not match the WVR schema."
+            )
+        base_set = set(base_names)
+        base_indices = tuple(names.index(name) for name in base_names)
+        residual_indices = tuple(
+            index for index, name in enumerate(names) if name not in base_set
+        )
         self.actor = WvrResidualActor(
             king_policy.actor,
-            residual_start=len(OBSERVATION_NAMES),
-            base_input_dim=king_policy.observation_dim,
+            base_feature_indices=base_indices,
+            residual_feature_indices=residual_indices,
         )
 
 
@@ -88,7 +114,8 @@ def save_wvr_hard_checkpoint(
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-wvr-hard-residual-v1",
+            "format": "skyweave-wvr-hard-residual-v2",
+            "schema_version": 2,
             "hidden_sizes": list(policy.hidden_sizes),
             "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
             "model_state_dict": policy.state_dict(),
@@ -102,8 +129,10 @@ def load_wvr_hard_checkpoint(
     path: str | Path,
 ) -> tuple[WvrHardResidualPolicy, dict[str, Any]]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload.get("format") != "skyweave-wvr-hard-residual-v1":
+    if payload.get("format") != "skyweave-wvr-hard-residual-v2":
         raise ValueError("Unsupported hard WVR residual checkpoint.")
+    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
+        raise ValueError("Hard WVR residual observation schema mismatch.")
     metadata = dict(payload.get("metadata", {}))
     king, _ = load_wvr_king_policy(metadata["king_checkpoint"])
     policy = WvrHardResidualPolicy(
@@ -122,7 +151,7 @@ def load_wvr_king_policy(
         return load_policy_checkpoint(path)
     except (ValueError, RuntimeError):
         payload = torch.load(path, map_location="cpu", weights_only=True)
-        if payload.get("format") != "skyweave-wvr-hard-residual-v1":
+        if payload.get("format") != "skyweave-wvr-hard-residual-v2":
             raise
         return load_wvr_hard_checkpoint(path)
 

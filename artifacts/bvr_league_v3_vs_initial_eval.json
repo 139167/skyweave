@@ -1,0 +1,19 @@
+{
+  "checkpoint_a": "artifacts/ppo_bvr_league_v3_king.pt",
+  "checkpoint_b": "artifacts/ppo_bvr_duel_v2.pt",
+  "episodes": 64,
+  "candidate_a_direct_wins": 8,
+  "candidate_b_direct_wins": 8,
+  "candidate_a_win_rate": 0.125,
+  "candidate_b_win_rate": 0.125,
+  "timeout_rate": 0.265625,
+  "mutual_rate": 0.0,
+  "merge_rate": 0.484375,
+  "both_launched_rate": 0.3125,
+  "candidate_a_launches": 41,
+  "candidate_b_launches": 47,
+  "candidate_a_hits": 8,
+  "candidate_b_hits": 8,
+  "candidate_a_shot_pk": 0.1951219512195122,
+  "candidate_b_shot_pk": 0.1702127659574468
+}

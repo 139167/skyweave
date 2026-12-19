@@ -73,7 +73,8 @@ def save_wvr_tactics_checkpoint(
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-wvr-tactics-v1",
+            "format": "skyweave-wvr-tactics-v2",
+            "schema_version": 2,
             "observation_dim": policy.observation_dim,
             "n_options": policy.n_options,
             "hidden_sizes": list(policy.hidden_sizes),
@@ -91,8 +92,12 @@ def load_wvr_tactics_checkpoint(
     path: str | Path,
 ) -> tuple[OptionActorCritic, dict[str, Any]]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload.get("format") != "skyweave-wvr-tactics-v1":
+    if payload.get("format") != "skyweave-wvr-tactics-v2":
         raise ValueError("Unsupported WVR tactics checkpoint.")
+    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
+        raise ValueError("WVR tactics observation schema mismatch.")
+    if tuple(payload.get("option_names", ())) != WVR_OPTION_NAMES:
+        raise ValueError("WVR tactics option schema mismatch.")
     policy = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),
@@ -152,7 +157,8 @@ def save_wvr_moe_checkpoint(
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-wvr-moe-v1",
+            "format": "skyweave-wvr-moe-v2",
+            "schema_version": 2,
             "observation_dim": gate.observation_dim,
             "n_options": gate.n_options,
             "hidden_sizes": list(gate.hidden_sizes),
@@ -173,8 +179,12 @@ def load_wvr_moe_checkpoint(
     path: str | Path,
 ) -> tuple[WvrMoEPolicy, dict[str, Any]]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload.get("format") != "skyweave-wvr-moe-v1":
+    if payload.get("format") != "skyweave-wvr-moe-v2":
         raise ValueError("Unsupported WVR MoE checkpoint.")
+    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
+        raise ValueError("WVR MoE observation schema mismatch.")
+    if tuple(payload.get("option_names", ())) != WVR_OPTION_NAMES:
+        raise ValueError("WVR MoE option schema mismatch.")
     gate = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),
@@ -325,6 +335,14 @@ def evaluate_wvr_tactics(
         shots = 0
         hits = 0
         total_reward = 0.0
+        first_solution_time: float | None = None
+        first_fire_time: float | None = None
+        previous_contact = bool(env.contact)
+        lost_contact_at_s: float | None = None
+        post_engagement_loss = False
+        reacquisitions = 0
+        reacquisition_latencies: list[float] = []
+        ever_engaged = False
         while not env._done:
             pre_concepts, _pre_target = env._perceived()
             under_threat_at_decision = bool(
@@ -346,8 +364,9 @@ def evaluate_wvr_tactics(
                             deterministic=True,
                         )[0].item()
                     )
+            effective_option = env._canonical_option(option)
             override_action = None
-            if isinstance(policy, WvrMoEPolicy) and option in {
+            if isinstance(policy, WvrMoEPolicy) and effective_option in {
                 OPTION_LEAD,
                 OPTION_PURE,
             }:
@@ -363,7 +382,7 @@ def evaluate_wvr_tactics(
                         .cpu()
                         .numpy()
                     )
-                tactic_action = env._option_to_action(option)
+                tactic_action = env._option_to_action(effective_option)
                 override_action = np.asarray(bfm_action, dtype=np.float32)
                 speed_blend = float(policy.metadata.get("speed_blend", 0.5))
                 override_action[2] = (
@@ -375,35 +394,41 @@ def evaluate_wvr_tactics(
                 override_action=override_action,
             )
             total_reward += float(reward)
+            actual_option = int(info.get("wvr_option", option))
             if under_threat_at_decision:
                 threat_steps += 1
-                if option in {
+                if actual_option in {
                     OPTION_BREAK_LEFT,
                     OPTION_BREAK_RIGHT,
                 }:
                     threat_breaks += 1
-            option_counts[option] += 1
-            if previous >= 0 and option != previous:
+            option_counts[actual_option] += 1
+            if previous >= 0 and actual_option != previous:
                 switches += 1
-            previous = option
-            if option in {OPTION_BREAK_LEFT, OPTION_BREAK_RIGHT}:
+            previous = actual_option
+            if actual_option in {OPTION_BREAK_LEFT, OPTION_BREAK_RIGHT}:
                 if (
                     previous_break in {
                         OPTION_BREAK_LEFT,
                         OPTION_BREAK_RIGHT,
                     }
-                    and previous_break != option
+                    and previous_break != actual_option
                 ):
                     break_flips += 1
-                previous_break = option
+                previous_break = actual_option
             else:
                 previous_break = -1
             concepts = info.get("concepts") or {}
+            step_time_s = float(info.get("time_s", env.base.world.time_s))
             if concepts.get("engagement_active"):
+                ever_engaged = True
                 engagements += 1
-                solution_steps += int(
-                    bool(concepts.get("gun_solution_ready"))
+                solution_ready = bool(
+                    concepts.get("gun_solution_ready")
                 )
+                solution_steps += int(solution_ready)
+                if solution_ready and first_solution_time is None:
+                    first_solution_time = step_time_s
                 speed_values.append(float(concepts.get("speed_mps", 0.0)))
                 energy_values.append(
                     float(concepts.get("energy_advantage_m", 0.0))
@@ -424,6 +449,22 @@ def evaluate_wvr_tactics(
             if gun_event.get("blue_fired"):
                 shots += 1
                 hits += int(bool(gun_event.get("blue_hit")))
+                if first_fire_time is None:
+                    first_fire_time = step_time_s
+            contact_now = bool(env.contact)
+            if ever_engaged:
+                if previous_contact and not contact_now:
+                    post_engagement_loss = True
+                    if lost_contact_at_s is None:
+                        lost_contact_at_s = step_time_s
+                elif not previous_contact and contact_now:
+                    if lost_contact_at_s is not None:
+                        reacquisitions += 1
+                        reacquisition_latencies.append(
+                            max(0.0, step_time_s - lost_contact_at_s)
+                        )
+                        lost_contact_at_s = None
+            previous_contact = contact_now
             if terminated or truncated:
                 break
         reason = str(info.get("termination_reason"))
@@ -445,12 +486,21 @@ def evaluate_wvr_tactics(
                 "hits": hits,
                 "switches": switches,
                 "break_flips": break_flips,
+                "first_solution_time": first_solution_time,
+                "first_fire_time": first_fire_time,
+                "post_engagement_loss": post_engagement_loss,
+                "reacquisitions": reacquisitions,
+                "reacquisition_latencies": reacquisition_latencies,
+                "death_before_first_shot": bool(
+                    reason == "blue_shot_down" and shots == 0
+                ),
                 "speed": float(np.mean(speed_values)) if speed_values else 0.0,
                 "energy": float(np.mean(energy_values)) if energy_values else 0.0,
                 "angle": float(np.mean(angle_values)) if angle_values else 180.0,
                 "lead": float(np.mean(lead_values)) if lead_values else 180.0,
             }
         )
+    decision_interval_s = float(env.base.scenario.decision_interval_s)
     env.close()
 
     def mean(key: str) -> float:
@@ -462,6 +512,22 @@ def evaluate_wvr_tactics(
     hits = sum(item["hits"] for item in outcomes)
     option_total = max(int(total_option_counts.sum()), 1)
     steps = sum(int(count) for count in total_option_counts)
+    first_solution_times = [
+        float(item["first_solution_time"])
+        for item in outcomes
+        if item["first_solution_time"] is not None
+    ]
+    reacquisition_latencies = [
+        float(latency)
+        for item in outcomes
+        for latency in item["reacquisition_latencies"]
+    ]
+    loss_episodes = sum(
+        1 for item in outcomes if item["post_engagement_loss"]
+    )
+    reacquisition_episodes = sum(
+        1 for item in outcomes if item["reacquisitions"] > 0
+    )
     return {
         "episodes": episodes,
         "win_rate": mean("win"),
@@ -493,6 +559,35 @@ def evaluate_wvr_tactics(
         "mean_energy_advantage_m": mean("energy"),
         "mean_angle_off_deg": mean("angle"),
         "mean_gun_lead_error_deg": mean("lead"),
+        "median_time_to_first_gun_solution_s": (
+            float(np.median(first_solution_times))
+            if first_solution_times
+            else None
+        ),
+        "episodes_with_gun_solution": len(first_solution_times),
+        "mean_time_in_gun_envelope_s": float(
+            np.mean(
+                [
+                    item["solution_steps"] * decision_interval_s
+                    for item in outcomes
+                ]
+            )
+        ),
+        "post_engagement_loss_episodes": loss_episodes,
+        "reacquisition_episodes": reacquisition_episodes,
+        "reacquisition_rate": (
+            reacquisition_episodes / loss_episodes
+            if loss_episodes
+            else 0.0
+        ),
+        "mean_reacquisition_latency_s": (
+            float(np.mean(reacquisition_latencies))
+            if reacquisition_latencies
+            else 0.0
+        ),
+        "deaths_before_first_shot": int(
+            sum(item["death_before_first_shot"] for item in outcomes)
+        ),
         "option_distribution": {
             name: float(total_option_counts[index] / option_total)
             for index, name in enumerate(WVR_OPTION_NAMES)
@@ -726,12 +821,147 @@ def evaluate_wvr_match(
     }
 
 
+def _option_policy_choice(
+    policy: Any,
+    env: WvrVersusEnv,
+    side: int,
+) -> tuple[int, np.ndarray]:
+    adapter = env.wt_blue if side == 0 else env.wt_red
+    observation = env.tactic_observation(
+        side,
+        int(adapter.previous_option),
+    )
+    device = next(policy.parameters()).device
+    with torch.no_grad():
+        option = int(
+            policy.act(
+                torch.as_tensor(
+                    observation,
+                    dtype=torch.float32,
+                    device=device,
+                ).unsqueeze(0),
+                deterministic=True,
+            )[0].item()
+        )
+    return option, observation
+
+
+def evaluate_wvr_option_match(
+    policy_a: OptionActorCritic | WvrMoEPolicy,
+    policy_b: OptionActorCritic | WvrMoEPolicy,
+    *,
+    episodes: int = 64,
+    seed: int = 950_000,
+    max_time_s: float = 90.0,
+    start_kind: str | None = None,
+    curriculum_mix: bool = False,
+) -> dict[str, Any]:
+    """Model-vs-model option duel; both sides use canonical dwell/search rules."""
+    env = WvrVersusEnv(
+        seed=seed,
+        max_time_s=max_time_s,
+        observation_mode="sensor",
+        curriculum_mix=curriculum_mix,
+        start_kind=start_kind,
+    )
+    policy_a.eval()
+    policy_b.eval()
+    a_wins = b_wins = timeouts = mutual = 0
+    a_shots = b_shots = a_hits = b_hits = 0
+    a_reward = b_reward = 0.0
+    a_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+    b_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+    for episode in range(episodes):
+        swap = episode % 2 == 1
+        blue_policy = policy_b if swap else policy_a
+        red_policy = policy_a if swap else policy_b
+        env.reset(seed=seed + episode)
+        while not env.done:
+            blue_opt, _ = _option_policy_choice(blue_policy, env, 0)
+            red_opt, _ = _option_policy_choice(red_policy, env, 1)
+            _ob, _or, blue_r, red_r, done, info = env.tactic_step(
+                blue_opt,
+                red_opt,
+            )
+            chosen_blue = int(info["blue_option"])
+            chosen_red = int(info["red_option"])
+            if swap:
+                b_options[chosen_blue] += 1
+                a_options[chosen_red] += 1
+                b_reward += float(blue_r)
+                a_reward += float(red_r)
+            else:
+                a_options[chosen_blue] += 1
+                b_options[chosen_red] += 1
+                a_reward += float(blue_r)
+                b_reward += float(red_r)
+            gun_event = info.get("gun_event") or {}
+            if gun_event.get("blue_fired"):
+                blue_hit = int(bool(gun_event.get("blue_hit")))
+                if swap:
+                    b_shots += 1
+                    b_hits += blue_hit
+                else:
+                    a_shots += 1
+                    a_hits += blue_hit
+            if gun_event.get("red_fired"):
+                red_hit = int(bool(gun_event.get("red_hit")))
+                if swap:
+                    a_shots += 1
+                    a_hits += red_hit
+                else:
+                    b_shots += 1
+                    b_hits += red_hit
+            if done:
+                reason = str(info.get("termination_reason"))
+                if reason in {"gun_hit", "target_altitude_loss"}:
+                    if swap:
+                        b_wins += 1
+                    else:
+                        a_wins += 1
+                elif reason in {"blue_shot_down", "own_altitude_loss"}:
+                    if swap:
+                        a_wins += 1
+                    else:
+                        b_wins += 1
+                elif reason in {"mutual_gun_hit", "mutual_gun_solution"}:
+                    mutual += 1
+                elif reason == "timeout":
+                    timeouts += 1
+                break
+    a_total = max(int(a_options.sum()), 1)
+    b_total = max(int(b_options.sum()), 1)
+    return {
+        "episodes": episodes,
+        "candidate_a_direct_wins": a_wins,
+        "candidate_b_direct_wins": b_wins,
+        "candidate_a_win_rate": a_wins / max(episodes, 1),
+        "candidate_b_win_rate": b_wins / max(episodes, 1),
+        "mutual_rate": mutual / max(episodes, 1),
+        "timeout_rate": timeouts / max(episodes, 1),
+        "candidate_a_mean_return": a_reward / max(episodes, 1),
+        "candidate_b_mean_return": b_reward / max(episodes, 1),
+        "candidate_a_shot_hit_rate": a_hits / a_shots if a_shots else 0.0,
+        "candidate_b_shot_hit_rate": b_hits / b_shots if b_shots else 0.0,
+        "candidate_a_options": {
+            name: float(a_options[i] / a_total)
+            for i, name in enumerate(WVR_OPTION_NAMES)
+        },
+        "candidate_b_options": {
+            name: float(b_options[i] / b_total)
+            for i, name in enumerate(WVR_OPTION_NAMES)
+        },
+    }
+
+
 def _wvr_score(evaluation: dict[str, Any]) -> float:
     score = (
         evaluation["win_rate"]
         - 0.90 * evaluation["death_rate"]
-        - 0.25 * evaluation["timeout_rate"]
+        - 0.60 * evaluation["timeout_rate"]
         + 0.12 * evaluation["shot_hit_rate"]
+        + 0.10 * evaluation["gun_solution_step_rate"]
+        + 0.10 * evaluation.get("reacquisition_rate", 0.0)
         + 0.06 * evaluation["threat_break_response_rate"]
         + 0.04 * math.tanh(
             evaluation["mean_energy_advantage_m"] / 1000.0

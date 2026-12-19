@@ -450,6 +450,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     league_train.add_argument("--generations", type=int, default=2)
     league_train.add_argument("--candidates", type=int, default=2)
+    league_train.add_argument(
+        "--initial-king-checkpoint",
+        type=str,
+        default=None,
+        help="Existing model king; challengers learn by fighting it.",
+    )
     league_train.add_argument("--generation1-steps", type=int, default=24_576)
     league_train.add_argument("--iteration-steps", type=int, default=10_240)
     league_train.add_argument("--bc-steps", type=int, default=16_000)
@@ -482,6 +488,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         help="Evaluate the same policy on both sides instead of scripted red.",
     )
+
+    duel_match = subparsers.add_parser(
+        "bvr-duel-match",
+        help="Head-to-head model-vs-model BVR duel between two checkpoints.",
+    )
+    duel_match.add_argument("--checkpoint-a", type=str, required=True)
+    duel_match.add_argument("--checkpoint-b", type=str, required=True)
+    duel_match.add_argument("--episodes", type=int, default=64)
+    duel_match.add_argument("--seed", type=int, default=120_000)
+    duel_match.add_argument("--max-time", type=float, default=210.0)
+    duel_match.add_argument("--output", type=str, default=None)
 
     duel_replay = subparsers.add_parser(
         "bvr-duel-replay",
@@ -638,6 +655,115 @@ def build_parser() -> argparse.ArgumentParser:
         default="standard",
     )
     wvr_eval.add_argument("--output", type=str, default=None)
+
+    wvr_replay = subparsers.add_parser(
+        "wvr-tactics-replay",
+        help=(
+            "Render a sensor-only WVR tactical-option or MoE episode to an "
+            "MP4 replay."
+        ),
+    )
+    wvr_replay.add_argument("--checkpoint", type=str, required=True)
+    wvr_replay.add_argument("--seed", type=int, default=730_000)
+    wvr_replay.add_argument(
+        "--opponent-checkpoint",
+        type=str,
+        default=None,
+        help="Model opponent for blueprint replay; defaults to self-play.",
+    )
+    wvr_replay.add_argument(
+        "--self-play",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Fight the checkpoint against itself or --opponent-checkpoint; "
+            "--no-self-play keeps the legacy scripted-target replay."
+        ),
+    )
+    wvr_replay.add_argument(
+        "--start-kind",
+        choices=(
+            "standard",
+            "defensive",
+            "offensive",
+            "merge",
+            "low_energy",
+            "cross_angle",
+            "high_low",
+        ),
+        default="standard",
+    )
+    wvr_replay.add_argument("--max-time", type=float, default=90.0)
+    wvr_replay.add_argument("--fps", type=int, default=10)
+    wvr_replay.add_argument("--width", type=int, default=1280)
+    wvr_replay.add_argument("--height", type=int, default=720)
+    wvr_replay.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/videos/wvr_tactics.mp4",
+    )
+    wvr_replay.add_argument(
+        "--poster",
+        type=str,
+        default="artifacts/videos/wvr_tactics.png",
+    )
+    wvr_replay.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | Sensor-Only WVR Tactics",
+    )
+
+    wvr_match = subparsers.add_parser(
+        "wvr-tactics-match",
+        help="Head-to-head model-vs-model WVR duel between two checkpoints.",
+    )
+    wvr_match.add_argument("--checkpoint-a", type=str, required=True)
+    wvr_match.add_argument("--checkpoint-b", type=str, required=True)
+    wvr_match.add_argument("--episodes", type=int, default=64)
+    wvr_match.add_argument("--seed", type=int, default=950_000)
+    wvr_match.add_argument("--max-time", type=float, default=90.0)
+    wvr_match.add_argument(
+        "--start-kind",
+        choices=(
+            "standard",
+            "defensive",
+            "offensive",
+            "merge",
+            "low_energy",
+            "cross_angle",
+            "high_low",
+        ),
+        default="standard",
+    )
+    wvr_match.add_argument("--curriculum-mix", action="store_true")
+    wvr_match.add_argument("--output", type=str, default=None)
+
+    wvr_league = subparsers.add_parser(
+        "wvr-league-train",
+        help=(
+            "Iterated WVR king-of-the-hill: challengers fight the frozen king, "
+            "the match winner becomes king and keeps learning."
+        ),
+    )
+    wvr_league.add_argument("--initial-king-checkpoint", type=str, default=None)
+    wvr_league.add_argument("--generations", type=int, default=2)
+    wvr_league.add_argument("--candidates", type=int, default=2)
+    wvr_league.add_argument("--steps", type=int, default=16_384)
+    wvr_league.add_argument("--num-envs", type=int, default=8)
+    wvr_league.add_argument("--rollout-steps", type=int, default=64)
+    wvr_league.add_argument("--learning-rate", type=float, default=6e-5)
+    wvr_league.add_argument("--entropy-coef", type=float, default=0.003)
+    wvr_league.add_argument("--tournament-episodes", type=int, default=24)
+    wvr_league.add_argument("--final-eval-episodes", type=int, default=48)
+    wvr_league.add_argument("--eval-interval", type=int, default=8_192)
+    wvr_league.add_argument("--eval-episodes", type=int, default=8)
+    wvr_league.add_argument("--max-time", type=float, default=90.0)
+    wvr_league.add_argument("--seed", type=int, default=1201)
+    wvr_league.add_argument(
+        "--output",
+        type=str,
+        default="runs/wvr_selfplay_league",
+    )
 
     a2a_eval = subparsers.add_parser(
         "a2a-eval",
@@ -1263,9 +1389,42 @@ def main(argv: list[str] | None = None) -> int:
         summary = train_selfplay_league(
             config,
             args.output,
+            initial_king_checkpoint=args.initial_king_checkpoint,
             progress_callback=league_report,
         )
         print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.command == "bvr-duel-match":
+        from pathlib import Path
+
+        from .training.bvr_duel import (
+            evaluate_policy_match,
+            load_option_checkpoint,
+        )
+
+        policy_a, _metadata_a = load_option_checkpoint(args.checkpoint_a)
+        policy_b, _metadata_b = load_option_checkpoint(args.checkpoint_b)
+        report = evaluate_policy_match(
+            policy_a,
+            policy_b,
+            episodes=args.episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+        )
+        report = {
+            "checkpoint_a": args.checkpoint_a,
+            "checkpoint_b": args.checkpoint_b,
+            **report,
+        }
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report, indent=2))
         return 0
 
     if args.command == "bvr-duel-eval":
@@ -1461,6 +1620,129 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         print(json.dumps(report, indent=2))
+        return 0
+
+    if args.command == "wvr-tactics-replay":
+        from .replay.wvr_tactics import (
+            render_wvr_moe_replay,
+            render_wvr_versus_replay,
+        )
+
+        if args.self_play or args.opponent_checkpoint is not None:
+            result = render_wvr_versus_replay(
+                args.checkpoint,
+                args.output,
+                opponent_checkpoint=args.opponent_checkpoint,
+                seed=args.seed,
+                start_kind=(
+                    None if args.start_kind == "standard" else args.start_kind
+                ),
+                max_time_s=args.max_time,
+                poster_path=args.poster,
+                width=args.width,
+                height=args.height,
+                fps=args.fps,
+                title=args.title,
+            )
+        else:
+            result = render_wvr_moe_replay(
+                args.checkpoint,
+                args.output,
+                seed=args.seed,
+                poster_path=args.poster,
+                width=args.width,
+                height=args.height,
+                fps=args.fps,
+                title=args.title,
+            )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "wvr-tactics-match":
+        from pathlib import Path
+
+        from .training.wvr_tactics import (
+            evaluate_wvr_option_match,
+            load_wvr_moe_checkpoint,
+            load_wvr_tactics_checkpoint,
+        )
+
+        def load_option_policy(checkpoint: str):
+            try:
+                return load_wvr_tactics_checkpoint(checkpoint)[0]
+            except ValueError:
+                return load_wvr_moe_checkpoint(checkpoint)[0]
+
+        policy_a = load_option_policy(args.checkpoint_a)
+        policy_b = load_option_policy(args.checkpoint_b)
+        report = evaluate_wvr_option_match(
+            policy_a,
+            policy_b,
+            episodes=args.episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+            start_kind=(
+                None if args.start_kind == "standard" else args.start_kind
+            ),
+            curriculum_mix=args.curriculum_mix,
+        )
+        report = {
+            "checkpoint_a": args.checkpoint_a,
+            "checkpoint_b": args.checkpoint_b,
+            **report,
+        }
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if args.command == "wvr-league-train":
+        from .training.wvr_league import (
+            WvrLeagueConfig,
+            train_wvr_selfplay_league,
+        )
+
+        config = WvrLeagueConfig(
+            generations=args.generations,
+            candidates_per_generation=args.candidates,
+            iteration_steps=args.steps,
+            num_envs=args.num_envs,
+            rollout_steps=args.rollout_steps,
+            learning_rate=args.learning_rate,
+            entropy_coef=args.entropy_coef,
+            tournament_episodes=args.tournament_episodes,
+            final_eval_episodes=args.final_eval_episodes,
+            eval_interval=args.eval_interval,
+            eval_episodes=args.eval_episodes,
+            max_time_s=args.max_time,
+            seed=args.seed,
+        )
+
+        def wvr_league_report(row: dict) -> None:
+            if row.get("event") == "king_selected":
+                print(
+                    f"generation={row['generation']} "
+                    f"king={row['king']} checkpoint={row['checkpoint']}"
+                )
+            elif row.get("event") == "train_start":
+                print(
+                    f"generation={row['generation']} "
+                    f"training={row['candidate']} "
+                    f"init={row['init_checkpoint']}"
+                )
+
+        summary = train_wvr_selfplay_league(
+            config,
+            args.output,
+            initial_king_checkpoint=args.initial_king_checkpoint,
+            progress_callback=wvr_league_report,
+        )
+        print(json.dumps(summary, indent=2))
         return 0
 
     if args.command == "a2a-eval":

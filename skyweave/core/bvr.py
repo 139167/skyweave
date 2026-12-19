@@ -113,7 +113,7 @@ BVR_PRIVILEGED_OBSERVATION_NAMES: tuple[str, ...] = (
 _SENSOR_OBSERVATION_REPLACEMENTS = {
     "active_incoming_missile_count_norm": "rwr_signal_strength_norm",
     "nearest_incoming_range_norm": "rwr_emitter_bearing_norm",
-    "incoming_closure_norm": "rwr_contact_age_norm",
+    "nearest_incoming_closure_norm": "rwr_contact_age_norm",
     "incoming_bearing_error_norm": "rwr_launch_age_norm",
     "incoming_sarh_illumination": "rwr_launch_signal_strength_norm",
     "incoming_datalink_locked": "radar_track_age_norm",

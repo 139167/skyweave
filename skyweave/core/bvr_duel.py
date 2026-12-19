@@ -66,6 +66,7 @@ DUEL_FEATURE_NAMES: tuple[str, ...] = (
     "duel_energy_norm",
     "duel_own_outgoing",
     "duel_own_supported",
+    "duel_own_missile_age_norm",
     "duel_rwr_launch_warning",
     "duel_rwr_strength",
     "duel_rwr_bearing_norm",
@@ -99,15 +100,18 @@ class OptionDuelRewardConfig:
     kill_bonus: float = 300.0
     death_penalty: float = -250.0
     mutual_penalty: float = -120.0
-    timeout_penalty: float = -120.0
+    timeout_penalty: float = -250.0
     merge_penalty: float = -60.0
     missile_defeated_bonus: float = 18.0
     wasted_missile_penalty: float = -8.0
     illumination_break_penalty: float = -12.0
+    unavoidable_illumination_break_penalty: float = -2.0
+    support_step_bonus: float = 0.10
+    support_reward_max_steps: int = 40
     invalid_launch_penalty: float = -2.0
     launch_quality_scale: float = 12.0
     launch_cost: float = -2.0
-    option_switch_penalty: float = -0.12
+    option_switch_penalty: float = -0.50
     effective_chaff_bonus: float = 0.0
     chaff_cost: float = -0.15
     wasted_chaff_penalty: float = -1.0
@@ -208,6 +212,11 @@ class BVRDuelEnv(gym.Env):
         self._previous_potential = 0.0
         self._done = False
         self.reward_terms: dict[str, float] = {}
+        self._support_steps: dict[str, int] = {}
+        self._chaff_used_age: dict[int, float | None] = {
+            0: None,
+            1: None,
+        }
 
     def reset(
         self,
@@ -261,6 +270,8 @@ class BVRDuelEnv(gym.Env):
         self._done = False
         self._previous_potential = self._potential()
         self.reward_terms = {}
+        self._support_steps = {}
+        self._chaff_used_age = {0: None, 1: None}
         return self._observation(), {
             "observation_names": DUEL_OBSERVATION_NAMES,
             "option_names": OPTION_NAMES,
@@ -340,6 +351,26 @@ class BVRDuelEnv(gym.Env):
             self.env.missile_guidance_flags(m.missile_id).guided
             for m in self.env.incoming_missiles_for(self.learner_index)
         )
+        learner_rwr = self.env.sensor_model.rwr[self.learner_index]
+        own_supported_ages = [
+            float(missile.age_s)
+            for missile in self.env.outgoing_missiles_for(self.learner_index)
+            if self.env.missile_guidance_flags(missile.missile_id).guided
+        ]
+        own_supported_age = (
+            max(own_supported_ages) if own_supported_ages else -1.0
+        )
+        incoming_age = (
+            float(learner_rwr.launch_age_s)
+            if math.isfinite(learner_rwr.launch_age_s)
+            else 0.0
+        )
+        incoming_urgent_at_start = bool(
+            learner_rwr.launch_warning
+            and math.isfinite(learner_rwr.launch_age_s)
+            and incoming_age >= 1.0
+            and own_supported_age < incoming_age + 1.0
+        )
         learner_action, dlz_quality = self._option_to_action(
             self.learner_index,
             option,
@@ -405,6 +436,7 @@ class BVRDuelEnv(gym.Env):
             previous_option=previous_option,
             dlz_quality=dlz_quality,
             incoming_guided_at_start=incoming_guided_at_start,
+            incoming_urgent_at_start=incoming_urgent_at_start,
         )
         self.reward_terms = reward_terms
         reward = float(sum(reward_terms.values()))
@@ -471,6 +503,7 @@ class BVRDuelEnv(gym.Env):
         ]
         own_supported = bool(supported_missiles)
         crank_options = {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}
+        beam_options = {OPTION_BEAM_LEFT, OPTION_BEAM_RIGHT}
         notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
         own_age = (
             max(float(missile.age_s) for missile in supported_missiles)
@@ -505,13 +538,13 @@ class BVRDuelEnv(gym.Env):
                 if wrap_angle(target_bearing - own.yaw_rad) >= 0.0
                 else OPTION_CRANK_LEFT
             )
-        if requested_option in notch_options:
+        if requested_option in beam_options | notch_options:
             return requested_option
         threat_bearing = rwr.launch_bearing_rad
         return (
-            OPTION_NOTCH_RIGHT
+            OPTION_BEAM_RIGHT
             if wrap_angle(threat_bearing - own.yaw_rad) >= 0.0
-            else OPTION_NOTCH_LEFT
+            else OPTION_BEAM_LEFT
         )
 
     # ------------------------------------------------------------------
@@ -571,6 +604,29 @@ class BVRDuelEnv(gym.Env):
             return rwr.bearing_rad, 0.0, False
         return own.yaw_rad, own.pitch_rad, False
 
+    def _chaff_release_ready(self, index: int) -> bool:
+        rwr = self.env.sensor_model.rwr[index]
+        own = self.env.agents[index]
+        launch_age = rwr.launch_age_s
+        if not rwr.launch_warning:
+            self._chaff_used_age[index] = None
+            return False
+        if not (
+            math.isfinite(launch_age)
+            and 0.5 <= launch_age <= 15.0
+            and rwr.launch_strength >= 0.60
+        ):
+            return False
+        if (
+            own.flares <= 0
+            or self.env.countermeasure_cooldown_s[index] > 0.0
+        ):
+            return False
+        used_age = self._chaff_used_age[index]
+        if used_age is not None and launch_age >= used_age:
+            return False
+        return True
+
     def _option_to_action(
         self,
         index: int,
@@ -604,11 +660,11 @@ class BVRDuelEnv(gym.Env):
             speed = 295.0
         elif option in {OPTION_BEAM_LEFT, OPTION_BEAM_RIGHT}:
             heading = wrap_angle(threat_bearing + side_sign * math.pi / 2.0)
-            fpa = min(target_fpa, -0.06) if own.altitude_m > 2500.0 else 0.0
-            speed = 320.0
+            fpa = 0.0
+            speed = clamp(own.speed_mps, 250.0, 330.0)
         elif option in {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}:
             heading = wrap_angle(threat_bearing + side_sign * math.pi / 2.0)
-            fpa = 0.0
+            fpa = -0.10 if own.altitude_m > 2500.0 else 0.0
             speed = 325.0
         elif option == OPTION_DRAG:
             heading = wrap_angle(threat_bearing + math.pi)
@@ -622,22 +678,15 @@ class BVRDuelEnv(gym.Env):
             option == OPTION_LAUNCH_INTERCEPT
             and env.launch_ready_for(index)
             and own.missiles > 0
-            and dlz_quality >= 0.55
+            and dlz_quality >= self.launch_dlz_threshold
         )
-        chaff_capable = option in {
-            OPTION_CRANK_LEFT,
-            OPTION_CRANK_RIGHT,
-            OPTION_NOTCH_LEFT,
-            OPTION_NOTCH_RIGHT,
-            OPTION_DRAG,
-        }
+        chaff_ready = self._chaff_release_ready(index)
         deploy = bool(
-            chaff_capable
-            and rwr.launch_warning
-            and own.flares > 0
-            and env.countermeasure_cooldown_s[index] <= 0.0
-            and rwr.launch_strength >= 0.85
+            option in {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
+            and chaff_ready
         )
+        if deploy:
+            self._chaff_used_age[index] = rwr.launch_age_s
         weapon = 1.0 if deploy else (-1.0 if launch else 0.0)
         action = env.flight_target_to_action(
             index,
@@ -762,6 +811,7 @@ class BVRDuelEnv(gym.Env):
         previous_option: int,
         dlz_quality: float,
         incoming_guided_at_start: bool,
+        incoming_urgent_at_start: bool,
     ) -> dict[str, float]:
         cfg = self.reward_config
         terms: dict[str, float] = {
@@ -774,6 +824,7 @@ class BVRDuelEnv(gym.Env):
             "missile_defeated": 0.0,
             "wasted_missile": 0.0,
             "illumination_break": 0.0,
+            "support_time": 0.0,
             "decoy": 0.0,
             "chaff": 0.0,
             "option_switch": 0.0,
@@ -788,6 +839,19 @@ class BVRDuelEnv(gym.Env):
             terms["option_switch"] = cfg.option_switch_penalty
         own_index = self.learner_index
         opponent_index = self.opponent_index
+        if not self._done:
+            for missile in self.env.outgoing_missiles_for(own_index):
+                if not self.env.missile_guidance_flags(
+                    missile.missile_id
+                ).guided:
+                    continue
+                if not self.env.radar_lock[own_index]:
+                    continue
+                count = int(self._support_steps.get(missile.missile_id, 0))
+                if count < cfg.support_reward_max_steps:
+                    self._support_steps[missile.missile_id] = count + 1
+                    terms["support_time"] = cfg.support_step_bonus
+                    break
         for event in info.get("missile_events", []):
             event_type = event.get("type")
             actor = event.get("actor")
@@ -811,7 +875,11 @@ class BVRDuelEnv(gym.Env):
                 elif actor == own_index:
                     terms["wasted_missile"] = cfg.wasted_missile_penalty
             elif event_type == "guidance_lost" and actor == own_index:
-                terms["illumination_break"] = cfg.illumination_break_penalty
+                terms["illumination_break"] = (
+                    cfg.unavoidable_illumination_break_penalty
+                    if incoming_urgent_at_start
+                    else cfg.illumination_break_penalty
+                )
             elif event_type == "decoyed":
                 if target == own_index:
                     terms["decoy"] = cfg.decoyed_enemy_missile_bonus
@@ -822,10 +890,10 @@ class BVRDuelEnv(gym.Env):
                 and actor == own_index
                 and event.get("accepted")
             ):
-                terms["chaff"] = (
+                terms["chaff"] = cfg.chaff_cost + (
                     cfg.effective_chaff_bonus
                     if incoming_guided_at_start
-                    else cfg.chaff_cost
+                    else 0.0
                 )
         reason = self.env.termination_reason
         if self._done:
@@ -882,6 +950,11 @@ class BVRDuelEnv(gym.Env):
         # guidance is deliberately absent: the pilot only has RWR warning and
         # launch-memory age, never the seeker/datalink flag.
         own_supported = bool(own_outgoing and env.radar_lock[own_index])
+        own_missile_age_norm = (
+            max(0.0, min(1.0, float(max(m.age_s for m in own_outgoing)) / 75.0))
+            if own_outgoing
+            else 1.0
+        )
         dlz = self._dlz_quality(own_index)
         if metrics is not None:
             est_range = clamp(float(metrics["range_km"]) / 120.0, 0.0, 1.0)
@@ -915,6 +988,7 @@ class BVRDuelEnv(gym.Env):
                 energy,
                 float(bool(own_outgoing)),
                 float(own_supported),
+                own_missile_age_norm,
                 float(rwr.launch_warning),
                 float(rwr.signal_strength if rwr.emitter_warning else 0.0),
                 rwr_bearing,
@@ -990,6 +1064,7 @@ def ace_option_for_observation(
         and launch_age + 1e-9 >= launch_reaction_delay_s
     )
     previous = int(env.previous_option)
+    beam_options = {OPTION_BEAM_LEFT, OPTION_BEAM_RIGHT}
     notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
     crank_options = {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}
 
@@ -1029,17 +1104,23 @@ def ace_option_for_observation(
         )
 
     if defense_active:
-        if previous in notch_options:
-            return previous
         threat_bearing = (
             rwr.launch_bearing_rad
             if rwr.launch_warning
             else (rwr.bearing_rad if rwr.emitter_warning else own.yaw_rad)
         )
+        if env._chaff_release_ready(own_index):
+            return (
+                OPTION_NOTCH_RIGHT
+                if right_of_nose(threat_bearing)
+                else OPTION_NOTCH_LEFT
+            )
+        if previous in beam_options:
+            return previous
         return (
-            OPTION_NOTCH_RIGHT
+            OPTION_BEAM_RIGHT
             if right_of_nose(threat_bearing)
-            else OPTION_NOTCH_LEFT
+            else OPTION_BEAM_LEFT
         )
 
     if own_outgoing and own_supported:

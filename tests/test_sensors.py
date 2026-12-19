@@ -318,6 +318,7 @@ def test_reactive_rule_pilot_does_not_reply_to_unseen_target() -> None:
         np.random.default_rng(0),
     )
     assert target.heading_rad == red.heading_rad
+    observation = env._sensor_observation()
     assert np.allclose(observation[24:29], 0.0)
     assert observation[29] == 1.0
 

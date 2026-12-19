@@ -45,7 +45,7 @@ def test_interactive_viewer_contains_three_views_and_aircraft_selector(
         "NO GROUND-TRUTH",
     ):
         assert marker in html
-    match = re.search(r"const DATA = (\{.*?\});\nconst W =", html, re.S)
+    match = re.search(r"const DATA = (\{.*?\});\n", html, re.S)
     assert match is not None
     payload = json.loads(match.group(1))
     assert payload["initialView"] == "sensor"

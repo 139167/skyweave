@@ -23,7 +23,13 @@ from torch.distributions import Categorical
 from ..core.bvr_duel import (
     DUEL_OBSERVATION_NAMES,
     N_OPTIONS,
+    OPTION_BEAM_LEFT,
+    OPTION_BEAM_RIGHT,
+    OPTION_CRANK_LEFT,
+    OPTION_CRANK_RIGHT,
     OPTION_NAMES,
+    OPTION_NOTCH_LEFT,
+    OPTION_NOTCH_RIGHT,
     OPTION_PRESS_DRY,
     OPPONENT_PROFILES,
     BVRDuelEnv,
@@ -200,7 +206,8 @@ def save_option_checkpoint(
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-option-policy-v1",
+            "format": "skyweave-option-policy-v2",
+            "schema_version": 2,
             "observation_dim": policy.observation_dim,
             "n_options": policy.n_options,
             "hidden_sizes": list(policy.hidden_sizes),
@@ -224,7 +231,8 @@ def save_option_ensemble_checkpoint(
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-option-ensemble-v1",
+            "format": "skyweave-option-ensemble-v2",
+            "schema_version": 2,
             "observation_dim": experts[0].observation_dim,
             "n_options": experts[0].n_options,
             "hidden_sizes": list(experts[0].hidden_sizes),
@@ -248,7 +256,11 @@ def load_option_checkpoint(
     map_location: str = "cpu",
 ) -> tuple[OptionActorCritic | OptionEnsemblePolicy, dict[str, Any]]:
     payload = torch.load(path, map_location=map_location, weights_only=True)
-    if payload.get("format") == "skyweave-option-ensemble-v1":
+    if payload.get("format") == "skyweave-option-ensemble-v2":
+        if tuple(payload.get("observation_names", ())) != DUEL_OBSERVATION_NAMES:
+            raise ValueError("BVR option observation schema mismatch.")
+        if tuple(payload.get("option_names", ())) != OPTION_NAMES:
+            raise ValueError("BVR option schema mismatch.")
         dimensions = (
             int(payload["observation_dim"]),
             int(payload["n_options"]),
@@ -270,8 +282,12 @@ def load_option_checkpoint(
             gate_name=str(payload.get("gate_name", "static_logit_average")),
         )
         return ensemble, dict(payload.get("metadata", {}))
-    if payload.get("format") != "skyweave-option-policy-v1":
+    if payload.get("format") != "skyweave-option-policy-v2":
         raise ValueError("Unsupported option policy checkpoint format.")
+    if tuple(payload.get("observation_names", ())) != DUEL_OBSERVATION_NAMES:
+        raise ValueError("BVR option observation schema mismatch.")
+    if tuple(payload.get("option_names", ())) != OPTION_NAMES:
+        raise ValueError("BVR option schema mismatch.")
     policy = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),
@@ -386,6 +402,11 @@ def _new_tally() -> dict[str, float]:
         "own_missile_guided_steps": 0,
         "incoming_guided_steps": 0,
         "steps_with_radar_lock": 0,
+        "under_fire_steps": 0,
+        "notch_under_fire_steps": 0,
+        "beam_under_fire_steps": 0,
+        "crank_under_fire_steps": 0,
+        "launch_dlz_sum": 0.0,
     }
 
 
@@ -418,6 +439,14 @@ def _update_tally(
         for missile in base.incoming_missiles_for(0)
     ):
         tally["incoming_guided_steps"] += 1
+    if base.sensor_model.rwr[0].launch_warning:
+        tally["under_fire_steps"] += 1
+        if selected_option in {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}:
+            tally["notch_under_fire_steps"] += 1
+        elif selected_option in {OPTION_BEAM_LEFT, OPTION_BEAM_RIGHT}:
+            tally["beam_under_fire_steps"] += 1
+        elif selected_option in {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}:
+            tally["crank_under_fire_steps"] += 1
 
     base_info = info.get("bvr_step_info", {})
     for event in base_info.get("missile_events", []):
@@ -427,6 +456,9 @@ def _update_tally(
             if actor == 0:
                 if event.get("accepted"):
                     tally["launches"] += 1
+                    tally["launch_dlz_sum"] += float(
+                        info.get("dlz_quality", 0.0)
+                    )
                 else:
                     tally["invalid_launch"] += 1
             elif actor == 1 and event.get("accepted"):
@@ -566,6 +598,21 @@ def aggregate_duel_outcomes(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
     own_guided = sum(
         float(item["own_missile_guided_steps"]) for item in outcomes
     )
+    under_fire = sum(float(item["under_fire_steps"]) for item in outcomes)
+    notch_under_fire = sum(
+        float(item["notch_under_fire_steps"]) for item in outcomes
+    )
+    beam_under_fire = sum(
+        float(item["beam_under_fire_steps"]) for item in outcomes
+    )
+    crank_under_fire = sum(
+        float(item["crank_under_fire_steps"]) for item in outcomes
+    )
+    chaff_total = sum(float(item["chaff"]) for item in outcomes)
+    launch_dlz_sum = sum(
+        float(item["launch_dlz_sum"]) for item in outcomes
+    )
+    support_ratio = own_guided / own_alive if own_alive else 0.0
     return {
         "episodes": episodes,
         "direct_win_rate": mean("direct_win"),
@@ -588,9 +635,22 @@ def aggregate_duel_outcomes(outcomes: list[dict[str, Any]]) -> dict[str, Any]:
         "red_shot_pk": red_hits / red_launches if red_launches else 0.0,
         "chaff_per_episode": mean("chaff"),
         "invalid_launches_per_episode": mean("invalid_launch"),
-        "illumination_support_ratio": own_guided / own_alive
-        if own_alive
-        else 0.0,
+        "illumination_support_ratio": support_ratio,
+        "supported_missile_flight_share": support_ratio,
+        "chaff_per_launch": chaff_total / launches if launches else 0.0,
+        "under_fire_steps_per_episode": under_fire / episodes,
+        "notch_share_under_fire": (
+            notch_under_fire / under_fire if under_fire else 0.0
+        ),
+        "beam_share_under_fire": (
+            beam_under_fire / under_fire if under_fire else 0.0
+        ),
+        "crank_share_under_fire": (
+            crank_under_fire / under_fire if under_fire else 0.0
+        ),
+        "mean_launch_dlz_quality": (
+            launch_dlz_sum / launches if launches else 0.0
+        ),
         "radar_lock_fraction": mean("steps_with_radar_lock")
         / max(mean("length"), 1.0),
         "option_switches_per_100_steps": 100.0
@@ -964,6 +1024,7 @@ def evaluate_policy_match(
     candidate_a_wins = 0
     candidate_b_wins = 0
     timeouts = 0
+    mutual = 0
     merges = 0
     both_launched = 0
     a_launches = 0
@@ -1020,8 +1081,14 @@ def evaluate_policy_match(
                 break
         outcome = _finalize_selfplay_outcome(env, tally)
         reason = outcome["termination_reason"]
-        direct_blue = reason == "blue_win"
-        direct_red = reason == "blue_shot_down"
+        direct_blue = reason in {
+            "blue_win",
+            "blue_win_red_altitude_loss",
+        }
+        direct_red = reason in {
+            "blue_shot_down",
+            "blue_altitude_loss",
+        }
         if direct_blue:
             if swap_sides:
                 candidate_b_wins += 1
@@ -1034,6 +1101,8 @@ def evaluate_policy_match(
                 candidate_b_wins += 1
         if reason == "timeout":
             timeouts += 1
+        if reason in {"mutual_kill", "mutual_altitude_loss"}:
+            mutual += 1
         if reason == "wvr_transition":
             merges += 1
         both_launched += int(outcome["both_launched"])
@@ -1055,6 +1124,7 @@ def evaluate_policy_match(
         "candidate_a_win_rate": candidate_a_wins / max(episodes, 1),
         "candidate_b_win_rate": candidate_b_wins / max(episodes, 1),
         "timeout_rate": timeouts / max(episodes, 1),
+        "mutual_rate": mutual / max(episodes, 1),
         "merge_rate": merges / max(episodes, 1),
         "both_launched_rate": both_launched / max(episodes, 1),
         "candidate_a_launches": a_launches,
@@ -1283,9 +1353,12 @@ def _checkpoint_score(evaluation: dict[str, Any]) -> float:
         evaluation["direct_win_rate"]
         - 1.25 * evaluation["death_rate"]
         - 0.50 * evaluation["merge_rate"]
-        - 0.35 * evaluation["timeout_rate"]
+        - 0.80 * evaluation["timeout_rate"]
         + 0.08 * evaluation["survival_rate"]
         - 0.10 * evaluation["wasted_missiles_per_episode"]
+        + 0.06 * evaluation.get("illumination_support_ratio", 0.0)
+        - 0.02
+        * min(float(evaluation.get("chaff_per_launch", 0.0)), 5.0)
         + 0.02 * evaluation["mean_return"] / 100.0
     )
 
@@ -1618,8 +1691,8 @@ def train_selfplay_option_policy(
     both sides. A frozen post-BC snapshot is mixed in as a league opponent to
     reduce simultaneous-policy cycling.
     """
-    if not 0.0 <= frozen_opponent_fraction < 1.0:
-        raise ValueError("frozen_opponent_fraction must lie in [0, 1).")
+    if not 0.0 <= frozen_opponent_fraction <= 1.0:
+        raise ValueError("frozen_opponent_fraction must lie in [0, 1].")
     set_seed(config.seed)
     device = torch.device("cpu")
     output_path = Path(output_dir)
@@ -1656,15 +1729,22 @@ def train_selfplay_option_policy(
                 "observation/action dimensions."
             )
         policy.load_state_dict(source.state_dict())
-        agreement_obs, agreement_actions = _collect_bc_dataset(
-            steps=min(2048, max(config.bc_steps, 2048)),
-            seed=config.seed + 50_000,
-            max_time_s=config.max_time_s,
-            randomize=config.randomize,
-            learner_index=0,
-        )
-        observations = agreement_obs
-        actions = agreement_actions
+        if config.behavior_coef > 0.0:
+            agreement_obs, agreement_actions = _collect_bc_dataset(
+                steps=min(2048, max(config.bc_steps, 2048)),
+                seed=config.seed + 50_000,
+                max_time_s=config.max_time_s,
+                randomize=config.randomize,
+                learner_index=0,
+            )
+            observations = agreement_obs
+            actions = agreement_actions
+        else:
+            observations = np.zeros(
+                (0, policy.observation_dim),
+                dtype=np.float32,
+            )
+            actions = np.zeros((0,), dtype=np.int64)
         bc_loss = 0.0
     else:
         half_bc = max(1, config.bc_steps // 2)
@@ -1694,12 +1774,22 @@ def train_selfplay_option_policy(
             label_smoothing=config.bc_label_smoothing,
             device=device,
         )
-    with torch.no_grad():
-        sample = torch.as_tensor(observations[: min(4096, len(observations))])
-        predicted = policy.logits(sample).argmax(dim=-1)
-        teacher_accuracy = float(
-            (predicted == torch.as_tensor(actions[: len(predicted)])).float().mean()
-        )
+    if len(observations) > 0:
+        with torch.no_grad():
+            sample = torch.as_tensor(
+                observations[: min(4096, len(observations))]
+            )
+            predicted = policy.logits(sample).argmax(dim=-1)
+            teacher_accuracy = float(
+                (
+                    predicted
+                    == torch.as_tensor(actions[: len(predicted)])
+                )
+                .float()
+                .mean()
+            )
+    else:
+        teacher_accuracy = 0.0
     eval_episodes = max(8, config.eval_episodes_per_profile * 2)
     bc_eval = evaluate_selfplay_policy(
         policy,
@@ -1801,8 +1891,9 @@ def train_selfplay_option_policy(
 
         for step in range(config.rollout_steps):
             obs_buf[step] = observations_now
-            for index, env in enumerate(envs):
-                teacher_buf[step, index] = ace_option_for_observation(env)
+            if config.behavior_coef > 0.0:
+                for index, env in enumerate(envs):
+                    teacher_buf[step, index] = ace_option_for_observation(env)
             opponent_observations = np.zeros_like(observations_now)
             for index, env in enumerate(envs):
                 opponent_observations[index] = env._observation_for(
@@ -1823,9 +1914,15 @@ def train_selfplay_option_policy(
                 current_actions = policy.act(opponent_tensor)[0]
             actions_np = action_t.numpy()
             opponent_actions_np = current_actions.numpy()
-            for index in range(num_envs):
-                if index % 4 == 0 and frozen_opponent_fraction > 0.0:
-                    opponent_actions_np[index] = frozen_actions[index].item()
+            frozen_env_count = int(
+                round(frozen_opponent_fraction * num_envs)
+            )
+            if frozen_env_count > 0:
+                for index in range(num_envs):
+                    if ((index + step) % num_envs) < frozen_env_count:
+                        opponent_actions_np[index] = frozen_actions[
+                            index
+                        ].item()
             action_buf[step] = actions_np
             log_buf[step] = log_t.numpy()
             value_buf[step] = value_t.numpy()
@@ -1886,8 +1983,10 @@ def train_selfplay_option_policy(
             "iteration": iteration + 1,
             "env_steps": completed_steps,
             "mean_rollout_reward": float(np.mean(reward_buf)),
-            "teacher_action_fraction": float(
-                np.mean(action_buf == teacher_buf)
+            "teacher_action_fraction": (
+                float(np.mean(action_buf == teacher_buf))
+                if config.behavior_coef > 0.0
+                else 0.0
             ),
             "both_sides_sampled": True,
             **update_stats,
@@ -2067,6 +2166,7 @@ def train_selfplay_league(
     config: LeagueConfig,
     output_dir: str | Path,
     *,
+    initial_king_checkpoint: str | Path | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Iterated king-of-the-hill: duel, select king, fine-tune challengers."""
@@ -2076,23 +2176,35 @@ def train_selfplay_league(
     candidate_paths: dict[str, Path] = {}
     king_name: str | None = None
     king_path: Path | None = None
+    original_king_path: Path | None = None
+    if initial_king_checkpoint is not None:
+        source_path = Path(initial_king_checkpoint)
+        load_option_checkpoint(source_path)
+        king_name = "initial_king"
+        king_path = source_path
+        original_king_path = source_path
 
     for generation in range(1, config.generations + 1):
         new_names: list[str] = []
         for candidate_index in range(config.candidates_per_generation):
             name = f"g{generation}_c{candidate_index}"
             candidate_dir = output_path / name
-            is_first_generation = generation == 1
+            is_scratch_generation = (
+                generation == 1 and initial_king_checkpoint is None
+            )
+            init_checkpoint = (
+                None if is_scratch_generation else king_path
+            )
             train_config = DuelPPOConfig(
                 total_steps=(
                     config.generation1_steps
-                    if is_first_generation
+                    if is_scratch_generation
                     else config.iteration_steps
                 ),
                 num_envs=config.num_envs,
                 rollout_steps=config.rollout_steps,
-                bc_steps=config.bc_steps if is_first_generation else 0,
-                bc_epochs=config.bc_epochs if is_first_generation else 1,
+                bc_steps=config.bc_steps if is_scratch_generation else 0,
+                bc_epochs=config.bc_epochs if is_scratch_generation else 1,
                 eval_interval=config.eval_interval,
                 eval_episodes_per_profile=config.inner_eval_episodes,
                 max_time_s=config.max_time_s,
@@ -2100,9 +2212,9 @@ def train_selfplay_league(
                 + generation * 1_000
                 + candidate_index * 137,
                 learning_rate=(
-                    1.2e-4 if is_first_generation else 6e-5
+                    1.2e-4 if is_scratch_generation else 6e-5
                 ),
-                behavior_coef=0.25 if is_first_generation else 0.45,
+                behavior_coef=0.0,
             )
             if progress_callback is not None:
                 progress_callback(
@@ -2111,15 +2223,18 @@ def train_selfplay_league(
                         "generation": generation,
                         "candidate": name,
                         "init_checkpoint": (
-                            None if is_first_generation else str(king_path)
+                            None
+                            if init_checkpoint is None
+                            else str(init_checkpoint)
                         ),
                     }
                 )
             result = train_selfplay_option_policy(
                 train_config,
                 candidate_dir,
-                init_checkpoint=(
-                    None if is_first_generation else king_path
+                init_checkpoint=init_checkpoint,
+                frozen_opponent_fraction=(
+                    1.0 if init_checkpoint is not None else 0.25
                 ),
                 progress_callback=None,
             )
@@ -2172,24 +2287,49 @@ def train_selfplay_league(
         seed=config.seed + 900_000,
         max_time_s=config.max_time_s,
     )
+    vs_initial_king: dict[str, Any] | None = None
+    if (
+        original_king_path is not None
+        and original_king_path != king_path
+    ):
+        initial_policy, _ = load_option_checkpoint(original_king_path)
+        vs_initial_king = evaluate_policy_match(
+            champion_policy,
+            initial_policy,
+            episodes=config.final_eval_episodes,
+            seed=config.seed + 950_000,
+            max_time_s=config.max_time_s,
+        )
     champion_copy = output_path / "king.pt"
     save_option_checkpoint(
         champion_copy,
         champion_policy,
         {
             "stage": "league_king",
-            "training_mode": "two_candidate_iterated_selfplay_league",
+            "training_mode": "model_vs_model_king_league",
             "source_checkpoint": str(king_path),
+            "initial_king_checkpoint": (
+                str(original_king_path)
+                if original_king_path is not None
+                else None
+            ),
             "league_config": asdict(config),
             "evaluation": final_eval,
+            "vs_initial_king": vs_initial_king,
         },
     )
     summary = {
         "config": asdict(config),
+        "initial_king_checkpoint": (
+            str(original_king_path)
+            if original_king_path is not None
+            else None
+        ),
         "generations": generations,
         "king": king_name,
         "king_checkpoint": str(champion_copy),
         "final_eval": final_eval,
+        "vs_initial_king": vs_initial_king,
     }
     (output_path / "summary.json").write_text(
         json.dumps(summary, indent=2),

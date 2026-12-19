@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import asdict
 from typing import Any
 
 import numpy as np
@@ -12,6 +13,9 @@ from .simulation import SCENARIOS
 from .state import AircraftState
 from .wvr_tactics import (
     OPTION_LEAD,
+    OPTION_PURE,
+    OPTION_SEARCH,
+    WVR_OPTION_NAMES,
     WvrTacticRewardConfig,
     WvrTacticsEnv,
 )
@@ -30,6 +34,7 @@ class WvrVersusEnv:
         start_kind: str | None = None,
     ) -> None:
         self.seed = int(seed)
+        self.max_time_s = float(max_time_s)
         self.observation_mode = observation_mode
         valid_kinds = {
             None,
@@ -73,11 +78,8 @@ class WvrVersusEnv:
     def _make_tactic_adapter(base: AirCombatEnv) -> WvrTacticsEnv:
         adapter = object.__new__(WvrTacticsEnv)
         adapter.base = base
-        adapter.previous_option = OPTION_LEAD
-        adapter.last_seen_bearing_rad = None
         adapter.reward_config = WvrTacticRewardConfig()
-        adapter._done = False
-        adapter._previous_phi = 0.0
+        WvrTacticsEnv._init_tactical_state(adapter)
         return adapter
 
     def _swap(self) -> None:
@@ -91,7 +93,16 @@ class WvrVersusEnv:
             self.seed = int(seed)
             self._curriculum_rng = np.random.default_rng(self.seed + 1701)
         self.blue.reset(seed=self.seed)
+        if self.blue.scenario.max_time_s != self.max_time_s:
+            from dataclasses import replace
+
+            self.blue.scenario = replace(
+                self.blue.scenario,
+                max_time_s=self.max_time_s,
+            )
+            self.blue.world.scenario = self.blue.scenario
         self.world = self.blue.world
+        self.red.scenario = self.blue.scenario
         self.red.world = self.world
         selected_kind = self.start_kind
         if selected_kind is None and self.curriculum_mix:
@@ -114,12 +125,39 @@ class WvrVersusEnv:
         self._swap()
         self.red._reset_visual_sensor(self.seed ^ 0x71A5)
         self._swap()
+        self.blue._update_visual_sensor()
         self.done = False
         self.termination_reason = None
         self.time_s = 0.0
         self.wt_blue = self._make_tactic_adapter(self.blue)
         self.wt_red = self._make_tactic_adapter(self.red)
+        self._prime_tactical_adapters()
         return {"time_s": 0.0}
+
+    def _side_call(self, side: int, fn: Any) -> Any:
+        if side == 0:
+            return fn(self.wt_blue)
+        self._swap()
+        try:
+            return fn(self.wt_red)
+        finally:
+            self._swap()
+
+    def _prime_tactical_adapters(self) -> None:
+        for side in (0, 1):
+            def prime(adapter: WvrTacticsEnv) -> None:
+                adapter._init_tactical_state()
+                adapter._observation()
+                if not adapter.contact:
+                    adapter.previous_option = OPTION_SEARCH
+                elif not adapter.engagement_active:
+                    adapter.previous_option = OPTION_PURE
+                else:
+                    adapter.previous_option = OPTION_LEAD
+                adapter.option_hold_steps = 0
+                adapter._previous_phi = float(adapter._potential())
+
+            self._side_call(side, prime)
 
     def _apply_start_kind(self, kind: str) -> None:
         own = self.world.own.copy()
@@ -133,7 +171,7 @@ class WvrVersusEnv:
             own_yaw, target_yaw = 0.0, math.pi
         elif kind == "defensive":
             own_pos = np.array([0.0, 0.0, -altitude])
-            target_pos = np.array([-1300.0, 0.0, -altitude])
+            target_pos = np.array([-3000.0, 0.0, -altitude])
             own_vel = np.array([235.0, 0.0, 0.0])
             target_vel = np.array([260.0, 0.0, 0.0])
             own_yaw, target_yaw = 0.0, 0.0
@@ -308,6 +346,231 @@ class WvrVersusEnv:
         return (
             self.base_observation(0),
             self.base_observation(1),
+            self.done,
+            info,
+        )
+
+    def tactic_step(
+        self,
+        blue_option: int,
+        red_option: int,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        float,
+        float,
+        bool,
+        dict[str, Any],
+    ]:
+        """Advance both sensor-only tactical option policies symmetrically."""
+        blue_requested = int(blue_option)
+        red_requested = int(red_option)
+        blue_opt = int(
+            self._side_call(
+                0,
+                lambda adapter: adapter._canonical_option(blue_requested),
+            )
+        )
+        red_opt = int(
+            self._side_call(
+                1,
+                lambda adapter: adapter._canonical_option(red_requested),
+            )
+        )
+        blue_action = np.clip(
+            self._side_call(
+                0,
+                lambda adapter: adapter._option_to_action(blue_opt),
+            ),
+            -1.0,
+            1.0,
+        ).astype(np.float32)
+        red_action = np.clip(
+            self._side_call(
+                1,
+                lambda adapter: adapter._option_to_action(red_opt),
+            ),
+            -1.0,
+            1.0,
+        ).astype(np.float32)
+        blue_prev_option = int(self.wt_blue.previous_option)
+        red_prev_option = int(self.wt_red.previous_option)
+        blue_pre_phi = float(self.wt_blue._previous_phi)
+        red_pre_phi = float(self.wt_red._previous_phi)
+        blue_target = self._action_to_target(
+            self.world.own,
+            blue_action,
+            self.blue,
+        )
+        red_target = self._action_to_target(
+            self.world.target,
+            red_action,
+            self.red,
+        )
+        self.blue._last_action = blue_action
+        self.blue._has_last_action = True
+        self.red._last_action = red_action
+        self.red._has_last_action = True
+        result = self.world.step(
+            blue_target,
+            target_target=red_target,
+            dt=self.world.scenario.decision_interval_s,
+        )
+        self.blue._update_visual_sensor()
+        self._swap()
+        self.red._update_visual_sensor()
+        self._swap()
+        self.done = bool(result.terminal)
+        self.termination_reason = result.termination_reason
+        self.time_s = float(result.time_s)
+        info: dict[str, Any] = {
+            "time_s": self.time_s,
+            "termination_reason": self.termination_reason,
+            "gun_event": result.gun_event,
+            "concepts_blue": result.concepts.to_dict(),
+            "blue_health": float(self.world.own.health),
+            "red_health": float(self.world.target.health),
+            "blue_alive": bool(self.world.own.alive),
+            "red_alive": bool(self.world.target.alive),
+            "blue_option": blue_opt,
+            "red_option": red_opt,
+            "blue_requested_option": blue_requested,
+            "red_requested_option": red_requested,
+            "blue_option_name": WVR_OPTION_NAMES[blue_opt],
+            "red_option_name": WVR_OPTION_NAMES[red_opt],
+            "blue_flight_target": asdict(blue_target),
+            "red_flight_target": asdict(red_target),
+            "tactic_action_blue": blue_action.tolist(),
+            "tactic_action_red": red_action.tolist(),
+        }
+        blue_concepts = self._side_call(
+            0,
+            lambda adapter: adapter._perceived()[0],
+        )
+        red_concepts = self._side_call(
+            1,
+            lambda adapter: adapter._perceived()[0],
+        )
+        blue_post_phi = (
+            0.0
+            if self.done
+            else self._side_call(0, lambda adapter: adapter._potential())
+        )
+        red_post_phi = (
+            0.0
+            if self.done
+            else self._side_call(1, lambda adapter: adapter._potential())
+        )
+        blue_reacquired = (
+            self.wt_blue._reacquired_at_time_s == float(self.world.time_s)
+        )
+        red_reacquired = (
+            self.wt_red._reacquired_at_time_s == float(self.world.time_s)
+        )
+        reason = str(self.termination_reason)
+        if not self.done:
+            blue_terminal = red_terminal = 0.0
+        elif reason in {"gun_hit", "target_altitude_loss"}:
+            blue_terminal = self.wt_blue.reward_config.win_bonus
+            red_terminal = self.wt_red.reward_config.death_penalty
+        elif reason in {"blue_shot_down", "own_altitude_loss"}:
+            blue_terminal = self.wt_blue.reward_config.death_penalty
+            red_terminal = self.wt_red.reward_config.win_bonus
+        elif reason in {"mutual_gun_hit", "mutual_gun_solution"}:
+            blue_terminal = self.wt_blue.reward_config.mutual_penalty
+            red_terminal = self.wt_red.reward_config.mutual_penalty
+        elif reason == "timeout":
+            blue_terminal = self.wt_blue.reward_config.timeout_penalty
+            red_terminal = self.wt_red.reward_config.timeout_penalty
+        else:
+            blue_terminal = self.wt_blue.reward_config.death_penalty
+            red_terminal = self.wt_red.reward_config.death_penalty
+        gun_event = result.gun_event or {}
+        blue_fired = bool(gun_event.get("blue_fired"))
+        red_fired = bool(gun_event.get("red_fired"))
+
+        def build_reward(
+            adapter: WvrTacticsEnv,
+            option: int,
+            previous_option: int,
+            pre_phi: float,
+            post_phi: float,
+            concepts: Any | None,
+            fired: bool,
+            reacquired: bool,
+            terminal: float,
+        ) -> tuple[float, dict[str, float]]:
+            cfg = adapter.reward_config
+            terms = {
+                "potential_shaping": cfg.potential_coef
+                * (cfg.gamma * (0.0 if self.done else post_phi) - pre_phi),
+                "option_switch": (
+                    cfg.option_switch_penalty
+                    if option != previous_option
+                    else 0.0
+                ),
+                "burst": cfg.burst_penalty if fired else 0.0,
+                "gun_solution": 0.0,
+                "reacquire": 0.0,
+                "terminal": float(terminal),
+            }
+            if not self.done:
+                if (
+                    adapter.contact
+                    and adapter.engagement_active
+                    and concepts is not None
+                    and concepts.gun_solution_ready
+                ):
+                    terms["gun_solution"] = cfg.gun_solution_bonus_per_step
+                if reacquired:
+                    terms["reacquire"] = cfg.reacquisition_bonus
+            adapter._previous_phi = (
+                0.0 if self.done else float(post_phi)
+            )
+            if option == previous_option:
+                adapter.option_hold_steps += 1
+            else:
+                adapter.option_hold_steps = 0
+            adapter.previous_option = int(option)
+            return float(sum(terms.values())), terms
+
+        blue_reward, blue_terms = build_reward(
+            self.wt_blue,
+            blue_opt,
+            blue_prev_option,
+            blue_pre_phi,
+            float(blue_post_phi),
+            blue_concepts,
+            blue_fired,
+            blue_reacquired,
+            blue_terminal,
+        )
+        red_reward, red_terms = build_reward(
+            self.wt_red,
+            red_opt,
+            red_prev_option,
+            red_pre_phi,
+            float(red_post_phi),
+            red_concepts,
+            red_fired,
+            red_reacquired,
+            red_terminal,
+        )
+        blue_observation = self._side_call(0, lambda adapter: adapter._observation())
+        red_observation = self._side_call(1, lambda adapter: adapter._observation())
+        info.update(
+            {
+                "blue_reward": blue_reward,
+                "red_reward": red_reward,
+                "blue_reward_terms": blue_terms,
+                "red_reward_terms": red_terms,
+            }
+        )
+        return (
+            np.asarray(blue_observation, dtype=np.float32),
+            np.asarray(red_observation, dtype=np.float32),
+            blue_reward,
+            red_reward,
             self.done,
             info,
         )

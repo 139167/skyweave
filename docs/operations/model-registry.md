@@ -4,11 +4,16 @@
 
 ## BVR / 1v1
 
+> **契约警告（0024）**：BVR 选项环境现为 82 维观测 + 9 选项 + 名称/schema
+> 校验。以下 81 维权重与新加载器不兼容，不能直接加载；旧成绩仅作历史参考。
+
 | 产物 | 维度 | 状态 | 对手/口径 | 备注 |
 |---|---:|---|---|---|
-| `artifacts/ppo_bvr_duel_league_rwr_king.pt` | 81 | 当前 BVR 硬对抗参考王 | 对 BVR 战术挑战者 4:2 | 旧 RWR 联赛权重；FOV 修正后仍需复评 |
-| `artifacts/ppo_bvr_tactical.pt` | 81 | 战术挑战者/行为参考 | 自博弈64场；硬对抗2:4 | 519 个持续告警步中 92.1% notch；16场177包箔条 |
-| `artifacts/ppo_bvr_duel_league.pt` | 75 | 历史版本 | 旧 PD 规则 | 当前 81 维环境不能直接加载 |
+| `artifacts/ppo_bvr_league_v3_king.pt` | 82 / 9 选项 | 模型对模型联赛王者（0025） | 64 场对初始王 v2：8-8、超时 26.6%、融合 48.4% | 发射 41/47、命中 8/8、PK 19.5%/17.0%；自博弈 48 场直接结果 43.75%、超时 20.8%、支持比 20.7%/35.6%；头对头未优于初始王，仅流程/王者迭代验证 |
+| `artifacts/ppo_bvr_duel_v2.pt` | 82 / 9 选项 | 当前 BVR 行为候选兼联赛初始王（未单独称王） | 96 场规则对手：直接胜 22.9%、阵亡 6.25%、融合 37.5%、超时 33.3% | PK 29.3%、支持比 32.4%、箔条 0.773/发射、告警下 BEAM 84.8%/NOTCH 4.0%；阵亡高于基线需谨慎 |
+| `artifacts/ppo_bvr_duel_league_rwr_king.pt` | 81 | 旧契约参考王（不兼容） | 对旧 BVR 战术挑战者 4:2 | 0024 后不可加载；不得作为新口径王者引用 |
+| `artifacts/ppo_bvr_tactical.pt` | 81 | 旧契约战术参考（不兼容） | 旧自博弈64场 | 告警下 92.1% notch、177 包箔条 |
+| `artifacts/ppo_bvr_duel_league.pt` | 75 | 历史版本 | 旧 PD 规则 | 不能加载 |
 | `artifacts/ppo_bvr_duel_selfplay.pt` | 75 | 历史版本 | 旧 S ARH 自博弈 | 当前环境不兼容 |
 | `artifacts/ppo_bvr_missile.pt` | 53 | 历史主动弹 | 旧特权模型 | 主动弹语义已停用 |
 | `artifacts/ppo_bvr_continuation.pt` | 88 | 历史 BVR→WVR 链 | 旧整链 WVR 交接 | 不能代表纯 BVR 直接战果 |
@@ -16,7 +21,19 @@
 
 评测：
 
-- `artifacts/bvr_tactical_eval.json`：新 BVR 战术自博弈 64 场 + 告警审计；
+- `artifacts/baseline_bvr_rwr_king_eval.json`：0024 改动前旧契约冻结基线
+  （64 场）；
+- `artifacts/bvr_duel_pilot_eval.json`、`bvr_duel_pilot_v2_eval.json`：
+  0024 迭代审计（v1 暴露 NOTCH 87%/箔条 1.51 每发射；v2 修正后
+  NOTCH 3.2%/BEAM 78.6%）；
+- `artifacts/bvr_duel_expanded_best_eval.json`（候选
+  `ppo_bvr_duel_v2.pt`，96 场）与 `..._final_eval.json`（同批最终权重）；
+- `artifacts/bvr_league_v3_vs_initial_eval.json`（联赛王者 vs 初始王 v2，
+  64 场）、`artifacts/bvr_league_v3_selfplay_eval.json`（冠军自博弈 48 场）；
+- `artifacts/videos/bvr_league_v3_vs_initial.mp4`：蓝方联赛王者 vs 红方初始王
+  v2 模型对模型复现（种子 800022，蓝胜 131 s）；
+- `artifacts/videos/bvr_duel_expanded.mp4`：候选对 ace_crank 规则对手复现；
+- `artifacts/bvr_tactical_eval.json`：旧契约 BVR 战术自博弈 64 场 + 告警审计；
 - `artifacts/bvr_hard_league_eval.json`：新战术 vs 旧 RWR 王 64 场，
   旧王 4:2；
 - `artifacts/bvr_hard_challenger_eval.json`：针对旧王的 PPO 挑战者 1:7，
@@ -27,11 +44,14 @@
 ## WVR / BFM
 
 > **协议警告**：2026-12 的 FOV 修正后，以下旧 WVR 权重均为 360° 视觉下
-> 训练，不能再引用旧胜率作为受限传感器部署成绩。
+> 训练，不能再引用旧胜率作为受限传感器部署成绩。0024 起 WVR 战术环境为
+> 59 维 + 9 选项（含 SEARCH）并要求名称/schema 校验；旧 54/8 权重不兼容。
 
 | 产物 | 维度/结构 | 状态 | 说明 |
 |---|---|---|---|
-| `artifacts/ppo_wvr_fov_tactics_v1.pt` | 54 / 8 选项 | 当前唯一 FOV 重训基线 | 对规则机 54.2%、0阵亡；公平对战仍95%+超时，未称王 |
+| `artifacts/ppo_wvr_league_v3_king.pt` | 59 / 9 选项 | 模型对模型联赛王者（0025） | 64 场对初始王 v2：21-15、超时 43.75%、命中率 50.0%/55.6% | 自博弈 48 场 18-18、超时 25%、SEARCH 58.1%；未用 LAG/EXTEND、BREAK 极少；王者归档，未覆盖 v2 |
+| `artifacts/ppo_wvr_tactics_v2.pt` | 59 / 9 选项 | 当前 WVR 行为候选兼联赛初始王（未单独称王） | 标准 100 场：胜 55%、阵亡 0%、超时 45%、重新捕获率 100%；防御开局 50 场：胜 98%、威胁破转 100%、命中率 27.2%；标准局仍偏超时且未用 BREAK |
+| `artifacts/ppo_wvr_fov_tactics_v1.pt` | 54 / 8 选项 | 旧契约 FOV 基线（不兼容） | 0024 后不能加载；旧成绩 54.2% |
 | `artifacts/ppo_wvr_sensor.pt` | 33 连续 | 旧360°传感器参考 | FOV 后对 smooth 2:3、对 hard_v2 全超时 |
 | `artifacts/ppo_wvr_sensor_hard_v2.pt` | 54 残差 | 旧360°专门候选 | 曾对原王8:6；FOV 后不能直接部署 |
 | `artifacts/ppo_wvr_sensor_pool_v4.pt` | 54 残差 | 旧360°多对手候选 | 对原王8:5、hard_v2 3:8，未晋升 |
@@ -40,6 +60,14 @@
 
 评测：
 
+- `baseline_wvr_fov_v1_eval.json`：0024 改动前冻结基线（32 场）；
+- `wvr_tactics_pilot_eval.json`、`wvr_tactics_expanded_eval.json`、
+  `wvr_tactics_expanded_defensive_eval.json`：0024 候选审计（标准/防御）；
+- `wvr_league_v3_vs_initial_eval.json`（联赛王者 vs 初始王 v2，64 场）、
+  `wvr_league_v3_selfplay_eval.json`（冠军自博弈 48 场）；
+- `videos/wvr_league_v3_vs_initial.mp4`：红方联赛王者 vs 蓝方初始王 v2
+  模型对模型复现（种子 700005，红方击落蓝方 68.5 s）；
+- `videos/wvr_tactics_expanded.mp4`：候选机炮命中复现（45.5 s）；
 - `wvr_fov_tactics_eval.json`：FOV 重训基线及旧模型非全知退化；
 - `wvr_hard_league_eval.json`：旧360°公平循环赛；
 - `wvr_hard_challenger_eval.json`、`..._v2_eval.json`：旧360°冻结王迭代；

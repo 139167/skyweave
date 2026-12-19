@@ -1,0 +1,71 @@
+{
+  "episodes": 48,
+  "blue_direct_win_rate": 0.125,
+  "red_direct_win_rate": 0.3125,
+  "direct_decision_rate": 0.4375,
+  "blue_altitude_win_rate": 0.0,
+  "red_altitude_win_rate": 0.0,
+  "mutual_rate": 0.0,
+  "merge_rate": 0.3541666666666667,
+  "timeout_rate": 0.20833333333333334,
+  "both_launched_rate": 0.3333333333333333,
+  "blue_launched_rate": 0.4583333333333333,
+  "red_launched_rate": 0.6666666666666666,
+  "both_guided_at_least_once_rate": 0.3333333333333333,
+  "mean_length": 361.5833333333333,
+  "mean_final_range_km": 5.906340414313171,
+  "blue": {
+    "launch_rate": 0.4583333333333333,
+    "mean_launches": 0.5625,
+    "hits": 6,
+    "missile_shot_pk": 0.2222222222222222,
+    "wasted_missiles_per_episode": 0.10416666666666667,
+    "guidance_losses_per_episode": 0.4166666666666667,
+    "chaff_per_episode": 0.8958333333333334,
+    "invalid_launches_per_episode": 0.0,
+    "mean_first_launch_time_s": 144.75,
+    "illumination_support_ratio": 0.2072948328267477,
+    "option_switches_per_100_steps": 1.532611200737497,
+    "option_distribution": {
+      "PRESS_DRY": 0.8462203272643466,
+      "LAUNCH_INTERCEPT": 0.0030536990089882463,
+      "CRANK_SUPPORT_L": 0.02684950449412307,
+      "CRANK_SUPPORT_R": 0.04010140585388338,
+      "BEAM_L": 0.03952523622954598,
+      "BEAM_R": 0.04038949066605209,
+      "NOTCH_L": 0.0021318276100483983,
+      "NOTCH_R": 0.0017285088730122147,
+      "DRAG_EXTEND": 0.0
+    }
+  },
+  "red": {
+    "launch_rate": 0.6666666666666666,
+    "mean_launches": 0.875,
+    "hits": 15,
+    "missile_shot_pk": 0.35714285714285715,
+    "wasted_missiles_per_episode": 0.14583333333333334,
+    "guidance_losses_per_episode": 0.5416666666666666,
+    "chaff_per_episode": 0.1875,
+    "invalid_launches_per_episode": 0.020833333333333332,
+    "mean_first_launch_time_s": 144.421875,
+    "illumination_support_ratio": 0.3559870550161812,
+    "option_switches_per_100_steps": 2.4717676884074673,
+    "option_distribution": {
+      "PRESS_DRY": 0.69716524544826,
+      "LAUNCH_INTERCEPT": 0.14375432127218252,
+      "CRANK_SUPPORT_L": 0.02903894906660521,
+      "CRANK_SUPPORT_R": 0.09080433279557502,
+      "BEAM_L": 0.01642083429361604,
+      "BEAM_R": 0.021491126987785204,
+      "NOTCH_L": 0.000576169624337405,
+      "NOTCH_R": 0.0007490205116386264,
+      "DRAG_EXTEND": 0.0
+    }
+  },
+  "termination_counts": {
+    "wvr_transition": 17,
+    "timeout": 10,
+    "blue_win": 6,
+    "blue_shot_down": 15
+  }
+}
