@@ -246,6 +246,25 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
 [bvr_duel_league.mp4](artifacts/videos/bvr_duel_league.mp4) 和
 [bvr_duel_league.html](artifacts/viewer/bvr_duel_league.html)。
 
+三级 RWR（SCAN / LOCK / LAUNCH）与多机联合版本：
+
+- 收到扫描或锁定告警不强制转向；发射告警保留 1 秒反应窗口后才进入
+  notch/beam/crank-support，近距自动释放箔条；
+- 新 1v1 联赛王者为
+  [ppo_bvr_duel_league_rwr_king.pt](artifacts/ppo_bvr_duel_league_rwr_king.pt)，
+  64 场双方发射/连续照射率均 98.4%，每架每局约 9.4 包箔条，见
+  [bvr_duel_rwr_eval.json](artifacts/bvr_duel_rwr_eval.json)；
+- 真正共享八机战场的 4v4 模型为
+  [ppo_bvr_team4v4.pt](artifacts/ppo_bvr_team4v4.pt)，延迟安全罩部署下
+  48 场蓝/红胜率各 12.5%，双方各命中约 2.8 架/局、每机约 8.3 包箔条，
+  详见 [bvr_team4v4_eval.json](artifacts/bvr_team4v4_eval.json)；
+- 4v4 交互复盘：[bvr_team4v4.html](artifacts/viewer/bvr_team4v4.html)；
+  1v1 新 RWR 复盘：[bvr_duel_rwr.mp4](artifacts/videos/bvr_duel_rwr.mp4)、
+  [bvr_duel_rwr.html](artifacts/viewer/bvr_duel_rwr.html)。
+
+完整设计、负向候选与迭代记录见
+[0018-rwr-tiers-and-team-bvr.md](docs/experiments/0018-rwr-tiers-and-team-bvr.md)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

@@ -567,6 +567,53 @@ def build_parser() -> argparse.ArgumentParser:
         default="artifacts/viewer/bvr_duel_selfplay.html",
     )
 
+    team_train = subparsers.add_parser(
+        "bvr-team-train",
+        help="Fine-tune a shared sensor-only option policy in a real 4v4 world.",
+    )
+    team_train.add_argument(
+        "--init-checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_duel_league_rwr_king.pt",
+    )
+    team_train.add_argument("--steps", type=int, default=24_576)
+    team_train.add_argument("--n-per-side", type=int, default=4)
+    team_train.add_argument("--num-envs", type=int, default=4)
+    team_train.add_argument("--seed", type=int, default=221)
+    team_train.add_argument("--output", type=str, default="runs/bvr_team4v4")
+
+    team_eval = subparsers.add_parser(
+        "bvr-team-eval",
+        help="Evaluate a 4v4 team checkpoint on the shared BVR battlefield.",
+    )
+    team_eval.add_argument("--checkpoint", type=str, required=True)
+    team_eval.add_argument("--episodes", type=int, default=48)
+    team_eval.add_argument("--n-per-side", type=int, default=4)
+    team_eval.add_argument("--seed", type=int, default=520_000)
+    team_eval.add_argument(
+        "--safety-supervisor",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    team_eval.add_argument("--output", type=str, default=None)
+
+    team_viewer = subparsers.add_parser(
+        "bvr-team-viewer",
+        help="Export an interactive shared-world 4v4 BVR replay.",
+    )
+    team_viewer.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_team4v4.pt",
+    )
+    team_viewer.add_argument("--seed", type=int, default=60_007)
+    team_viewer.add_argument("--max-time", type=float, default=210.0)
+    team_viewer.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/viewer/bvr_team4v4.html",
+    )
+
     a2a_eval = subparsers.add_parser(
         "a2a-eval",
         help="Evaluate the frozen BVR→WVR hierarchical policies and rule BVR baseline.",
@@ -1260,6 +1307,72 @@ def main(argv: list[str] | None = None) -> int:
             initial_view=args.initial_view,
             initial_aircraft=args.initial_aircraft,
             title=args.title,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "bvr-team-train":
+        from .training.bvr_team import TeamPPOConfig, train_team_bvr
+
+        config = TeamPPOConfig(
+            total_agent_steps=args.steps,
+            num_envs=args.num_envs,
+            n_per_side=args.n_per_side,
+            seed=args.seed,
+        )
+
+        def team_report(row: dict) -> None:
+            if "eval_score" in row:
+                print(
+                    f"iter={row['iteration']:03d} "
+                    f"agent_steps={row['agent_steps']:06d} "
+                    f"blue={row['eval_blue_win']:.3f} "
+                    f"red={row['eval_red_win']:.3f} "
+                    f"both_launch={row['eval_both_launched']:.3f} "
+                    f"chaff={row['eval_chaff']:.2f}"
+                )
+
+        summary = train_team_bvr(
+            config,
+            args.output,
+            init_checkpoint=args.init_checkpoint,
+            progress_callback=team_report,
+        )
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.command == "bvr-team-eval":
+        from pathlib import Path
+
+        from .core.bvr_team import evaluate_team_bvr
+        from .training.bvr_duel import load_option_checkpoint
+
+        policy, _metadata = load_option_checkpoint(args.checkpoint)
+        report = evaluate_team_bvr(
+            policy,
+            episodes=args.episodes,
+            n_per_side=args.n_per_side,
+            seed=args.seed,
+            safety_supervisor=args.safety_supervisor,
+        )
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if args.command == "bvr-team-viewer":
+        from .replay.bvr_team import export_team_bvr_interactive
+
+        result = export_team_bvr_interactive(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            max_time_s=args.max_time,
         )
         print(json.dumps(result, indent=2))
         return 0

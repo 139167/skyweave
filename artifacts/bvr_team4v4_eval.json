@@ -1,0 +1,52 @@
+{
+  "model": "artifacts/ppo_bvr_team4v4.pt",
+  "training_rounds": 2,
+  "selected_round": 1,
+  "raw_eval_24": {
+    "episodes": 24,
+    "n_per_side": 4,
+    "blue_team_win_rate": 0.0,
+    "red_team_win_rate": 0.16666666666666666,
+    "termination_counts": {
+      "timeout": 16,
+      "wvr_merge": 4,
+      "red_win": 4
+    },
+    "both_teams_launched_rate": 1.0,
+    "blue_launches_per_episode": 6.875,
+    "red_launches_per_episode": 6.166666666666667,
+    "blue_hits_per_episode": 1.6666666666666667,
+    "red_hits_per_episode": 2.4583333333333335,
+    "blue_shot_pk": 0.24242424242424243,
+    "red_shot_pk": 0.39864864864864863,
+    "chaff_per_aircraft_episode": 8.046875,
+    "safety_overrides_per_aircraft_episode": 0.0,
+    "illumination_support_ratio": 0.35757830565482446,
+    "mean_decision_steps": 401.7916666666667
+  },
+  "guarded_eval_48": {
+    "episodes": 48,
+    "n_per_side": 4,
+    "blue_team_win_rate": 0.125,
+    "red_team_win_rate": 0.125,
+    "termination_counts": {
+      "mutual_kill": 7,
+      "wvr_merge": 6,
+      "blue_win": 6,
+      "timeout": 23,
+      "red_win": 6
+    },
+    "both_teams_launched_rate": 1.0,
+    "blue_launches_per_episode": 6.770833333333333,
+    "red_launches_per_episode": 6.770833333333333,
+    "blue_hits_per_episode": 2.8333333333333335,
+    "red_hits_per_episode": 2.75,
+    "blue_shot_pk": 0.4184615384615385,
+    "red_shot_pk": 0.4061538461538462,
+    "chaff_per_aircraft_episode": 8.294270833333334,
+    "safety_overrides_per_aircraft_episode": 16.403645833333332,
+    "illumination_support_ratio": 0.5432085504054998,
+    "mean_decision_steps": 383.6041666666667
+  },
+  "guard_policy": "No override on search or lock RWR; launch warning grace 1.0 s, then keep own SARH support by crank or break lock with notch/chaff."
+}

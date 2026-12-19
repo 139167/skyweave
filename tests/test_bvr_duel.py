@@ -113,6 +113,8 @@ def test_teacher_reacts_to_rwr_not_incoming_guidance_truth() -> None:
     base = env.env
     base.sensor_model.rwr[0].launch_warning = False
     base.sensor_model.rwr[0].launch_age_s = math.inf
+    base.sensor_model.rwr[0].emitter_warning = True
+    base.sensor_model.rwr[0].lock_warning = False
     # Even if a simulated incoming missile is guided, no RWR launch history
     # means the sensor-only decision maker must not start notching.
     option = ace_option_for_observation(env)
@@ -121,8 +123,20 @@ def test_teacher_reacts_to_rwr_not_incoming_guidance_truth() -> None:
         OPTION_NAMES.index("NOTCH_R"),
     }
 
+    base.sensor_model.rwr[0].lock_warning = True
+    option = ace_option_for_observation(env)
+    assert option not in {
+        OPTION_NAMES.index("NOTCH_L"),
+        OPTION_NAMES.index("NOTCH_R"),
+    }
+
     base.sensor_model.rwr[0].launch_warning = True
     base.sensor_model.rwr[0].launch_bearing_rad = 0.0
+    base.sensor_model.rwr[0].launch_age_s = 0.0
+    option = ace_option_for_observation(env)
+    assert OPTION_NAMES[option] not in {"NOTCH_L", "NOTCH_R"}
+
+    base.sensor_model.rwr[0].launch_age_s = 1.0
     option = ace_option_for_observation(env)
     assert OPTION_NAMES[option] in {"NOTCH_L", "NOTCH_R"}
 

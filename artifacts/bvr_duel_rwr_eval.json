@@ -1,0 +1,220 @@
+{
+  "config": {
+    "generations": 2,
+    "candidates_per_generation": 2,
+    "generation1_steps": 16384,
+    "iteration_steps": 6144,
+    "bc_steps": 12000,
+    "bc_epochs": 40,
+    "num_envs": 8,
+    "rollout_steps": 128,
+    "eval_interval": 4096,
+    "inner_eval_episodes": 4,
+    "tournament_episodes": 16,
+    "final_eval_episodes": 64,
+    "max_time_s": 210.0,
+    "seed": 301
+  },
+  "generations": [
+    {
+      "generation": 1,
+      "new_candidates": [
+        "g1_c0",
+        "g1_c1"
+      ],
+      "standings": {
+        "g1_c0": {
+          "wins": 0,
+          "losses": 1,
+          "direct_for": 0,
+          "direct_against": 1
+        },
+        "g1_c1": {
+          "wins": 1,
+          "losses": 0,
+          "direct_for": 1,
+          "direct_against": 0
+        }
+      },
+      "pairings": [
+        {
+          "left": "g1_c0",
+          "right": "g1_c1",
+          "episodes": 16,
+          "candidate_a_direct_wins": 0,
+          "candidate_b_direct_wins": 1,
+          "candidate_a_win_rate": 0.0,
+          "candidate_b_win_rate": 0.0625,
+          "timeout_rate": 0.5625,
+          "merge_rate": 0.375,
+          "both_launched_rate": 0.75,
+          "candidate_a_launches": 12,
+          "candidate_b_launches": 21,
+          "candidate_a_hits": 0,
+          "candidate_b_hits": 1,
+          "candidate_a_shot_pk": 0.0,
+          "candidate_b_shot_pk": 0.047619047619047616
+        }
+      ],
+      "champion": "g1_c1"
+    },
+    {
+      "generation": 2,
+      "new_candidates": [
+        "g2_c0",
+        "g2_c1"
+      ],
+      "standings": {
+        "g2_c0": {
+          "wins": 3,
+          "losses": 3,
+          "direct_for": 3,
+          "direct_against": 3
+        },
+        "g2_c1": {
+          "wins": 2,
+          "losses": 1,
+          "direct_for": 2,
+          "direct_against": 1
+        },
+        "g1_c1": {
+          "wins": 2,
+          "losses": 3,
+          "direct_for": 2,
+          "direct_against": 3
+        }
+      },
+      "pairings": [
+        {
+          "left": "g2_c0",
+          "right": "g2_c1",
+          "episodes": 16,
+          "candidate_a_direct_wins": 0,
+          "candidate_b_direct_wins": 2,
+          "candidate_a_win_rate": 0.0,
+          "candidate_b_win_rate": 0.125,
+          "timeout_rate": 0.4375,
+          "merge_rate": 0.3125,
+          "both_launched_rate": 1.0,
+          "candidate_a_launches": 17,
+          "candidate_b_launches": 16,
+          "candidate_a_hits": 2,
+          "candidate_b_hits": 4,
+          "candidate_a_shot_pk": 0.11764705882352941,
+          "candidate_b_shot_pk": 0.25
+        },
+        {
+          "left": "g2_c0",
+          "right": "g1_c1",
+          "episodes": 16,
+          "candidate_a_direct_wins": 3,
+          "candidate_b_direct_wins": 1,
+          "candidate_a_win_rate": 0.1875,
+          "candidate_b_win_rate": 0.0625,
+          "timeout_rate": 0.5,
+          "merge_rate": 0.25,
+          "both_launched_rate": 1.0,
+          "candidate_a_launches": 17,
+          "candidate_b_launches": 17,
+          "candidate_a_hits": 3,
+          "candidate_b_hits": 1,
+          "candidate_a_shot_pk": 0.17647058823529413,
+          "candidate_b_shot_pk": 0.058823529411764705
+        },
+        {
+          "left": "g2_c1",
+          "right": "g1_c1",
+          "episodes": 16,
+          "candidate_a_direct_wins": 0,
+          "candidate_b_direct_wins": 1,
+          "candidate_a_win_rate": 0.0,
+          "candidate_b_win_rate": 0.0625,
+          "timeout_rate": 0.4375,
+          "merge_rate": 0.5,
+          "both_launched_rate": 1.0,
+          "candidate_a_launches": 18,
+          "candidate_b_launches": 17,
+          "candidate_a_hits": 0,
+          "candidate_b_hits": 1,
+          "candidate_a_shot_pk": 0.0,
+          "candidate_b_shot_pk": 0.058823529411764705
+        }
+      ],
+      "champion": "g2_c1"
+    }
+  ],
+  "king": "g2_c1",
+  "king_checkpoint": "runs/bvr_duel_rwr_league/king.pt",
+  "final_eval": {
+    "episodes": 64,
+    "blue_direct_win_rate": 0.015625,
+    "red_direct_win_rate": 0.109375,
+    "direct_decision_rate": 0.125,
+    "blue_altitude_win_rate": 0.0,
+    "red_altitude_win_rate": 0.0,
+    "mutual_rate": 0.078125,
+    "merge_rate": 0.328125,
+    "timeout_rate": 0.46875,
+    "both_launched_rate": 0.984375,
+    "blue_launched_rate": 0.984375,
+    "red_launched_rate": 0.984375,
+    "both_guided_at_least_once_rate": 0.984375,
+    "mean_length": 385.90625,
+    "mean_final_range_km": 7.877103732515229,
+    "blue": {
+      "launch_rate": 0.984375,
+      "mean_launches": 1.140625,
+      "hits": 6,
+      "missile_shot_pk": 0.0821917808219178,
+      "wasted_missiles_per_episode": 0.484375,
+      "guidance_losses_per_episode": 1.0,
+      "chaff_per_episode": 9.40625,
+      "invalid_launches_per_episode": 0.0,
+      "mean_first_launch_time_s": 133.45238095238096,
+      "illumination_support_ratio": 0.1628001628001628,
+      "option_switches_per_100_steps": 1.8827435419872054,
+      "option_distribution": {
+        "PRESS_DRY": 0.6929710907765811,
+        "LAUNCH_INTERCEPT": 0.0029557049153777636,
+        "CRANK_SUPPORT_L": 0.06259616163252085,
+        "CRANK_SUPPORT_R": 0.13490970928820148,
+        "BEAM_L": 0.0,
+        "BEAM_R": 0.0,
+        "NOTCH_L": 0.02712770264798769,
+        "NOTCH_R": 0.07943963073933112,
+        "DRAG_EXTEND": 0.0
+      }
+    },
+    "red": {
+      "launch_rate": 0.984375,
+      "mean_launches": 1.046875,
+      "hits": 12,
+      "missile_shot_pk": 0.1791044776119403,
+      "wasted_missiles_per_episode": 0.4375,
+      "guidance_losses_per_episode": 0.828125,
+      "chaff_per_episode": 9.390625,
+      "invalid_launches_per_episode": 0.0,
+      "mean_first_launch_time_s": 133.24603174603175,
+      "illumination_support_ratio": 0.1466848940533151,
+      "option_switches_per_100_steps": 1.9718195805328367,
+      "option_distribution": {
+        "PRESS_DRY": 0.6949550570896429,
+        "LAUNCH_INTERCEPT": 0.002712770264798769,
+        "CRANK_SUPPORT_L": 0.06781925661996922,
+        "CRANK_SUPPORT_R": 0.10972548384484573,
+        "BEAM_L": 0.0,
+        "BEAM_R": 0.0,
+        "NOTCH_L": 0.05397198153696656,
+        "NOTCH_R": 0.07081545064377683,
+        "DRAG_EXTEND": 0.0
+      }
+    },
+    "termination_counts": {
+      "wvr_transition": 21,
+      "timeout": 30,
+      "blue_shot_down": 7,
+      "mutual_kill": 5,
+      "blue_win": 1
+    }
+  }
+}

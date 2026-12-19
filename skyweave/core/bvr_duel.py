@@ -69,6 +69,8 @@ DUEL_FEATURE_NAMES: tuple[str, ...] = (
     "duel_rwr_strength",
     "duel_rwr_bearing_norm",
     "duel_launch_memory_norm",
+    "duel_rwr_search_warning",
+    "duel_rwr_lock_warning",
     "duel_radar_stt_active",
     "duel_radar_scan_block_norm",
     "duel_radar_notch_timer_norm",
@@ -126,6 +128,7 @@ class BVRDuelEnv(gym.Env):
         reward_config: OptionDuelRewardConfig | None = None,
         launch_dlz_threshold: float = 0.90,
         learner_index: int = 0,
+        safety_supervisor: bool = True,
     ) -> None:
         super().__init__()
         if learner_index not in {0, 1}:
@@ -136,6 +139,8 @@ class BVRDuelEnv(gym.Env):
         self.rng = np.random.default_rng(seed)
         self.reward_config = reward_config or OptionDuelRewardConfig()
         self.launch_dlz_threshold = float(launch_dlz_threshold)
+        self.safety_supervisor = bool(safety_supervisor)
+        self.rwr_reaction_delay_s = 1.0
         self.env = BVREnv(
             seed=seed,
             randomize=randomize,
@@ -239,6 +244,9 @@ class BVRDuelEnv(gym.Env):
         option = int(option)
         if not 0 <= option < N_OPTIONS:
             raise ValueError(f"Invalid option {option}")
+        requested_option = option
+        if self.safety_supervisor:
+            option = self._supervised_option(option)
         incoming_guided_at_start = any(
             self.env.missile_guidance_flags(m.missile_id).guided
             for m in self.env.incoming_missiles_for(self.learner_index)
@@ -262,6 +270,11 @@ class BVRDuelEnv(gym.Env):
             if not 0 <= resolved_opponent_option < N_OPTIONS:
                 raise ValueError(
                     f"Invalid opponent option {resolved_opponent_option}"
+                )
+            if self.safety_supervisor:
+                resolved_opponent_option = self._supervised_option_for(
+                    self.opponent_index,
+                    resolved_opponent_option,
                 )
             self.opponent_option = resolved_opponent_option
         opponent_action, _ = self._option_to_action(
@@ -315,6 +328,8 @@ class BVRDuelEnv(gym.Env):
         info = {
             "observation_names": DUEL_OBSERVATION_NAMES,
             "option": option,
+            "requested_option": requested_option,
+            "safety_override": option != requested_option,
             "option_name": OPTION_NAMES[option],
             "opponent_option": resolved_opponent_option,
             "opponent_option_name": OPTION_NAMES[resolved_opponent_option],
@@ -333,6 +348,61 @@ class BVRDuelEnv(gym.Env):
             terminated,
             truncated,
             info,
+        )
+
+    def _supervised_option(self, requested_option: int) -> int:
+        return self._supervised_option_for(
+            self.learner_index,
+            requested_option,
+        )
+
+    def _supervised_option_for(
+        self,
+        index: int,
+        requested_option: int,
+    ) -> int:
+        """Explainable last-resort defence shield for live RWR launch alerts."""
+        rwr = self.env.sensor_model.rwr[index]
+        # Search and lock warnings are informational. A missile warning
+        # starts a short reaction window; the pilot may choose when to turn.
+        if not (
+            rwr.launch_warning
+            and math.isfinite(rwr.launch_age_s)
+            and rwr.launch_age_s + 1e-9 >= self.rwr_reaction_delay_s
+        ):
+            return requested_option
+        own = self.env.agents[index]
+        own_outgoing = self.env.outgoing_missiles_for(index)
+        own_supported = any(
+            self.env.missile_guidance_flags(missile.missile_id).guided
+            for missile in own_outgoing
+        )
+        crank_options = {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}
+        notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
+        if own_supported and self.env.radar_lock[index]:
+            if requested_option in crank_options:
+                return requested_option
+            metrics = self.env._sensor_target_metrics(index)
+            target_bearing = (
+                bearing_to_points(
+                    own.position_ned_m,
+                    np.asarray(metrics["position_ned_m"], dtype=float),
+                )
+                if metrics is not None
+                else own.yaw_rad
+            )
+            return (
+                OPTION_CRANK_RIGHT
+                if wrap_angle(target_bearing - own.yaw_rad) >= 0.0
+                else OPTION_CRANK_LEFT
+            )
+        if requested_option in notch_options:
+            return requested_option
+        threat_bearing = rwr.launch_bearing_rad
+        return (
+            OPTION_NOTCH_RIGHT
+            if wrap_angle(threat_bearing - own.yaw_rad) >= 0.0
+            else OPTION_NOTCH_LEFT
         )
 
     # ------------------------------------------------------------------
@@ -479,10 +549,12 @@ class BVRDuelEnv(gym.Env):
         launch_age = rwr.launch_age_s
         own_outgoing = bool(env.outgoing_missiles_for(opponent_index))
 
-        def defending(hold_s: float) -> bool:
+        def defending(hold_s: float, reaction_s: float) -> bool:
             return bool(
                 rwr.launch_warning
-                or (math.isfinite(launch_age) and launch_age < hold_s)
+                and math.isfinite(launch_age)
+                and launch_age + 1e-9 >= reaction_s
+                and launch_age < hold_s
             )
 
         left_crank = (
@@ -502,7 +574,7 @@ class BVRDuelEnv(gym.Env):
             >= self.launch_dlz_threshold
         )
         if self.opponent_profile == "ace_crank":
-            if defending(34.0):
+            if defending(34.0, 0.5):
                 return left_notch
             if own_outgoing:
                 return left_crank
@@ -510,7 +582,7 @@ class BVRDuelEnv(gym.Env):
                 return OPTION_LAUNCH_INTERCEPT
             return OPTION_PRESS_DRY
         if self.opponent_profile == "aggressive":
-            if defending(12.0):
+            if defending(12.0, 1.5):
                 return left_notch
             if own_outgoing:
                 return left_crank
@@ -518,7 +590,7 @@ class BVRDuelEnv(gym.Env):
                 return OPTION_LAUNCH_INTERCEPT
             return OPTION_PRESS_DRY
         if self.opponent_profile == "defensive":
-            if defending(48.0):
+            if defending(48.0, 0.5):
                 return OPTION_DRAG
             if own_outgoing:
                 return left_crank
@@ -526,7 +598,7 @@ class BVRDuelEnv(gym.Env):
                 return OPTION_LAUNCH_INTERCEPT
             return OPTION_PRESS_DRY
         if self.opponent_profile == "drag":
-            if defending(38.0):
+            if defending(38.0, 1.0):
                 return OPTION_DRAG
             if own_outgoing:
                 return left_crank
@@ -738,6 +810,12 @@ class BVRDuelEnv(gym.Env):
                 float(rwr.signal_strength if rwr.emitter_warning else 0.0),
                 rwr_bearing,
                 launch_memory,
+                float(
+                    rwr.emitter_warning
+                    and not rwr.lock_warning
+                    and not rwr.launch_warning
+                ),
+                float(rwr.lock_warning and not rwr.launch_warning),
                 float(radar_track.lock),
                 float(
                     radar_track.scan_block
@@ -791,12 +869,14 @@ def ace_option_for_observation(
     rwr = base_env.sensor_model.rwr[own_index]
     own = base_env.agents[own_index]
     launch_age = rwr.launch_age_s
-    defense_horizon_s = 34.0
+    # RWR tiers: search paint and hard lock do not automatically trigger a
+    # break. After a launch warning, wait one decision interval before
+    # committing to a defensive turn so beam/chaff timing can be learned.
+    launch_reaction_delay_s = 1.0
     defense_active = bool(
         rwr.launch_warning
-        or (
-            math.isfinite(launch_age) and launch_age < defense_horizon_s
-        )
+        and math.isfinite(launch_age)
+        and launch_age + 1e-9 >= launch_reaction_delay_s
     )
     previous = int(env.previous_option)
     notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}

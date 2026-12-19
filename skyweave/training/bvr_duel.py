@@ -611,6 +611,7 @@ def evaluate_option_policy(
     seed: int = 20_000,
     max_time_s: float = 210.0,
     randomize: bool = True,
+    safety_supervisor: bool = False,
 ) -> dict[str, Any]:
     device = (
         next(policy.parameters()).device
@@ -621,6 +622,7 @@ def evaluate_option_policy(
         seed=seed,
         randomize=randomize,
         max_time_s=max_time_s,
+        safety_supervisor=safety_supervisor,
     )
     all_outcomes: list[dict[str, Any]] = []
     per_profile: dict[str, Any] = {}
@@ -876,6 +878,7 @@ def evaluate_selfplay_policy(
     episodes: int = 48,
     seed: int = 80_000,
     max_time_s: float = 210.0,
+    safety_supervisor: bool = False,
 ) -> dict[str, Any]:
     device = next(policy.parameters()).device
     policy.eval()
@@ -884,6 +887,7 @@ def evaluate_selfplay_policy(
         randomize=True,
         max_time_s=max_time_s,
         learner_index=0,
+        safety_supervisor=safety_supervisor,
     )
     outcomes: list[dict[str, Any]] = []
     for episode in range(episodes):
@@ -943,6 +947,7 @@ def evaluate_policy_match(
     episodes: int = 64,
     seed: int = 120_000,
     max_time_s: float = 210.0,
+    safety_supervisor: bool = False,
 ) -> dict[str, Any]:
     """Head-to-head candidate match with blue/red assignments alternated."""
     device = next(policy_a.parameters()).device
@@ -954,6 +959,7 @@ def evaluate_policy_match(
         randomize=True,
         max_time_s=max_time_s,
         learner_index=0,
+        safety_supervisor=safety_supervisor,
     )
     candidate_a_wins = 0
     candidate_b_wins = 0
@@ -1092,6 +1098,7 @@ def _collect_bc_dataset(
         randomize=randomize,
         max_time_s=max_time_s,
         learner_index=learner_index,
+        safety_supervisor=False,
     )
     observations: list[np.ndarray] = []
     actions: list[int] = []
@@ -1364,6 +1371,7 @@ def train_option_policy(
             randomize=config.randomize,
             max_time_s=config.max_time_s,
             reward_config=reward,
+            safety_supervisor=False,
         )
         for index in range(num_envs)
     ]
@@ -1735,6 +1743,7 @@ def train_selfplay_option_policy(
             max_time_s=config.max_time_s,
             reward_config=reward,
             learner_index=index % 2,
+            safety_supervisor=False,
         )
         for index in range(num_envs)
     ]
@@ -2187,3 +2196,142 @@ def train_selfplay_league(
         encoding="utf-8",
     )
     return summary
+
+
+def fine_tune_alert_response(
+    checkpoint: str | Path,
+    output_checkpoint: str | Path,
+    *,
+    rollout_steps: int = 18_000,
+    epochs: int = 12,
+    seed: int = 191,
+) -> dict[str, Any]:
+    """DAgger-style alert fine-tune: focus only on RWR warning states."""
+    policy, metadata = load_option_checkpoint(checkpoint)
+    device = next(policy.parameters()).device
+    policy.eval()
+    env = BVRDuelEnv(
+        seed=seed,
+        randomize=True,
+        max_time_s=210.0,
+        learner_index=0,
+        safety_supervisor=False,
+    )
+    observations: list[np.ndarray] = []
+    actions: list[int] = []
+    search_alert_count = 0
+    lock_alert_count = 0
+    launch_alert_count = 0
+    observation, _ = env.reset(seed=seed)
+    profiles = list(OPPONENT_PROFILES)
+    for step in range(rollout_steps):
+        if step % 500 == 0:
+            observation, _ = env.reset(
+                seed=seed + step,
+                options={
+                    "opponent_profile": profiles[(step // 500) % len(profiles)],
+                    "opponent_side": 1 if step % 2 == 0 else -1,
+                },
+            )
+        rwr = env.env.sensor_model.rwr[env.learner_index]
+        search_alert = bool(
+            rwr.emitter_warning
+            and not rwr.lock_warning
+            and not rwr.launch_warning
+        )
+        lock_alert = bool(
+            rwr.lock_warning and not rwr.launch_warning
+        )
+        if search_alert or lock_alert or rwr.launch_warning:
+            teacher_action = ace_option_for_observation(env)
+            observations.append(np.asarray(observation, dtype=np.float32))
+            actions.append(int(teacher_action))
+            if search_alert:
+                search_alert_count += 1
+            elif lock_alert:
+                lock_alert_count += 1
+            else:
+                launch_alert_count += 1
+        with torch.no_grad():
+            action = int(
+                policy.act(
+                    torch.as_tensor(
+                        observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                    deterministic=True,
+                )[0].item()
+            )
+        observation, _reward, terminated, truncated, _info = env.step(action)
+        if terminated or truncated:
+            observation, _ = env.reset(
+                seed=seed + step + 1,
+                options={
+                    "opponent_profile": profiles[(step // 500) % len(profiles)],
+                    "opponent_side": 1 if step % 2 == 0 else -1,
+                },
+            )
+    if not observations:
+        raise RuntimeError("No RWR alert states were encountered.")
+    alert_observations = np.asarray(observations, dtype=np.float32)
+    alert_actions = np.asarray(actions, dtype=np.int64)
+    defensive = {
+        OPTION_NAMES.index("BEAM_L"),
+        OPTION_NAMES.index("BEAM_R"),
+        OPTION_NAMES.index("NOTCH_L"),
+        OPTION_NAMES.index("NOTCH_R"),
+        OPTION_NAMES.index("CRANK_SUPPORT_L"),
+        OPTION_NAMES.index("CRANK_SUPPORT_R"),
+        OPTION_NAMES.index("DRAG_EXTEND"),
+    }
+    tensor_obs = torch.as_tensor(
+        alert_observations,
+        dtype=torch.float32,
+        device=device,
+    )
+    with torch.no_grad():
+        before_actions = policy.logits(tensor_obs).argmax(dim=-1)
+        before_defensive_rate = float(
+            torch.isin(
+                before_actions.cpu(),
+                torch.tensor(sorted(defensive)),
+            ).float().mean()
+        )
+    # Preserve the rest of the policy with a small learning rate; only alert
+    # observations are replayed into the update.
+    loss = _train_bc(
+        policy,
+        alert_observations,
+        alert_actions,
+        epochs=epochs,
+        batch_size=128,
+        learning_rate=2e-4,
+        label_smoothing=0.01,
+        device=device,
+    )
+    with torch.no_grad():
+        after_actions = policy.logits(tensor_obs).argmax(dim=-1)
+        after_defensive_rate = float(
+            torch.isin(
+                after_actions.cpu(),
+                torch.tensor(sorted(defensive)),
+            ).float().mean()
+        )
+    metadata = {
+        **metadata,
+        "stage": "alert_finetuned_guardian",
+        "alert_finetune": {
+            "base_checkpoint": str(checkpoint),
+            "rollout_steps": rollout_steps,
+            "alert_samples": int(len(alert_actions)),
+            "search_alert_samples": int(search_alert_count),
+            "lock_alert_samples": int(lock_alert_count),
+            "launch_alert_samples": int(launch_alert_count),
+            "before_requested_defensive_rate": before_defensive_rate,
+            "after_requested_defensive_rate": after_defensive_rate,
+            "loss": loss,
+        },
+    }
+    save_option_checkpoint(output_checkpoint, policy, metadata)
+    return metadata["alert_finetune"]
