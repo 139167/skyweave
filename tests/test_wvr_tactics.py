@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from skyweave.core.wvr_tactics import (
     OPTION_BREAK_LEFT,
     OPTION_BREAK_RIGHT,
@@ -16,6 +18,7 @@ from skyweave.training.wvr_tactics import (
     load_wvr_moe_checkpoint,
     save_wvr_moe_checkpoint,
 )
+from skyweave.core.wvr_versus import WvrVersusEnv
 
 
 def test_wvr_tactics_observation_and_distance_curriculum() -> None:
@@ -76,3 +79,26 @@ def test_wvr_moe_checkpoint_roundtrip(tmp_path) -> None:
     assert metadata["speed_blend"] == 0.55
     assert loaded.observation_dim == len(WVR_TACTICS_OBSERVATION_NAMES)
     assert loaded.n_options == len(WVR_OPTION_NAMES)
+
+
+def test_wvr_versus_env_has_two_independent_sensor_stations() -> None:
+    env = WvrVersusEnv(seed=9, max_time_s=30.0)
+    env.reset(seed=9)
+    blue_obs = env.base_observation(0)
+    red_obs = env.base_observation(1)
+    assert blue_obs.shape == (33,)
+    assert red_obs.shape == (33,)
+    assert env.tactic_observation(0, OPTION_LEAD).shape == (
+        len(WVR_TACTICS_OBSERVATION_NAMES),
+    )
+    assert env.tactic_observation(1, OPTION_LEAD).shape == (
+        len(WVR_TACTICS_OBSERVATION_NAMES),
+    )
+    blue_after, red_after, done, info = env.step(
+        np.zeros(3, dtype=float),
+        np.zeros(3, dtype=float),
+    )
+    assert blue_after.shape == (33,)
+    assert red_after.shape == (33,)
+    assert not done
+    assert info["time_s"] > 0.0

@@ -493,6 +493,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="artifacts/ppo_bvr_duel_selfplay.pt",
     )
     duel_replay.add_argument("--seed", type=int, default=30_008)
+    duel_replay.add_argument("--opponent-checkpoint", type=str, default=None)
     duel_replay.add_argument(
         "--opponent-profile",
         choices=("ace_crank", "aggressive", "defensive", "drag"),
@@ -1308,6 +1309,7 @@ def main(argv: list[str] | None = None) -> int:
             args.checkpoint,
             args.output,
             seed=args.seed,
+            opponent_checkpoint=args.opponent_checkpoint,
             opponent_profile=args.opponent_profile,
             self_play=args.self_play,
             poster_path=args.poster,

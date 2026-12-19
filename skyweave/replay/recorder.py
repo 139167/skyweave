@@ -80,11 +80,17 @@ def record_episode(
     randomize: bool = False,
     seed: int = 10_000,
     max_steps: int = 160,
+    observation_mode: str = "privileged",
     decision_fn: Callable[[AirCombatEnv], dict[str, Any]] | None = None,
     title: str = "Skyweave Simulation Replay",
 ) -> ReplayEpisode:
     """Run one episode while recording every physical and decision transition."""
-    env = AirCombatEnv(scenario, backend=backend, randomize=randomize)
+    env = AirCombatEnv(
+        scenario,
+        backend=backend,
+        randomize=randomize,
+        observation_mode=observation_mode,
+    )
     observation, _ = env.reset(seed=seed)
     env.action_space.seed(seed)
     segments: list[ReplaySegment] = []

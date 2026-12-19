@@ -25,6 +25,7 @@ from ..core.wvr_tactics import (
     wvr_ace_option_for_observation,
 )
 from ..core.gym_env import OBSERVATION_NAMES
+from ..core.wvr_versus import WvrVersusEnv
 from .bvr_duel import (
     DuelPPOConfig,
     OptionActorCritic,
@@ -523,6 +524,185 @@ def _evaluate_with_defensive_probe(
         start_kind="defensive",
     )
     return evaluation
+
+
+def _versus_action(
+    policy: OptionActorCritic | WvrMoEPolicy | ActorCritic,
+    env: WvrVersusEnv,
+    side: int,
+    previous_option: int,
+) -> tuple[int, np.ndarray]:
+    device = next(policy.parameters()).device
+    base_observation = env.base_observation(side)
+    if isinstance(policy, ActorCritic):
+        with torch.no_grad():
+            action = (
+                policy.act(
+                    torch.as_tensor(
+                        base_observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                    deterministic=True,
+                )[0]
+                .cpu()
+                .numpy()
+            )
+        return -1, np.asarray(action, dtype=np.float32)
+    tactic_observation = env.tactic_observation(side, previous_option)
+    with torch.no_grad():
+        option = int(
+            policy.act(
+                torch.as_tensor(
+                    tactic_observation,
+                    dtype=torch.float32,
+                    device=device,
+                ),
+                deterministic=True,
+            )[0].item()
+        )
+    tactic_action = env.tactic_action(side, option)
+    if isinstance(policy, WvrMoEPolicy) and option in {
+        OPTION_LEAD,
+        OPTION_PURE,
+    }:
+        with torch.no_grad():
+            bfm_action = (
+                policy.bfm_action(
+                    torch.as_tensor(
+                        base_observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ).unsqueeze(0)
+                )[0]
+                .cpu()
+                .numpy()
+            )
+        blend = float(policy.metadata.get("speed_blend", 0.55))
+        action = np.asarray(bfm_action, dtype=np.float32)
+        action[2] = (
+            (1.0 - blend) * action[2] + blend * tactic_action[2]
+        )
+        return option, action
+    return option, tactic_action
+
+
+def evaluate_wvr_match(
+    policy_a: OptionActorCritic | WvrMoEPolicy | ActorCritic,
+    policy_b: OptionActorCritic | WvrMoEPolicy | ActorCritic,
+    *,
+    episodes: int = 64,
+    seed: int = 950_000,
+    max_time_s: float = 90.0,
+) -> dict[str, Any]:
+    """Direct sensor-vs-sensor match with red/blue assignments alternated."""
+    env = WvrVersusEnv(
+        seed=seed,
+        max_time_s=max_time_s,
+        observation_mode="sensor",
+    )
+    a_wins = 0
+    b_wins = 0
+    timeouts = 0
+    mutual = 0
+    a_shots = b_shots = 0
+    a_hits = b_hits = 0
+    a_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+    b_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+    for episode in range(episodes):
+        swap = episode % 2 == 1
+        blue_policy, red_policy = (
+            (policy_b, policy_a) if swap else (policy_a, policy_b)
+        )
+        env.reset(seed=seed + episode)
+        previous_blue = OPTION_LEAD
+        previous_red = OPTION_LEAD
+        while not env.done:
+            option_blue, blue_action = _versus_action(
+                blue_policy,
+                env,
+                0,
+                previous_blue,
+            )
+            option_red, red_action = _versus_action(
+                red_policy,
+                env,
+                1,
+                previous_red,
+            )
+            if option_blue >= 0:
+                previous_blue = option_blue
+                if swap:
+                    b_options[option_blue] += 1
+                else:
+                    a_options[option_blue] += 1
+            if option_red >= 0:
+                previous_red = option_red
+                if swap:
+                    a_options[option_red] += 1
+                else:
+                    b_options[option_red] += 1
+            _obs_blue, _obs_red, done, info = env.step(
+                blue_action,
+                red_action,
+            )
+            gun_event = info.get("gun_event") or {}
+            blue_fired = bool(gun_event.get("blue_fired"))
+            red_fired = bool(gun_event.get("red_fired"))
+            blue_hit = bool(gun_event.get("blue_hit"))
+            red_hit = bool(gun_event.get("red_hit"))
+            if blue_fired:
+                if swap:
+                    b_shots += 1
+                    b_hits += int(blue_hit)
+                else:
+                    a_shots += 1
+                    a_hits += int(blue_hit)
+            if red_fired:
+                if swap:
+                    a_shots += 1
+                    a_hits += int(red_hit)
+                else:
+                    b_shots += 1
+                    b_hits += int(red_hit)
+            if done:
+                reason = str(info.get("termination_reason"))
+                if reason == "gun_hit":
+                    if swap:
+                        b_wins += 1
+                    else:
+                        a_wins += 1
+                elif reason == "blue_shot_down":
+                    if swap:
+                        a_wins += 1
+                    else:
+                        b_wins += 1
+                elif reason in {"mutual_gun_hit", "mutual_gun_solution"}:
+                    mutual += 1
+                elif reason == "timeout":
+                    timeouts += 1
+                break
+    a_total = max(int(a_options.sum()), 1)
+    b_total = max(int(b_options.sum()), 1)
+    return {
+        "episodes": episodes,
+        "candidate_a_win_rate": a_wins / max(episodes, 1),
+        "candidate_b_win_rate": b_wins / max(episodes, 1),
+        "candidate_a_wins": a_wins,
+        "candidate_b_wins": b_wins,
+        "mutual_rate": mutual / max(episodes, 1),
+        "timeout_rate": timeouts / max(episodes, 1),
+        "candidate_a_shot_hit_rate": a_hits / a_shots if a_shots else 0.0,
+        "candidate_b_shot_hit_rate": b_hits / b_shots if b_shots else 0.0,
+        "candidate_a_options": {
+            name: float(a_options[i] / a_total)
+            for i, name in enumerate(WVR_OPTION_NAMES)
+        },
+        "candidate_b_options": {
+            name: float(b_options[i] / b_total)
+            for i, name in enumerate(WVR_OPTION_NAMES)
+        },
+    }
 
 
 def _wvr_score(evaluation: dict[str, Any]) -> float:

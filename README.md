@@ -279,6 +279,19 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
 - 训练、课程、负向结果与行为审计见
   [0019-tactical-bvr-wvr-retrain.md](docs/experiments/0019-tactical-bvr-wvr-retrain.md)。
 
+难对手直接交叉联赛（红蓝换边）与演示：
+
+- WVR 公平传感器循环赛中，新战术 MoE 对旧传感器王 0:10、对旧 smooth 0:10，
+  旧传感器王以 10:3 赢旧 smooth，暂保持王者；
+- BVR 新战术对旧 RWR 王为 2:4 直接胜，旧王暂时保住王者；
+- 记录见 [wvr_hard_league_eval.json](artifacts/wvr_hard_league_eval.json)、
+  [bvr_hard_league_eval.json](artifacts/bvr_hard_league_eval.json) 和
+  [0020-hard-opponent-leagues-and-demos.md](docs/experiments/0020-hard-opponent-leagues-and-demos.md)；
+- 演示：[WVR MoE](artifacts/videos/wvr_tactical_moe.mp4)、
+  [WVR High Yo-Yo](artifacts/videos/wvr_high_yoyo.mp4)、
+  [BVR 新战术 vs 旧王](artifacts/videos/bvr_crossplay_hard.mp4)、
+  [BVR 2 弹硬对抗](artifacts/videos/bvr_hard_match_2.mp4)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

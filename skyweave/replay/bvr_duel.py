@@ -33,6 +33,7 @@ def record_duel_episode(
     opponent_profile: str = "ace_crank",
     opponent_side: int = 1,
     self_play: bool = True,
+    opponent_policy: Any | None = None,
     max_time_s: float = 210.0,
     title: str = "Skyweave | Sensor-Only BVR Option Duel",
     policy_name: str = "sensor-only option policy",
@@ -53,6 +54,9 @@ def record_duel_episode(
     )
     device = next(policy.parameters()).device
     policy.eval()
+    red_policy = opponent_policy or policy
+    red_device = next(red_policy.parameters()).device
+    red_policy.eval()
     frames: list[BVRReplayStep] = []
     total_reward = 0.0
     previous_missiles: list[dict[str, Any]] = []
@@ -75,11 +79,11 @@ def record_duel_episode(
             if self_play:
                 red_observation = env._observation_for(1, previous_red)
                 red_option = int(
-                    policy.act(
+                    red_policy.act(
                         torch.as_tensor(
                             red_observation,
                             dtype=torch.float32,
-                            device=device,
+                            device=red_device,
                         ),
                         deterministic=True,
                     )[0].item()
@@ -155,6 +159,7 @@ def render_duel_checkpoint_replay(
     checkpoint: str | Path,
     output_path: str | Path,
     *,
+    opponent_checkpoint: str | Path | None = None,
     seed: int = 30_008,
     opponent_profile: str = "ace_crank",
     self_play: bool = True,
@@ -165,6 +170,11 @@ def render_duel_checkpoint_replay(
     title: str = "Skyweave | Sensor-Only BVR Option Duel",
 ) -> dict[str, Any]:
     policy, metadata = load_option_checkpoint(checkpoint)
+    opponent_policy = (
+        load_option_checkpoint(opponent_checkpoint)[0]
+        if opponent_checkpoint is not None
+        else None
+    )
     stage = metadata.get("stage", "checkpoint")
     gate_name = metadata.get("gate_name")
     policy_name = f"sensor-only option policy ({stage}"
@@ -176,6 +186,7 @@ def render_duel_checkpoint_replay(
         seed=seed,
         opponent_profile=opponent_profile,
         self_play=self_play,
+        opponent_policy=opponent_policy,
         title=title,
         policy_name=policy_name,
     )
@@ -192,7 +203,9 @@ def render_duel_checkpoint_replay(
     return {
         **result,
         "opponent_profile": (
-            "self_play_learned" if self_play else opponent_profile
+            str(opponent_checkpoint)
+            if opponent_checkpoint is not None
+            else ("self_play_learned" if self_play else opponent_profile)
         ),
         "termination_reason": episode.termination_reason,
         "duration_s": episode.frames[-1].end_time_s,
