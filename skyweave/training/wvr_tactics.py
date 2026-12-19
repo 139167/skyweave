@@ -1,0 +1,797 @@
+"""BC + PPO trainer and tactical auditor for sensor-only WVR options."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+import torch
+from torch import nn
+
+from ..core.wvr_tactics import (
+    OPTION_BREAK_LEFT,
+    OPTION_BREAK_RIGHT,
+    OPTION_LAG,
+    OPTION_LEAD,
+    OPTION_PURE,
+    WVR_N_OPTIONS,
+    WVR_OPTION_NAMES,
+    WVR_TACTICS_OBSERVATION_NAMES,
+    WvrTacticsEnv,
+    wvr_ace_option_for_observation,
+)
+from ..core.gym_env import OBSERVATION_NAMES
+from .bvr_duel import (
+    DuelPPOConfig,
+    OptionActorCritic,
+    _ManualAdam,
+    _compute_gae,
+    _ppo_update,
+    set_seed,
+)
+from .policy import ActorCritic, load_policy_checkpoint
+
+
+@dataclass(frozen=True)
+class WvrPPOConfig:
+    total_steps: int = 12_288
+    num_envs: int = 8
+    rollout_steps: int = 64
+    gamma: float = 0.995
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    learning_rate: float = 1.2e-4
+    entropy_coef: float = 0.004
+    value_coef: float = 0.5
+    behavior_coef: float = 0.25
+    max_grad_norm: float = 0.5
+    epochs: int = 3
+    minibatch_size: int = 256
+    hidden_sizes: tuple[int, ...] = (128, 128)
+    seed: int = 501
+    bc_steps: int = 12_000
+    bc_epochs: int = 45
+    bc_batch_size: int = 256
+    bc_learning_rate: float = 1e-3
+    eval_interval: int = 4_096
+    eval_episodes: int = 24
+    max_time_s: float = 90.0
+    observation_mode: str = "sensor"
+
+
+def save_wvr_tactics_checkpoint(
+    path: str | Path,
+    policy: OptionActorCritic,
+    metadata: dict[str, Any],
+) -> None:
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "format": "skyweave-wvr-tactics-v1",
+            "observation_dim": policy.observation_dim,
+            "n_options": policy.n_options,
+            "hidden_sizes": list(policy.hidden_sizes),
+            "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+            "option_names": list(WVR_OPTION_NAMES),
+            "exploration_mix": policy.exploration_mix,
+            "model_state_dict": policy.state_dict(),
+            "metadata": metadata,
+        },
+        output,
+    )
+
+
+def load_wvr_tactics_checkpoint(
+    path: str | Path,
+) -> tuple[OptionActorCritic, dict[str, Any]]:
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    if payload.get("format") != "skyweave-wvr-tactics-v1":
+        raise ValueError("Unsupported WVR tactics checkpoint.")
+    policy = OptionActorCritic(
+        observation_dim=int(payload["observation_dim"]),
+        n_options=int(payload["n_options"]),
+        hidden_sizes=tuple(int(v) for v in payload["hidden_sizes"]),
+        exploration_mix=float(payload.get("exploration_mix", 0.04)),
+    )
+    policy.load_state_dict(payload["model_state_dict"])
+    return policy, dict(payload.get("metadata", {}))
+
+
+class WvrMoEPolicy(nn.Module):
+    """Learned tactical gate over a fine BFM expert and discrete maneuvers."""
+
+    def __init__(
+        self,
+        gate: OptionActorCritic,
+        bfm_expert: ActorCritic,
+        metadata: dict[str, Any],
+    ) -> None:
+        super().__init__()
+        self.gate = gate
+        self.bfm_expert = bfm_expert
+        self.metadata = dict(metadata)
+        self.observation_dim = gate.observation_dim
+        self.n_options = gate.n_options
+        self.exploration_mix = 0.0
+        self.bfm_expert.eval()
+
+    def act(
+        self,
+        observations: torch.Tensor,
+        *,
+        deterministic: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        return self.gate.act(
+            observations,
+            deterministic=deterministic,
+        )
+
+    def bfm_action(self, base_observations: torch.Tensor) -> torch.Tensor:
+        return self.bfm_expert.act(
+            base_observations,
+            deterministic=True,
+        )[0]
+
+    def value(self, observations: torch.Tensor) -> torch.Tensor:
+        return self.gate.value(observations)
+
+
+def save_wvr_moe_checkpoint(
+    path: str | Path,
+    gate: OptionActorCritic,
+    bfm_expert: ActorCritic,
+    metadata: dict[str, Any],
+) -> None:
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "format": "skyweave-wvr-moe-v1",
+            "observation_dim": gate.observation_dim,
+            "n_options": gate.n_options,
+            "hidden_sizes": list(gate.hidden_sizes),
+            "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+            "option_names": list(WVR_OPTION_NAMES),
+            "gate_state_dict": gate.state_dict(),
+            "bfm_observation_dim": bfm_expert.observation_dim,
+            "bfm_action_dim": bfm_expert.action_dim,
+            "bfm_hidden_sizes": list(bfm_expert.hidden_sizes),
+            "bfm_state_dict": bfm_expert.state_dict(),
+            "metadata": metadata,
+        },
+        output,
+    )
+
+
+def load_wvr_moe_checkpoint(
+    path: str | Path,
+) -> tuple[WvrMoEPolicy, dict[str, Any]]:
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    if payload.get("format") != "skyweave-wvr-moe-v1":
+        raise ValueError("Unsupported WVR MoE checkpoint.")
+    gate = OptionActorCritic(
+        observation_dim=int(payload["observation_dim"]),
+        n_options=int(payload["n_options"]),
+        hidden_sizes=tuple(int(v) for v in payload["hidden_sizes"]),
+        exploration_mix=0.0,
+    )
+    gate.load_state_dict(payload["gate_state_dict"])
+    bfm = ActorCritic(
+        observation_dim=int(payload["bfm_observation_dim"]),
+        action_dim=int(payload["bfm_action_dim"]),
+        hidden_sizes=tuple(int(v) for v in payload["bfm_hidden_sizes"]),
+    )
+    bfm.load_state_dict(payload["bfm_state_dict"])
+    metadata = dict(payload.get("metadata", {}))
+    return WvrMoEPolicy(gate, bfm, metadata), metadata
+
+
+def _collect_wvr_bc(
+    steps: int,
+    *,
+    seed: int,
+    max_time_s: float,
+    observation_mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    env = WvrTacticsEnv(
+        seed=seed,
+        randomize=True,
+        max_time_s=max_time_s,
+        observation_mode=observation_mode,
+        curriculum_mix=True,
+    )
+    observations: list[np.ndarray] = []
+    actions: list[int] = []
+    observation, _ = env.reset(seed=seed)
+    for step in range(steps):
+        action = wvr_ace_option_for_observation(env)
+        observations.append(np.asarray(observation, dtype=np.float32))
+        actions.append(action)
+        observation, _r, terminated, truncated, _info = env.step(action)
+        if terminated or truncated:
+            observation, _ = env.reset(seed=seed + step + 1)
+    # Defensive episodes are intentionally short (the attacker starts with a
+    # gun solution), so uniform time sampling under-represents the BREAK
+    # decision by two orders of magnitude. Append explicit defensive drill
+    # states instead of hoping a few terminal transitions survive averaging.
+    defensive_steps = max(1000, steps // 8)
+    env.start_kind = "defensive"
+    observation, _ = env.reset(
+        seed=seed + 50_000,
+        options={"start_kind": "defensive"},
+    )
+    for step in range(defensive_steps):
+        action = wvr_ace_option_for_observation(env)
+        observations.append(np.asarray(observation, dtype=np.float32))
+        actions.append(action)
+        observation, _r, terminated, truncated, _info = env.step(action)
+        if terminated or truncated:
+            observation, _ = env.reset(
+                seed=seed + 50_001 + step,
+                options={"start_kind": "defensive"},
+            )
+    env.close()
+    return np.asarray(observations), np.asarray(actions, dtype=np.int64)
+
+
+def _train_weighted_bc(
+    policy: OptionActorCritic,
+    observations: np.ndarray,
+    actions: np.ndarray,
+    *,
+    epochs: int,
+    batch_size: int,
+    learning_rate: float,
+) -> float:
+    optimizer = _ManualAdam(list(policy.parameters()), lr=learning_rate)
+    obs = torch.as_tensor(observations, dtype=torch.float32)
+    actions_t = torch.as_tensor(actions, dtype=torch.int64)
+    size = obs.shape[0]
+    counts = torch.bincount(actions_t, minlength=WVR_N_OPTIONS).float()
+    weights = (
+        size / (WVR_N_OPTIONS * counts.clamp_min(1.0))
+    ).clamp_(0.25, 80.0)
+    generator = torch.Generator().manual_seed(733)
+    last_loss = 0.0
+    for _epoch in range(epochs):
+        order = torch.randperm(size, generator=generator)
+        losses: list[float] = []
+        for start in range(0, size, batch_size):
+            indices = order[start : start + batch_size]
+            logits = policy.logits(obs[indices])
+            per_sample = nn.functional.cross_entropy(
+                logits,
+                actions_t[indices],
+                label_smoothing=0.01,
+                reduction="none",
+            )
+            loss = (
+                per_sample * weights[actions_t[indices]]
+            ).mean()
+            optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
+            optimizer.step()
+            losses.append(float(loss.item()))
+        last_loss = float(np.mean(losses))
+    return last_loss
+
+
+def evaluate_wvr_tactics(
+    policy: OptionActorCritic | WvrMoEPolicy | None,
+    *,
+    episodes: int = 24,
+    seed: int = 600_000,
+    max_time_s: float = 90.0,
+    observation_mode: str = "sensor",
+    start_kind: str | None = None,
+) -> dict[str, Any]:
+    device = (
+        next(policy.parameters()).device
+        if policy is not None
+        else torch.device("cpu")
+    )
+    env = WvrTacticsEnv(
+        seed=seed,
+        randomize=True,
+        max_time_s=max_time_s,
+        observation_mode=observation_mode,
+        start_kind=start_kind,
+    )
+    outcomes: list[dict[str, Any]] = []
+    total_option_counts = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+    for episode in range(episodes):
+        observation, _ = env.reset(seed=seed + episode)
+        option_counts = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
+        previous = -1
+        switches = 0
+        break_flips = 0
+        previous_break = -1
+        engagements = 0
+        solution_steps = 0
+        threat_steps = 0
+        threat_breaks = 0
+        overshoot_steps = 0
+        speed_values: list[float] = []
+        energy_values: list[float] = []
+        angle_values: list[float] = []
+        lead_values: list[float] = []
+        shots = 0
+        hits = 0
+        total_reward = 0.0
+        while not env._done:
+            pre_concepts, _pre_target = env._perceived()
+            under_threat_at_decision = bool(
+                pre_concepts is not None
+                and pre_concepts.engagement_active
+                and pre_concepts.enemy_gun_threat
+            )
+            if policy is None:
+                option = wvr_ace_option_for_observation(env)
+            else:
+                with torch.no_grad():
+                    option = int(
+                        policy.act(
+                            torch.as_tensor(
+                                observation,
+                                dtype=torch.float32,
+                                device=device,
+                            ),
+                            deterministic=True,
+                        )[0].item()
+                    )
+            override_action = None
+            if isinstance(policy, WvrMoEPolicy) and option in {
+                OPTION_LEAD,
+                OPTION_PURE,
+            }:
+                with torch.no_grad():
+                    bfm_action = (
+                        policy.bfm_action(
+                            torch.as_tensor(
+                                observation[: len(OBSERVATION_NAMES)],
+                                dtype=torch.float32,
+                                device=device,
+                            ).unsqueeze(0)
+                        )[0]
+                        .cpu()
+                        .numpy()
+                    )
+                tactic_action = env._option_to_action(option)
+                override_action = np.asarray(bfm_action, dtype=np.float32)
+                speed_blend = float(policy.metadata.get("speed_blend", 0.5))
+                override_action[2] = (
+                    (1.0 - speed_blend) * override_action[2]
+                    + speed_blend * tactic_action[2]
+                )
+            observation, reward, terminated, truncated, info = env.step(
+                option,
+                override_action=override_action,
+            )
+            total_reward += float(reward)
+            if under_threat_at_decision:
+                threat_steps += 1
+                if option in {
+                    OPTION_BREAK_LEFT,
+                    OPTION_BREAK_RIGHT,
+                }:
+                    threat_breaks += 1
+            option_counts[option] += 1
+            if previous >= 0 and option != previous:
+                switches += 1
+            previous = option
+            if option in {OPTION_BREAK_LEFT, OPTION_BREAK_RIGHT}:
+                if (
+                    previous_break in {
+                        OPTION_BREAK_LEFT,
+                        OPTION_BREAK_RIGHT,
+                    }
+                    and previous_break != option
+                ):
+                    break_flips += 1
+                previous_break = option
+            else:
+                previous_break = -1
+            concepts = info.get("concepts") or {}
+            if concepts.get("engagement_active"):
+                engagements += 1
+                solution_steps += int(
+                    bool(concepts.get("gun_solution_ready"))
+                )
+                speed_values.append(float(concepts.get("speed_mps", 0.0)))
+                energy_values.append(
+                    float(concepts.get("energy_advantage_m", 0.0))
+                )
+                angle_values.append(
+                    float(concepts.get("angle_off_deg", 180.0))
+                )
+                lead_values.append(
+                    float(concepts.get("gun_lead_error_deg", 180.0))
+                )
+                if (
+                    concepts.get("range_km", 99.0) < 0.75
+                    and concepts.get("closure_mps", 0.0) > 70.0
+                    and not concepts.get("gun_solution_ready")
+                ):
+                    overshoot_steps += 1
+            gun_event = info.get("gun_event") or {}
+            if gun_event.get("blue_fired"):
+                shots += 1
+                hits += int(bool(gun_event.get("blue_hit")))
+            if terminated or truncated:
+                break
+        reason = str(info.get("termination_reason"))
+        total_option_counts += option_counts
+        outcomes.append(
+            {
+                "win": float(reason == "gun_hit"),
+                "death": float(reason == "blue_shot_down"),
+                "mutual": float(reason in {"mutual_gun_hit", "mutual_gun_solution"}),
+                "timeout": float(reason == "timeout"),
+                "time": float(info.get("time_s", 0.0)),
+                "return": total_reward,
+                "engagements": engagements,
+                "solution_steps": solution_steps,
+                "threat_steps": threat_steps,
+                "threat_breaks": threat_breaks,
+                "overshoot_steps": overshoot_steps,
+                "shots": shots,
+                "hits": hits,
+                "switches": switches,
+                "break_flips": break_flips,
+                "speed": float(np.mean(speed_values)) if speed_values else 0.0,
+                "energy": float(np.mean(energy_values)) if energy_values else 0.0,
+                "angle": float(np.mean(angle_values)) if angle_values else 180.0,
+                "lead": float(np.mean(lead_values)) if lead_values else 180.0,
+            }
+        )
+    env.close()
+
+    def mean(key: str) -> float:
+        return float(np.mean([float(item[key]) for item in outcomes]))
+
+    engagement_steps = sum(item["engagements"] for item in outcomes)
+    threat_steps = sum(item["threat_steps"] for item in outcomes)
+    shots = sum(item["shots"] for item in outcomes)
+    hits = sum(item["hits"] for item in outcomes)
+    option_total = max(int(total_option_counts.sum()), 1)
+    steps = sum(int(count) for count in total_option_counts)
+    return {
+        "episodes": episodes,
+        "win_rate": mean("win"),
+        "death_rate": mean("death"),
+        "mutual_rate": mean("mutual"),
+        "timeout_rate": mean("timeout"),
+        "mean_return": mean("return"),
+        "mean_time_s": mean("time"),
+        "gun_solution_step_rate": sum(
+            item["solution_steps"] for item in outcomes
+        )
+        / max(engagement_steps, 1),
+        "shots_fired": shots,
+        "shots_hit": hits,
+        "shot_hit_rate": hits / shots if shots else 0.0,
+        "overshoot_step_rate": sum(
+            item["overshoot_steps"] for item in outcomes
+        )
+        / max(engagement_steps, 1),
+        "threat_break_response_rate": sum(
+            item["threat_breaks"] for item in outcomes
+        )
+        / max(threat_steps, 1),
+        "option_switches_per_100_steps": 100.0
+        * sum(item["switches"] for item in outcomes)
+        / max(steps, 1),
+        "break_side_flips_per_episode": mean("break_flips"),
+        "mean_engagement_speed_mps": mean("speed"),
+        "mean_energy_advantage_m": mean("energy"),
+        "mean_angle_off_deg": mean("angle"),
+        "mean_gun_lead_error_deg": mean("lead"),
+        "option_distribution": {
+            name: float(total_option_counts[index] / option_total)
+            for index, name in enumerate(WVR_OPTION_NAMES)
+        },
+    }
+
+
+def _evaluate_with_defensive_probe(
+    policy: OptionActorCritic | None,
+    *,
+    episodes: int,
+    seed: int,
+    max_time_s: float,
+    observation_mode: str,
+) -> dict[str, Any]:
+    evaluation = evaluate_wvr_tactics(
+        policy,
+        episodes=episodes,
+        seed=seed,
+        max_time_s=max_time_s,
+        observation_mode=observation_mode,
+    )
+    evaluation["defensive_probe"] = evaluate_wvr_tactics(
+        policy,
+        episodes=max(16, min(32, episodes // 2)),
+        seed=seed + 500,
+        max_time_s=max_time_s,
+        observation_mode=observation_mode,
+        start_kind="defensive",
+    )
+    return evaluation
+
+
+def _wvr_score(evaluation: dict[str, Any]) -> float:
+    score = (
+        evaluation["win_rate"]
+        - 0.90 * evaluation["death_rate"]
+        - 0.25 * evaluation["timeout_rate"]
+        + 0.12 * evaluation["shot_hit_rate"]
+        + 0.06 * evaluation["threat_break_response_rate"]
+        + 0.04 * math.tanh(
+            evaluation["mean_energy_advantage_m"] / 1000.0
+        )
+        - 0.08 * evaluation["overshoot_step_rate"]
+        - 0.01
+        * evaluation["option_switches_per_100_steps"]
+    )
+    probe = evaluation.get("defensive_probe")
+    if probe is not None:
+        score += 0.12 * probe["threat_break_response_rate"]
+    return float(score)
+
+
+def train_wvr_tactics(
+    config: WvrPPOConfig,
+    output_dir: str | Path,
+    *,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    set_seed(config.seed)
+    output_path = Path(output_dir)
+    checkpoint_dir = output_path / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    policy = OptionActorCritic(
+        observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
+        n_options=WVR_N_OPTIONS,
+        hidden_sizes=config.hidden_sizes,
+        exploration_mix=0.04,
+    )
+    metadata = {
+        "stage": "wvr_tactics_bc",
+        "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+        "option_names": list(WVR_OPTION_NAMES),
+        "observation_mode": config.observation_mode,
+        "policy_observation_uses_ground_truth_target": bool(
+            config.observation_mode == "privileged"
+        ),
+        "config": asdict(config),
+    }
+    observations, actions = _collect_wvr_bc(
+        config.bc_steps,
+        seed=config.seed + 20_000,
+        max_time_s=config.max_time_s,
+        observation_mode=config.observation_mode,
+    )
+    bc_loss = _train_weighted_bc(
+        policy,
+        observations,
+        actions,
+        epochs=config.bc_epochs,
+        batch_size=config.bc_batch_size,
+        learning_rate=config.bc_learning_rate,
+    )
+    bc_eval = _evaluate_with_defensive_probe(
+        policy,
+        episodes=config.eval_episodes,
+        seed=config.seed + 30_000,
+        max_time_s=config.max_time_s,
+        observation_mode=config.observation_mode,
+    )
+    save_wvr_tactics_checkpoint(
+        checkpoint_dir / "post_bc.pt",
+        policy,
+        {**metadata, "bc_loss": bc_loss, "evaluation": bc_eval},
+    )
+    best_score = _wvr_score(bc_eval)
+    best_eval = bc_eval
+    best_path = checkpoint_dir / "best.pt"
+    save_wvr_tactics_checkpoint(
+        best_path,
+        policy,
+        {**metadata, "stage": "wvr_best_post_bc", "evaluation": bc_eval},
+    )
+
+    envs = [
+        WvrTacticsEnv(
+            seed=config.seed + index,
+            randomize=True,
+            observation_mode=config.observation_mode,
+            max_time_s=config.max_time_s,
+            curriculum_mix=True,
+        )
+        for index in range(config.num_envs)
+    ]
+    observations_now = np.stack(
+        [env.reset(seed=config.seed + i)[0] for i, env in enumerate(envs)]
+    ).astype(np.float32)
+    optimizer = _ManualAdam(
+        list(policy.parameters()),
+        lr=config.learning_rate,
+        eps=1e-5,
+    )
+    batch_size = config.num_envs * config.rollout_steps
+    iterations = max(1, config.total_steps // batch_size)
+    ppo_config = DuelPPOConfig(
+        total_steps=config.total_steps,
+        num_envs=config.num_envs,
+        rollout_steps=config.rollout_steps,
+        gamma=config.gamma,
+        gae_lambda=config.gae_lambda,
+        clip_ratio=config.clip_ratio,
+        learning_rate=config.learning_rate,
+        entropy_coef=config.entropy_coef,
+        value_coef=config.value_coef,
+        behavior_coef=config.behavior_coef,
+        max_grad_norm=config.max_grad_norm,
+        epochs=config.epochs,
+        minibatch_size=config.minibatch_size,
+        hidden_sizes=config.hidden_sizes,
+        seed=config.seed,
+        max_time_s=config.max_time_s,
+    )
+    history: list[dict[str, Any]] = []
+    metrics_path = output_path / "metrics.jsonl"
+    metrics_path.write_text("", encoding="utf-8")
+    eval_every = max(
+        1,
+        int(round(config.eval_interval / max(batch_size, 1))),
+    )
+    completed = 0
+    policy.eval()
+    for iteration in range(iterations):
+        obs_buf = np.zeros(
+            (config.rollout_steps, config.num_envs, policy.observation_dim),
+            dtype=np.float32,
+        )
+        action_buf = np.zeros(
+            (config.rollout_steps, config.num_envs),
+            dtype=np.int64,
+        )
+        teacher_buf = np.zeros_like(action_buf)
+        log_buf = np.zeros((config.rollout_steps, config.num_envs), dtype=np.float32)
+        value_buf = np.zeros_like(log_buf)
+        reward_buf = np.zeros_like(log_buf)
+        done_buf = np.zeros_like(log_buf)
+        for step in range(config.rollout_steps):
+            obs_buf[step] = observations_now
+            for index, env in enumerate(envs):
+                teacher_buf[step, index] = wvr_ace_option_for_observation(env)
+            with torch.no_grad():
+                action_t, log_t, _entropy, value_t = policy.act(
+                    torch.as_tensor(observations_now, dtype=torch.float32)
+                )
+            actions_np = action_t.numpy()
+            action_buf[step] = actions_np
+            log_buf[step] = log_t.numpy()
+            value_buf[step] = value_t.numpy()
+            next_observations = np.empty_like(observations_now)
+            for index, env in enumerate(envs):
+                obs_next, reward, terminated, truncated, _info = env.step(
+                    int(actions_np[index])
+                )
+                done = terminated or truncated
+                reward_buf[step, index] = reward
+                done_buf[step, index] = float(done)
+                if done:
+                    obs_next, _ = env.reset(
+                        seed=config.seed + 100_000 + iteration * config.num_envs + index
+                    )
+                next_observations[index] = obs_next
+            observations_now = next_observations
+        with torch.no_grad():
+            last_values = policy.value(
+                torch.as_tensor(observations_now, dtype=torch.float32)
+            ).numpy()
+        advantages, returns = _compute_gae(
+            reward_buf,
+            value_buf,
+            done_buf,
+            last_values,
+            config.gamma,
+            config.gae_lambda,
+        )
+        stats = _ppo_update(
+            policy,
+            optimizer,
+            observations=obs_buf.reshape(-1, obs_buf.shape[-1]),
+            actions=action_buf.reshape(-1),
+            old_log_probs=log_buf.reshape(-1),
+            advantages=advantages.reshape(-1),
+            returns=returns.reshape(-1),
+            teacher_actions=teacher_buf.reshape(-1),
+            config=ppo_config,
+            device=torch.device("cpu"),
+        )
+        completed += batch_size
+        record: dict[str, Any] = {
+            "iteration": iteration + 1,
+            "env_steps": completed,
+            "mean_rollout_reward": float(np.mean(reward_buf)),
+            **stats,
+        }
+        if iteration == 0 or (iteration + 1) % eval_every == 0:
+            evaluation = _evaluate_with_defensive_probe(
+                policy,
+                episodes=config.eval_episodes,
+                seed=config.seed + completed,
+                max_time_s=config.max_time_s,
+                observation_mode=config.observation_mode,
+            )
+            score = _wvr_score(evaluation)
+            record.update(
+                {
+                    "eval_win": evaluation["win_rate"],
+                    "eval_death": evaluation["death_rate"],
+                    "eval_hit_rate": evaluation["shot_hit_rate"],
+                    "eval_energy": evaluation["mean_energy_advantage_m"],
+                    "eval_speed": evaluation["mean_engagement_speed_mps"],
+                    "eval_score": score,
+                }
+            )
+            if score > best_score:
+                best_score = score
+                best_eval = evaluation
+                save_wvr_tactics_checkpoint(
+                    best_path,
+                    policy,
+                    {
+                        **metadata,
+                        "stage": "wvr_best_ppo",
+                        "env_steps": completed,
+                        "evaluation": evaluation,
+                    },
+                )
+        history.append(record)
+        with metrics_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record) + "\n")
+        if progress_callback is not None:
+            progress_callback(record)
+    final_eval = _evaluate_with_defensive_probe(
+        policy,
+        episodes=config.eval_episodes,
+        seed=config.seed + 800_000,
+        max_time_s=config.max_time_s,
+        observation_mode=config.observation_mode,
+    )
+    save_wvr_tactics_checkpoint(
+        checkpoint_dir / "latest.pt",
+        policy,
+        {
+            **metadata,
+            "stage": "wvr_tactics_latest",
+            "env_steps": completed,
+            "evaluation": final_eval,
+        },
+    )
+    for env in envs:
+        env.close()
+    summary = {
+        "config": asdict(config),
+        "bc_loss": bc_loss,
+        "post_bc_eval": bc_eval,
+        "best_eval": best_eval,
+        "final_eval": final_eval,
+        "best_checkpoint": str(best_path),
+        "final_checkpoint": str(checkpoint_dir / "latest.pt"),
+        "history": history,
+    }
+    (output_path / "summary.json").write_text(
+        json.dumps(summary, indent=2),
+        encoding="utf-8",
+    )
+    return summary

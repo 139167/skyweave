@@ -266,6 +266,19 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
 完整设计、负向候选与迭代记录见
 [0018-rwr-tiers-and-team-bvr.md](docs/experiments/0018-rwr-tiers-and-team-bvr.md)。
 
+可解释战术版 1v1 模型：
+
+- BVR：[ppo_bvr_tactical.pt](artifacts/ppo_bvr_tactical.pt)，64 场原始自博弈
+  直接决策率 23.4%、双方发射/连续照射 59.4%、蓝/红命中率 21.1%/18.4%，
+  519 个持续发射告警步中 92.1% 执行 notch，16 场释放 177 包箔条；
+- WVR：[ppo_wvr_tactical_moe.pt](artifacts/ppo_wvr_tactical_moe.pt)，传感器
+  战术门控 + 连续 BFM 专家；100 场胜率 81%、0 阵亡、平均能量差从旧模型
+  −223 m 改善到 −136 m，六点防御开局 BREAK 响应 100%；
+- 数据：[bvr_tactical_eval.json](artifacts/bvr_tactical_eval.json)、
+  [wvr_tactical_moe_eval.json](artifacts/wvr_tactical_moe_eval.json)；
+- 训练、课程、负向结果与行为审计见
+  [0019-tactical-bvr-wvr-retrain.md](docs/experiments/0019-tactical-bvr-wvr-retrain.md)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

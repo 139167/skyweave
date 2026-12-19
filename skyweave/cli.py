@@ -614,6 +614,30 @@ def build_parser() -> argparse.ArgumentParser:
         default="artifacts/viewer/bvr_team4v4.html",
     )
 
+    wvr_train = subparsers.add_parser(
+        "wvr-tactics-train",
+        help="Train the sensor-only discrete BFM option policy (BC + PPO).",
+    )
+    wvr_train.add_argument("--steps", type=int, default=12_288)
+    wvr_train.add_argument("--bc-steps", type=int, default=12_000)
+    wvr_train.add_argument("--bc-epochs", type=int, default=45)
+    wvr_train.add_argument("--seed", type=int, default=501)
+    wvr_train.add_argument("--output", type=str, default="runs/wvr_tactics")
+
+    wvr_eval = subparsers.add_parser(
+        "wvr-tactics-eval",
+        help="Audit a WVR tactical or MoE checkpoint on sensor-only BFM.",
+    )
+    wvr_eval.add_argument("--checkpoint", type=str, required=True)
+    wvr_eval.add_argument("--episodes", type=int, default=100)
+    wvr_eval.add_argument("--seed", type=int, default=730_000)
+    wvr_eval.add_argument(
+        "--start-kind",
+        choices=("standard", "defensive", "offensive", "merge", "low_energy"),
+        default="standard",
+    )
+    wvr_eval.add_argument("--output", type=str, default=None)
+
     a2a_eval = subparsers.add_parser(
         "a2a-eval",
         help="Evaluate the frozen BVR→WVR hierarchical policies and rule BVR baseline.",
@@ -1375,6 +1399,66 @@ def main(argv: list[str] | None = None) -> int:
             max_time_s=args.max_time,
         )
         print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "wvr-tactics-train":
+        from .training.wvr_tactics import WvrPPOConfig, train_wvr_tactics
+
+        config = WvrPPOConfig(
+            total_steps=args.steps,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            seed=args.seed,
+        )
+
+        def wvr_report(row: dict) -> None:
+            if "eval_score" in row:
+                print(
+                    f"iter={row['iteration']:03d} "
+                    f"steps={row['env_steps']:06d} "
+                    f"win={row['eval_win']:.3f} "
+                    f"death={row['eval_death']:.3f} "
+                    f"hit={row['eval_hit_rate']:.3f} "
+                    f"energy={row['eval_energy']:.0f} "
+                    f"speed={row['eval_speed']:.0f}"
+                )
+
+        summary = train_wvr_tactics(
+            config,
+            args.output,
+            progress_callback=wvr_report,
+        )
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.command == "wvr-tactics-eval":
+        from pathlib import Path
+
+        from .training.wvr_tactics import (
+            evaluate_wvr_tactics,
+            load_wvr_moe_checkpoint,
+            load_wvr_tactics_checkpoint,
+        )
+
+        try:
+            policy, _metadata = load_wvr_moe_checkpoint(args.checkpoint)
+        except ValueError:
+            policy, _metadata = load_wvr_tactics_checkpoint(args.checkpoint)
+        start_kind = None if args.start_kind == "standard" else args.start_kind
+        report = evaluate_wvr_tactics(
+            policy,
+            episodes=args.episodes,
+            seed=args.seed,
+            start_kind=start_kind,
+        )
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report, indent=2))
         return 0
 
     if args.command == "a2a-eval":
