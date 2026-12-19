@@ -762,16 +762,27 @@ class TeamBVREnv:
         ):
             return requested
         own = self.agents[index]
-        outgoing_supported = any(
-            missile.alive
+        supported = [
+            missile
+            for missile in self.missiles
+            if missile.alive
             and missile.owner_index == index
             and self.missile_guidance.get(
                 missile.missile_id,
                 (False, False, False),
             )[0]
-            for missile in self.missiles
+        ]
+        own_age = max((missile.age_s for missile in supported), default=-1.0)
+        incoming_age = (
+            float(rwr.launch_age_s)
+            if math.isfinite(rwr.launch_age_s)
+            else 0.0
         )
-        if outgoing_supported and self.tracks[index].lock:
+        if (
+            supported
+            and self.tracks[index].lock
+            and own_age >= incoming_age + 1.0
+        ):
             if requested in (OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT):
                 return requested
             target_bearing = (

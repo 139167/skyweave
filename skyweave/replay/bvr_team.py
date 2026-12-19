@@ -32,7 +32,7 @@ def _safe(value: Any) -> Any:
 def record_team_bvr_episode(
     checkpoint: str | Path,
     *,
-    seed: int = 60_007,
+    seed: int = 60_511,
     max_time_s: float = 210.0,
     safety_supervisor: bool = True,
 ) -> dict[str, Any]:
@@ -158,7 +158,7 @@ def export_team_bvr_interactive(
     checkpoint: str | Path,
     output_path: str | Path,
     *,
-    seed: int = 60_007,
+    seed: int = 60_511,
     max_time_s: float = 210.0,
 ) -> dict[str, Any]:
     payload = record_team_bvr_episode(

@@ -256,7 +256,8 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
   [bvr_duel_rwr_eval.json](artifacts/bvr_duel_rwr_eval.json)；
 - 真正共享八机战场的 4v4 模型为
   [ppo_bvr_team4v4.pt](artifacts/ppo_bvr_team4v4.pt)，延迟安全罩部署下
-  48 场蓝/红胜率各 12.5%，双方各命中约 2.8 架/局、每机约 8.3 包箔条，
+  48 场蓝/红胜率 2.1%/14.6%，双方各命中约 2.0/2.4 架/局、每机约 7.8 包箔条；
+  持续发射告警下执行 notch 而非继续 crank 直飞，
   详见 [bvr_team4v4_eval.json](artifacts/bvr_team4v4_eval.json)；
 - 4v4 交互复盘：[bvr_team4v4.html](artifacts/viewer/bvr_team4v4.html)；
   1v1 新 RWR 复盘：[bvr_duel_rwr.mp4](artifacts/videos/bvr_duel_rwr.mp4)、

@@ -373,13 +373,33 @@ class BVRDuelEnv(gym.Env):
             return requested_option
         own = self.env.agents[index]
         own_outgoing = self.env.outgoing_missiles_for(index)
-        own_supported = any(
-            self.env.missile_guidance_flags(missile.missile_id).guided
+        supported_missiles = [
+            missile
             for missile in own_outgoing
-        )
+            if self.env.missile_guidance_flags(
+                missile.missile_id
+            ).guided
+        ]
+        own_supported = bool(supported_missiles)
         crank_options = {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}
         notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
-        if own_supported and self.env.radar_lock[index]:
+        own_age = (
+            max(float(missile.age_s) for missile in supported_missiles)
+            if supported_missiles
+            else -1.0
+        )
+        incoming_age = (
+            float(rwr.launch_age_s)
+            if math.isfinite(rwr.launch_age_s)
+            else 0.0
+        )
+        # Only trade survival for illumination when our supported missile has
+        # a clear head start over the incoming round. Otherwise defend.
+        if (
+            own_supported
+            and self.env.radar_lock[index]
+            and own_age >= incoming_age + 1.0
+        ):
             if requested_option in crank_options:
                 return requested_option
             metrics = self.env._sensor_target_metrics(index)
@@ -862,10 +882,12 @@ def ace_option_for_observation(
     base_env = env.env
     own_index = env.learner_index
     own_outgoing = base_env.outgoing_missiles_for(own_index)
-    own_supported = any(
-        base_env.missile_guidance_flags(missile.missile_id).guided
+    supported_missiles = [
+        missile
         for missile in own_outgoing
-    )
+        if base_env.missile_guidance_flags(missile.missile_id).guided
+    ]
+    own_supported = bool(supported_missiles)
     rwr = base_env.sensor_model.rwr[own_index]
     own = base_env.agents[own_index]
     launch_age = rwr.launch_age_s
@@ -889,7 +911,18 @@ def ace_option_for_observation(
     # supports the own SARH missile from a 45-degree crank instead of beaming
     # and immediately making the own shot ballistic. This is the key
     # counter-launch behaviour that prevents mutual chaff-and-notch waste.
-    if defense_active and own_outgoing and own_supported:
+    own_age = (
+        max(float(missile.age_s) for missile in supported_missiles)
+        if supported_missiles
+        else -1.0
+    )
+    incoming_age = float(launch_age) if math.isfinite(launch_age) else 0.0
+    if (
+        defense_active
+        and own_outgoing
+        and own_supported
+        and own_age >= incoming_age + 1.0
+    ):
         if previous in crank_options:
             return previous
         metrics = base_env._sensor_target_metrics(own_index)

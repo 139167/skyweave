@@ -606,7 +606,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="artifacts/ppo_bvr_team4v4.pt",
     )
-    team_viewer.add_argument("--seed", type=int, default=60_007)
+    team_viewer.add_argument("--seed", type=int, default=60_511)
     team_viewer.add_argument("--max-time", type=float, default=210.0)
     team_viewer.add_argument(
         "--output",
