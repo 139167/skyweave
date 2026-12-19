@@ -1,0 +1,81 @@
+{
+  "challenger": "runs/wvr_hard_challenger_v2/checkpoints/best.pt",
+  "vs_hard_v2": {
+    "episodes": 64,
+    "candidate_a_win_rate": 0.09375,
+    "candidate_b_win_rate": 0.078125,
+    "candidate_a_wins": 6,
+    "candidate_b_wins": 5,
+    "mutual_rate": 0.0,
+    "timeout_rate": 0.828125,
+    "candidate_a_shot_hit_rate": 0.5454545454545454,
+    "candidate_b_shot_hit_rate": 0.5555555555555556,
+    "candidate_a_options": {
+      "LEAD_PURSUIT": 0.0,
+      "PURE_PURSUIT": 0.0,
+      "LAG_PURSUIT": 0.0,
+      "HIGH_YOYO": 0.0,
+      "EXTEND_ACCELERATE": 0.0,
+      "BREAK_LEFT": 0.0,
+      "BREAK_RIGHT": 0.0,
+      "ENERGY_CLIMB": 0.0
+    },
+    "candidate_b_options": {
+      "LEAD_PURSUIT": 0.0,
+      "PURE_PURSUIT": 0.0,
+      "LAG_PURSUIT": 0.0,
+      "HIGH_YOYO": 0.0,
+      "EXTEND_ACCELERATE": 0.0,
+      "BREAK_LEFT": 0.0,
+      "BREAK_RIGHT": 0.0,
+      "ENERGY_CLIMB": 0.0
+    }
+  },
+  "vs_original_king": {
+    "episodes": 64,
+    "candidate_a_win_rate": 0.015625,
+    "candidate_b_win_rate": 0.171875,
+    "candidate_a_wins": 1,
+    "candidate_b_wins": 11,
+    "mutual_rate": 0.0,
+    "timeout_rate": 0.8125,
+    "candidate_a_shot_hit_rate": 0.25,
+    "candidate_b_shot_hit_rate": 0.6875,
+    "candidate_a_options": {
+      "LEAD_PURSUIT": 0.0,
+      "PURE_PURSUIT": 0.0,
+      "LAG_PURSUIT": 0.0,
+      "HIGH_YOYO": 0.0,
+      "EXTEND_ACCELERATE": 0.0,
+      "BREAK_LEFT": 0.0,
+      "BREAK_RIGHT": 0.0,
+      "ENERGY_CLIMB": 0.0
+    },
+    "candidate_b_options": {
+      "LEAD_PURSUIT": 0.0,
+      "PURE_PURSUIT": 0.0,
+      "LAG_PURSUIT": 0.0,
+      "HIGH_YOYO": 0.0,
+      "EXTEND_ACCELERATE": 0.0,
+      "BREAK_LEFT": 0.0,
+      "BREAK_RIGHT": 0.0,
+      "ENERGY_CLIMB": 0.0
+    }
+  },
+  "decision": "retain_original_king",
+  "round_robin_standings": {
+    "original_sensor_king": {
+      "wins": 17,
+      "losses": 9
+    },
+    "hard_v2": {
+      "wins": 13,
+      "losses": 12
+    },
+    "hard_v3": {
+      "wins": 7,
+      "losses": 16
+    }
+  },
+  "reason": "non_transitive_cycle: v2 beats original 8-6, v3 beats v2 6-5, but v3 loses to original 1-11; overall wins select original sensor king"
+}

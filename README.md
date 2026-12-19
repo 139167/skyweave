@@ -292,6 +292,17 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
   [BVR 新战术 vs 旧王](artifacts/videos/bvr_crossplay_hard.mp4)、
   [BVR 2 弹硬对抗](artifacts/videos/bvr_hard_match_2.mp4)。
 
+冻结强王后的进化结果：
+
+- WVR hard_v2 残差挑战者 64 场对原传感器王 **8:6**、对旧 smooth **11:6**；
+- 第二代 hard_v3 虽 6:5 赢 hard_v2，却 1:11 输原王，形成循环；按三方循环
+  总净胜，原传感器王 +8、hard_v2 +1、hard_v3 −9，原王保留，hard_v2 保留为
+  专门克制候选；
+- BVR 对旧 RWR 王的 8,192 步硬对手挑战者仅 1:7，直接淘汰；
+- 逐轮记录见 [0021-hard-opponent-evolution.md](docs/experiments/0021-hard-opponent-evolution.md)，
+  新 WVR 挑战者演示：
+  [wvr_hard_challenger.mp4](artifacts/videos/wvr_hard_challenger.mp4)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

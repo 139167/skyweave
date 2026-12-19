@@ -114,6 +114,16 @@ class WvrVersusEnv:
         finally:
             self._swap()
 
+    def potential(self, side: int) -> float:
+        adapter = self.wt_blue if side == 0 else self.wt_red
+        if side == 0:
+            return float(adapter._potential())
+        self._swap()
+        try:
+            return float(adapter._potential())
+        finally:
+            self._swap()
+
     @staticmethod
     def _action_to_target(
         own: Any,

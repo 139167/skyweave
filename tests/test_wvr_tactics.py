@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from skyweave.core.wvr_tactics import (
     OPTION_BREAK_LEFT,
@@ -19,6 +20,11 @@ from skyweave.training.wvr_tactics import (
     save_wvr_moe_checkpoint,
 )
 from skyweave.core.wvr_versus import WvrVersusEnv
+from skyweave.training.wvr_hard import (
+    WvrHardResidualPolicy,
+    load_wvr_hard_checkpoint,
+    save_wvr_hard_checkpoint,
+)
 
 
 def test_wvr_tactics_observation_and_distance_curriculum() -> None:
@@ -102,3 +108,26 @@ def test_wvr_versus_env_has_two_independent_sensor_stations() -> None:
     assert red_after.shape == (33,)
     assert not done
     assert info["time_s"] > 0.0
+
+
+def test_hard_residual_starts_equivalent_to_frozen_king(tmp_path) -> None:
+    king = ActorCritic(33, 3, hidden_sizes=(16, 16))
+    challenger = WvrHardResidualPolicy(king, hidden_sizes=(16, 16))
+    observations = torch.randn((4, len(WVR_TACTICS_OBSERVATION_NAMES)))
+    with torch.no_grad():
+        challenger_mean = torch.tanh(challenger.actor(observations))
+        king_mean = torch.tanh(king.actor(observations[:, :33]))
+    assert torch.allclose(challenger_mean, king_mean, atol=1e-6)
+
+    path = tmp_path / "hard.pt"
+    save_wvr_hard_checkpoint(
+        path,
+        challenger,
+        {
+            "king_checkpoint": "artifacts/ppo_wvr_sensor.pt",
+            "stage": "test",
+        },
+    )
+    loaded, metadata = load_wvr_hard_checkpoint(path)
+    assert metadata["stage"] == "test"
+    assert loaded.observation_dim == len(WVR_TACTICS_OBSERVATION_NAMES)

@@ -1,0 +1,36 @@
+{
+  "challenger": "runs/bvr_hard_challenger_v1/checkpoints/best.pt",
+  "vs_rwr_king": {
+    "episodes": 64,
+    "candidate_a_direct_wins": 1,
+    "candidate_b_direct_wins": 7,
+    "candidate_a_win_rate": 0.015625,
+    "candidate_b_win_rate": 0.109375,
+    "timeout_rate": 0.53125,
+    "merge_rate": 0.34375,
+    "both_launched_rate": 0.671875,
+    "candidate_a_launches": 44,
+    "candidate_b_launches": 84,
+    "candidate_a_hits": 1,
+    "candidate_b_hits": 7,
+    "candidate_a_shot_pk": 0.022727272727272728,
+    "candidate_b_shot_pk": 0.08333333333333333
+  },
+  "vs_initial_tactical": {
+    "episodes": 64,
+    "candidate_a_direct_wins": 4,
+    "candidate_b_direct_wins": 9,
+    "candidate_a_win_rate": 0.0625,
+    "candidate_b_win_rate": 0.140625,
+    "timeout_rate": 0.296875,
+    "merge_rate": 0.484375,
+    "both_launched_rate": 0.515625,
+    "candidate_a_launches": 38,
+    "candidate_b_launches": 38,
+    "candidate_a_hits": 5,
+    "candidate_b_hits": 10,
+    "candidate_a_shot_pk": 0.13157894736842105,
+    "candidate_b_shot_pk": 0.2631578947368421
+  },
+  "decision": "retain_king"
+}

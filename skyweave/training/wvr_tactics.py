@@ -534,7 +534,10 @@ def _versus_action(
 ) -> tuple[int, np.ndarray]:
     device = next(policy.parameters()).device
     base_observation = env.base_observation(side)
-    if isinstance(policy, ActorCritic):
+    if (
+        isinstance(policy, ActorCritic)
+        and policy.observation_dim == len(OBSERVATION_NAMES)
+    ):
         with torch.no_grad():
             action = (
                 policy.act(
@@ -550,6 +553,22 @@ def _versus_action(
             )
         return -1, np.asarray(action, dtype=np.float32)
     tactic_observation = env.tactic_observation(side, previous_option)
+    if isinstance(policy, ActorCritic):
+        with torch.no_grad():
+            action = (
+                policy.act(
+                    torch.as_tensor(
+                        tactic_observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ).unsqueeze(0),
+                    deterministic=True,
+                )[0]
+                [0]
+                .cpu()
+                .numpy()
+            )
+        return -1, np.asarray(action, dtype=np.float32)
     with torch.no_grad():
         option = int(
             policy.act(

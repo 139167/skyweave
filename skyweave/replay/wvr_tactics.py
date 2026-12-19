@@ -20,12 +20,16 @@ from ..training.wvr_tactics import (
     WvrMoEPolicy,
     load_wvr_moe_checkpoint,
 )
+from ..training.wvr_hard import (
+    WvrHardResidualPolicy,
+    load_wvr_hard_checkpoint,
+)
 from .recorder import record_episode
 from .renderer import render_replay
 
 
 class _Runner:
-    def __init__(self, policy: WvrMoEPolicy) -> None:
+    def __init__(self, policy: WvrMoEPolicy | WvrHardResidualPolicy) -> None:
         self.policy = policy
         self.adapter: WvrTacticsEnv | None = None
         self.base_env: AirCombatEnv | None = None
@@ -52,6 +56,21 @@ class _Runner:
         self.adapter.previous_option = self.previous_option
         tactic_observation = self.adapter._observation()
         device = next(self.policy.parameters()).device
+        if isinstance(self.policy, WvrHardResidualPolicy):
+            with torch.no_grad():
+                action = (
+                    self.policy.act(
+                        torch.as_tensor(
+                            tactic_observation,
+                            dtype=torch.float32,
+                            device=device,
+                        ).unsqueeze(0),
+                        deterministic=True,
+                    )[0][0]
+                    .cpu()
+                    .numpy()
+                )
+            return np.asarray(action, dtype=np.float32)
         with torch.no_grad():
             option = int(
                 self.policy.act(
@@ -101,7 +120,10 @@ def render_wvr_moe_replay(
     fps: int = 10,
     title: str = "Skyweave | Sensor-Only WVR | Tactical MoE",
 ) -> dict[str, Any]:
-    policy, metadata = load_wvr_moe_checkpoint(checkpoint)
+    try:
+        policy, metadata = load_wvr_moe_checkpoint(checkpoint)
+    except ValueError:
+        policy, metadata = load_wvr_hard_checkpoint(checkpoint)
     runner = _Runner(policy)
 
     def decision_fn(env: AirCombatEnv) -> dict[str, Any]:
