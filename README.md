@@ -226,6 +226,17 @@ SARH BVR+冻结 WVR 胜率 **97.7%**、阵亡 0%、互毁 0%、超时 2.3%，平
 [0015-semi-active-sarh-retrain.md](docs/experiments/0015-semi-active-sarh-retrain.md)，
 逐 seed 结果见 [a2a_eval.json](artifacts/a2a_eval.json)。
 
+纯 BVR 可解释战术选项与双边自博弈模型为
+[ppo_bvr_duel_selfplay.pt](artifacts/ppo_bvr_duel_selfplay.pt)。红蓝双方都使用
+各自机载观测选择 `PRESS / LAUNCH / CRANK / BEAM / NOTCH / DRAG`，不再把红方
+固定在规则脚本上。独立 96 场纯 BVR 评测中，双方都至少发射一次的比例为
+**85.4%**，双方导弹都进入连续照射阶段的比例为 **85.4%**，BVR 直接决策率
+**35.4%**（蓝 14.6% / 红 20.8%），WVR 汇合率 9.4%，超时率 52.1%；模型和
+局限见 [0016-bvr-duel-options-selfplay.md](docs/experiments/0016-bvr-duel-options-selfplay.md)。
+双边对杀复盘见
+[bvr_duel_selfplay.mp4](artifacts/videos/bvr_duel_selfplay.mp4) 与
+[bvr_duel_selfplay.html](artifacts/viewer/bvr_duel_selfplay.html)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

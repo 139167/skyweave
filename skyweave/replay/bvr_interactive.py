@@ -94,6 +94,7 @@ def build_bvr_interactive_payload(
             "radarRangeKm": float(episode.tactical.radar_range_km),
             "visualRangeKm": float(episode.tactical.visual_range_km),
             "observationMode": episode.observation_mode,
+            "redRole": episode.red_label,
             "sensorConfig": episode.sensor_config or {},
             "initialView": initial_view,
             "initialAircraft": int(initial_aircraft),
@@ -270,6 +271,7 @@ _HTML_TEMPLATE = r"""<!doctype html>
 </div>
 <script>
 const DATA = __REPLAY_DATA__;
+const RED_ROLE = DATA.redRole || 'RULE OPPONENT';
 const W = 1280, H = 720, ALT_EX = 2.5;
 const canvas = document.getElementById('scene');
 const ctx = canvas.getContext('2d');
@@ -589,7 +591,7 @@ function legacyDrawSensorSidebar(frame,st,track,rwr,fi){
   ctx.fillStyle=DDI_GREEN;ctx.font='bold 16px ui-monospace,monospace';
   ctx.fillText(`SENSOR STATION · ${selected===0?'BLUE':'RED'}`,px+18,py+27);
   ctx.font='12px ui-monospace,monospace';ctx.fillStyle=DDI_TEXT;
-  ctx.fillText(`${selected===0?'LEARNED PPO':'RULE OPPONENT'} · ${st.alive?'ALIVE':'DOWN'}`,px+18,py+48);
+  ctx.fillText(`${selected===0?'LEARNED PPO':RED_ROLE} · ${st.alive?'ALIVE':'DOWN'}`,px+18,py+48);
   ctx.fillText(`ALT ${(st.alt/1000).toFixed(2)} KM   V ${st.speed.toFixed(0)} M/S   ${st.load.toFixed(1)} G`,px+18,py+68);
   const hdg=((st.yaw*180/Math.PI)%360+360)%360;
   ctx.fillText(`HDG ${hdg.toFixed(1)}°   MSL ${st.missiles}   CHAFF ${st.flares}   HP ${Math.round(st.health*100)}%`,px+18,py+88);
@@ -779,7 +781,7 @@ function drawSensorSidebar(frame,st,track,rwr,metrics,fi){
   ctx.fillStyle=DDI_GREEN;ctx.font='bold 15px ui-monospace,monospace';ctx.fillText(`RDR ATTK / SENSOR · ${selected===0?'BLUE':'RED'}`,px+16,py+24);
   ctx.font='11px ui-monospace,monospace';ctx.fillStyle=DDI_TEXT;
   const hdg=((st.yaw*180/Math.PI)%360+360)%360;
-  ctx.fillText(`${selected===0?'LEARNED PPO':'RULE OPPONENT'} · ${st.alive?'ALIVE':'DOWN'} · HP ${Math.round(st.health*100)}%`,px+16,py+43);
+  ctx.fillText(`${selected===0?'LEARNED PPO':RED_ROLE} · ${st.alive?'ALIVE':'DOWN'} · HP ${Math.round(st.health*100)}%`,px+16,py+43);
   ctx.fillText(`OWN M${(st.speed/340).toFixed(2)}  ALT ${(st.alt*3.28084/1000).toFixed(1)}K  HDG ${hdg.toFixed(1)}°  ${st.load.toFixed(1)}G  MSL ${st.missiles}`,px+16,py+60);
   let y=py+82;
   function section(title){ctx.fillStyle=DDI_GREEN;ctx.font='bold 11px ui-monospace,monospace';ctx.fillText(title,px+16,y);y+=18;}
@@ -879,8 +881,8 @@ for(let i=0;i<frames.length;i++){
 function drawResultBanner(frame){
   if(!frame.terminationReason)return;
   let text=frame.terminationReason.replaceAll('_',' ').toUpperCase(), col=AMBER;
-  if(frame.terminationReason.startsWith('blue_win')){text=selected===0?'BLUE WIN':'RED DOWN';col=selected===0?GREEN:RED;}
-  else if(frame.terminationReason.startsWith('blue_shot_down')){text=selected===1?'RED WIN':'BLUE DOWN';col=selected===1?GREEN:RED;}
+  if(frame.terminationReason==='blue_win'){text=selected===0?'BLUE BVR KILL':'RED DOWN';col=selected===0?GREEN:RED;}
+  else if(frame.terminationReason==='blue_shot_down'){text=selected===1?'RED BVR KILL':'BLUE DOWN';col=selected===1?GREEN:RED;}
   ctx.fillStyle='rgba(2,9,15,.9)';ctx.fillRect(24,H-64,420,44);ctx.strokeStyle=col;ctx.lineWidth=2;ctx.strokeRect(24,H-64,420,44);
   ctx.fillStyle=col;ctx.font='bold 16px ui-monospace,monospace';ctx.fillText('RESULT: '+text,40,H-36);
 }
@@ -895,7 +897,8 @@ function render(){
   timeline.value=time;
   clockEl.textContent=`${fmtTime(time)} / ${fmtTime(DATA.duration)}`;
   const names={global:'GLOBAL · OMNISCIENT DEBUG',chase:'ATTACHED AIRCRAFT CAMERA',sensor:'ONBOARD SENSOR · NO GROUND TRUTH'};
-  badge.textContent=`${names[view]} · ${selected===0?'BLUE':'RED'}`;
+  const option=base.frame.decisionIntent ? ` · ${base.frame.decisionIntent}` : '';
+  badge.textContent=`${names[view]} · ${selected===0?'BLUE':'RED'}${option}`;
   if(selected===0)badge.style.borderColor='#38bdf8';else badge.style.borderColor='#fb7185';
   if(view==='sensor')badge.style.borderColor=DDI_GREEN;
 }

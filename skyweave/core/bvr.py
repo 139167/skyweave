@@ -782,6 +782,8 @@ class BVREnv(gym.Env):
     def step(
         self,
         action: NDArray[np.float32],
+        *,
+        opponent_action: NDArray[np.float32] | None = None,
     ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, Any]]:
         if self.done:
             raise RuntimeError("step() called on a finished BVREnv; call reset().")
@@ -793,7 +795,15 @@ class BVREnv(gym.Env):
         learner_action = np.clip(learner_action, -1.0, 1.0)
         raw_actions = [
             learner_action.astype(np.float32),
-            self.rule_action(1),
+            (
+                self.rule_action(1)
+                if opponent_action is None
+                else np.clip(
+                    np.asarray(opponent_action, dtype=np.float32).reshape(4),
+                    -1.0,
+                    1.0,
+                )
+            ),
         ]
         previous_action = (
             self._last_action.copy() if self._has_last_action else None

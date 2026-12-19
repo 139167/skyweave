@@ -35,12 +35,15 @@ class MissileConfig:
     seeker_gimbal_deg: float = 0.0
     datalink_range_km: float = 95.0
     notch_dot_threshold: float = 0.28
-    notch_min_range_km: float = 5.0
+    # Short-range Doppler-resolution burn-through. Outside this range a
+    # stationary-in-range beam can hide in the notch; inside it the radar
+    # retains enough angular/range resolution to keep illuminating the target.
+    notch_min_range_km: float = 12.0
     notch_break_s: float = 1.5
-    chaff_range_km: float = 20.0
-    chaff_base_probability: float = 0.18
-    chaff_beam_bonus: float = 0.30
-    decoy_duration_s: float = 5.0
+    chaff_range_km: float = 15.0
+    chaff_base_probability: float = 0.08
+    chaff_beam_bonus: float = 0.12
+    decoy_duration_s: float = 3.0
 
 
 @dataclass

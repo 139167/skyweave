@@ -27,6 +27,9 @@ class SensorConfig:
     radar_min_detection_probability: float = 0.18
     radar_range_falloff: float = 0.72
     radar_notch_detection_probability: float = 0.04
+    # Inside this range the target fills enough of the Doppler cell that the
+    # simple pulse-Doppler notch model no longer grants automatic invisibility.
+    radar_notch_min_range_km: float = 12.0
     radar_position_sigma_base_m: float = 120.0
     radar_position_sigma_per_km_m: float = 12.0
     radar_velocity_sigma_base_mps: float = 6.0
@@ -457,7 +460,7 @@ class SensorSuite:
             target_speed = max(target.speed_mps, 1e-6)
             target_velocity_dir = target.velocity_ned_mps / target_speed
             target_notching = bool(
-                range_m / 1000.0 >= 5.0
+                range_m / 1000.0 >= self.config.radar_notch_min_range_km
                 and abs(float(np.dot(target_velocity_dir, los))) <= 0.28
             )
             geometry = bool(
@@ -612,7 +615,7 @@ class RadarRWRModel:
             target_speed = max(target.speed_mps, 1e-6)
             target_dir = target.velocity_ned_mps / target_speed
             target_notching = bool(
-                range_m / 1000.0 >= 5.0
+                range_m / 1000.0 >= self.config.radar_notch_min_range_km
                 and abs(float(np.dot(target_dir, los))) <= 0.28
             )
             geometry = bool(

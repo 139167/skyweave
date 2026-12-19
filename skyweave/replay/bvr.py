@@ -85,6 +85,7 @@ class BVRReplayEpisode:
     max_time_s: float
     observation_mode: str = "privileged"
     sensor_config: dict[str, Any] | None = None
+    red_label: str = "RULE OPPONENT"
 
 
 def record_bvr_episode(
@@ -512,7 +513,7 @@ def _draw_frame(
             scene,
             state,
             _agent_color(index),
-            "BLUE LEARNER" if index == 0 else "RED RULE OPPONENT",
+            "BLUE LEARNER" if index == 0 else f"RED {episode.red_label}",
             selected=index == 0,
             label_offset_y=-24.0 if index == 0 else 14.0,
         )
@@ -537,7 +538,7 @@ def _draw_frame(
 
     for index, state in enumerate(states):
         color = _agent_color(index)
-        side = "BLUE LEARNER" if index == 0 else "RED OPPONENT"
+        side = "BLUE LEARNER" if index == 0 else f"RED {episode.red_label}"
         draw.text(
             (panel_x0 + 16, row_y),
             side,
@@ -953,7 +954,9 @@ def _draw_sensor_scope_frame(
     selected_color = BLUE if selected_index == 0 else RED
     side_name = "BLUE" if selected_index == 0 else "RED"
     role_name = (
-        "LEARNED PPO" if selected_index == 0 else "RULE OPPONENT"
+        "LEARNED PPO"
+        if selected_index == 0
+        else episode.red_label
     )
     sensor = _sensor_state_at(frame, selected_index, u) or {}
     track = sensor.get("track", {})
@@ -1470,6 +1473,7 @@ def render_bvr_replay(
     fps: int = 10,
     hold_seconds: float = 1.5,
     view_aircraft: str | None = None,
+    poster_fraction: float = 0.78,
 ) -> dict[str, Any]:
     """Render a recorded BVR episode to MP4 with Pillow and ffmpeg."""
     selected_index = _selected_aircraft_index(view_aircraft)
@@ -1553,7 +1557,8 @@ def render_bvr_replay(
     missile_trails: dict[int, list[np.ndarray]] = {}
     frame_index = 0
     poster_saved = False
-    poster_fraction = 0.22 if selected_index is not None else 0.78
+    if selected_index is not None:
+        poster_fraction = 0.22
     poster_target = max(0, int(total_frames * poster_fraction))
     final_image: Image.Image | None = None
     reward_total = 0.0

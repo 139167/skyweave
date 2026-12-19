@@ -1,0 +1,863 @@
+"""Option-based sensor-only 1v1 BVR duel environment.
+
+This environment intentionally removes the WVR hand-off subsidy.  It trains a
+discrete tactical selector over interpretable options (intercept, crank,
+beam, notch, drag) while stable low-level controllers execute the maneuver.
+All observations come from the sensor-only model.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+from numpy.typing import NDArray
+
+from .bvr import (
+    BVRRewardConfig,
+    BVREnv,
+    SENSOR_BVR_OBSERVATION_NAMES,
+)
+from .geometry import (
+    bearing_to_points,
+    clamp,
+    lead_pursuit_heading,
+    unit_vector,
+    vector_norm,
+    wrap_angle,
+)
+from .decision import FlightTarget
+from .sensors import SensorConfig
+
+OPTION_PRESS_DRY = 0
+OPTION_LAUNCH_INTERCEPT = 1
+OPTION_CRANK_LEFT = 2
+OPTION_CRANK_RIGHT = 3
+OPTION_BEAM_LEFT = 4
+OPTION_BEAM_RIGHT = 5
+OPTION_NOTCH_LEFT = 6
+OPTION_NOTCH_RIGHT = 7
+OPTION_DRAG = 8
+
+OPTION_NAMES: tuple[str, ...] = (
+    "PRESS_DRY",
+    "LAUNCH_INTERCEPT",
+    "CRANK_SUPPORT_L",
+    "CRANK_SUPPORT_R",
+    "BEAM_L",
+    "BEAM_R",
+    "NOTCH_L",
+    "NOTCH_R",
+    "DRAG_EXTEND",
+)
+N_OPTIONS = len(OPTION_NAMES)
+
+DUEL_FEATURE_NAMES: tuple[str, ...] = (
+    "duel_launch_ready",
+    "duel_dlz_quality",
+    "duel_est_range_norm",
+    "duel_est_closure_norm",
+    "duel_est_ata_norm",
+    "duel_est_aspect_norm",
+    "duel_energy_norm",
+    "duel_own_outgoing",
+    "duel_own_supported",
+    "duel_rwr_launch_warning",
+    "duel_rwr_strength",
+    "duel_rwr_bearing_norm",
+    "duel_launch_memory_norm",
+    *(f"duel_previous_{name}" for name in OPTION_NAMES),
+)
+DUEL_OBSERVATION_NAMES: tuple[str, ...] = (
+    SENSOR_BVR_OBSERVATION_NAMES + DUEL_FEATURE_NAMES
+)
+
+OPPONENT_PROFILES: tuple[str, ...] = (
+    "ace_crank",
+    "aggressive",
+    "defensive",
+    "drag",
+)
+
+
+@dataclass(frozen=True)
+class OptionDuelRewardConfig:
+    gamma: float = 0.995
+    potential_weight: float = 1.0
+    hit_bonus: float = 55.0
+    damage_penalty: float = -55.0
+    kill_bonus: float = 300.0
+    death_penalty: float = -250.0
+    mutual_penalty: float = -120.0
+    timeout_penalty: float = -120.0
+    merge_penalty: float = -60.0
+    missile_defeated_bonus: float = 18.0
+    wasted_missile_penalty: float = -8.0
+    illumination_break_penalty: float = -12.0
+    invalid_launch_penalty: float = -2.0
+    launch_quality_scale: float = 12.0
+    launch_cost: float = -2.0
+    option_switch_penalty: float = -0.12
+    effective_chaff_bonus: float = 0.0
+    chaff_cost: float = -0.15
+    wasted_chaff_penalty: float = -1.0
+    decoyed_enemy_missile_bonus: float = 15.0
+
+
+class BVRDuelEnv(gym.Env):
+    """Pure BVR duel with discrete tactical options and no WVR reward."""
+
+    metadata = {"render_modes": []}
+
+    def __init__(
+        self,
+        *,
+        seed: int = 0,
+        randomize: bool = True,
+        max_time_s: float = 360.0,
+        sensor_config: SensorConfig | None = None,
+        reward_config: OptionDuelRewardConfig | None = None,
+        launch_dlz_threshold: float = 0.78,
+        learner_index: int = 0,
+    ) -> None:
+        super().__init__()
+        if learner_index not in {0, 1}:
+            raise ValueError("learner_index must be 0 (blue) or 1 (red).")
+        self.learner_index = int(learner_index)
+        self.opponent_index = 1 - self.learner_index
+        self.seed_value = int(seed)
+        self.rng = np.random.default_rng(seed)
+        self.reward_config = reward_config or OptionDuelRewardConfig()
+        self.launch_dlz_threshold = float(launch_dlz_threshold)
+        self.env = BVREnv(
+            seed=seed,
+            randomize=randomize,
+            max_time_s=max_time_s,
+            observation_mode="sensor",
+            sensor_config=sensor_config,
+            countermeasure_cooldown_s=1.5,
+            # The wrapper owns all duel rewards; specialist reward terms must
+            # not leak WVR-transition value into the BVR objective.
+            reward_config=BVRRewardConfig(
+                time_step_penalty=0.0,
+                action_smoothness_coef=0.0,
+                control_effort_coef=0.0,
+                heading_reversal_penalty=0.0,
+                weapon_switch_coef=0.0,
+                weapon_mode_change_penalty=0.0,
+                radar_track_reward=0.0,
+                first_launch_bonus=0.0,
+                repeat_launch_bonus=0.0,
+                rejected_launch_penalty=0.0,
+                missile_hit_bonus=0.0,
+                kill_bonus=0.0,
+                death_penalty=0.0,
+                missile_defeated_bonus=0.0,
+                illumination_support_bonus=0.0,
+                illumination_break_penalty=0.0,
+                wasted_missile_penalty=0.0,
+                notch_bonus=0.0,
+                decoy_bonus=0.0,
+                defense_response_bonus=0.0,
+                wasted_chaff_penalty=0.0,
+                wvr_transition_bonus=0.0,
+                timeout_penalty=0.0,
+            ),
+        )
+        self.action_space = spaces.Discrete(N_OPTIONS)
+        self.observation_space = spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(len(DUEL_OBSERVATION_NAMES),),
+            dtype=np.float32,
+        )
+        self.opponent_profile = "ace_crank"
+        self.opponent_side = 1
+        self.opponent_option = OPTION_PRESS_DRY
+        self.opponent_option_timer = 0.0
+        self.previous_option = OPTION_PRESS_DRY
+        self._previous_potential = 0.0
+        self._done = False
+        self.reward_terms: dict[str, float] = {}
+
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict | None = None,
+    ) -> tuple[NDArray[np.float32], dict]:
+        super().reset(seed=seed)
+        if seed is not None:
+            self.seed_value = int(seed)
+            self.rng = np.random.default_rng(int(seed) + 1_000_003)
+        options = options or {}
+        self.env.reset(seed=self.seed_value)
+        requested_profile = options.get("opponent_profile")
+        if requested_profile is not None:
+            if str(requested_profile) not in OPPONENT_PROFILES:
+                raise ValueError(f"Unknown opponent profile {requested_profile!r}")
+            self.opponent_profile = str(requested_profile)
+        else:
+            self.opponent_profile = str(self.rng.choice(OPPONENT_PROFILES))
+        requested_side = options.get("opponent_side")
+        self.opponent_side = (
+            int(requested_side)
+            if requested_side is not None
+            else (1 if self.rng.random() < 0.5 else -1)
+        )
+        self.previous_option = OPTION_PRESS_DRY
+        self.opponent_option = OPTION_PRESS_DRY
+        self.opponent_option_timer = 0.0
+        self._done = False
+        self._previous_potential = self._potential()
+        self.reward_terms = {}
+        return self._observation(), {
+            "observation_names": DUEL_OBSERVATION_NAMES,
+            "option_names": OPTION_NAMES,
+            "opponent_profile": self.opponent_profile,
+            "opponent_side": self.opponent_side,
+            "learner_index": self.learner_index,
+            "opponent_index": self.opponent_index,
+            "bvr_step_info": {},
+        }
+
+    def step(
+        self,
+        option: int,
+        *,
+        opponent_option: int | None = None,
+    ) -> tuple[NDArray[np.float32], float, bool, bool, dict]:
+        if self._done:
+            raise RuntimeError("step() called on finished BVRDuelEnv")
+        option = int(option)
+        if not 0 <= option < N_OPTIONS:
+            raise ValueError(f"Invalid option {option}")
+        incoming_guided_at_start = any(
+            self.env.missile_guidance_flags(m.missile_id).guided
+            for m in self.env.incoming_missiles_for(self.learner_index)
+        )
+        learner_action, dlz_quality = self._option_to_action(
+            self.learner_index,
+            option,
+        )
+        if opponent_option is None:
+            if self.opponent_option_timer <= 0.0:
+                self.opponent_option = self._scripted_opponent_option()
+                self.opponent_option_timer = {
+                    "ace_crank": 2.0,
+                    "aggressive": 3.0,
+                    "defensive": 1.0,
+                    "drag": 0.8,
+                }.get(self.opponent_profile, 1.5)
+            resolved_opponent_option = self.opponent_option
+        else:
+            resolved_opponent_option = int(opponent_option)
+            if not 0 <= resolved_opponent_option < N_OPTIONS:
+                raise ValueError(
+                    f"Invalid opponent option {resolved_opponent_option}"
+                )
+            self.opponent_option = resolved_opponent_option
+        opponent_action, _ = self._option_to_action(
+            self.opponent_index,
+            resolved_opponent_option,
+        )
+        blue_action = (
+            learner_action
+            if self.learner_index == 0
+            else opponent_action
+        )
+        red_action = (
+            opponent_action
+            if self.learner_index == 0
+            else learner_action
+        )
+        (
+            _base_observation,
+            _base_reward,
+            _base_terminated,
+            _base_truncated,
+            base_info,
+        ) = self.env.step(
+            blue_action,
+            opponent_action=red_action,
+        )
+        self._done = bool(self.env.done)
+        if opponent_option is None:
+            self.opponent_option_timer = max(
+                0.0,
+                self.opponent_option_timer
+                - self.env.tactical.decision_interval_s,
+            )
+        previous_option = self.previous_option
+        self.previous_option = option
+        reward_terms = self._reward_components(
+            base_info,
+            option=option,
+            previous_option=previous_option,
+            dlz_quality=dlz_quality,
+            incoming_guided_at_start=incoming_guided_at_start,
+        )
+        self.reward_terms = reward_terms
+        reward = float(sum(reward_terms.values()))
+        terminated = bool(
+            self._done and self.env.termination_reason != "timeout"
+        )
+        truncated = bool(
+            self._done and self.env.termination_reason == "timeout"
+        )
+        info = {
+            "observation_names": DUEL_OBSERVATION_NAMES,
+            "option": option,
+            "option_name": OPTION_NAMES[option],
+            "opponent_option": resolved_opponent_option,
+            "opponent_option_name": OPTION_NAMES[resolved_opponent_option],
+            "opponent_profile": self.opponent_profile,
+            "learner_index": self.learner_index,
+            "opponent_index": self.opponent_index,
+            "dlz_quality": dlz_quality,
+            "duel_reward_terms": reward_terms,
+            "total_reward": reward,
+            "bvr_step_info": base_info,
+            "termination_reason": self.env.termination_reason,
+        }
+        return (
+            self._observation(),
+            reward,
+            terminated,
+            truncated,
+            info,
+        )
+
+    # ------------------------------------------------------------------
+    # Option controllers (stable, explainable primitives)
+    # ------------------------------------------------------------------
+    def _dlz_quality(self, index: int) -> float:
+        metrics = self.env._sensor_target_metrics(index)
+        if metrics is None:
+            return 0.0
+        range_km = float(metrics["range_km"])
+        aspect = float(metrics["target_aspect_deg"])
+        closure = float(metrics["closure_mps"])
+        energy = float(metrics["energy_advantage_m"])
+        range_score = clamp(1.0 - max(range_km - 10.0, 0.0) / 40.0, 0.0, 1.0)
+        aspect_score = 1.0 - clamp(aspect / 90.0, 0.0, 1.0)
+        closure_score = clamp(closure / 550.0, 0.0, 1.0)
+        energy_score = clamp(0.5 + energy / 10000.0, 0.0, 1.0)
+        return clamp(
+            0.20
+            + 0.45 * range_score
+            + 0.15 * aspect_score
+            + 0.10 * closure_score
+            + 0.05 * energy_score
+            + 0.05,
+            0.0,
+            1.0,
+        )
+
+    def _target_bearing_and_fpa(
+        self,
+        index: int,
+    ) -> tuple[float, float, bool]:
+        own = self.env.agents[index]
+        metrics = self.env._sensor_target_metrics(index)
+        if metrics is not None:
+            position = np.asarray(metrics["position_ned_m"], dtype=float)
+            velocity = np.asarray(metrics["velocity_ned_mps"], dtype=float)
+            relative = position - own.position_ned_m
+            horizontal = max(math.hypot(float(relative[0]), float(relative[1])), 1.0)
+            heading = lead_pursuit_heading(
+                own.position_ned_m,
+                own.speed_mps,
+                position,
+                velocity,
+            )
+            fpa = clamp(math.atan2(-float(relative[2]), horizontal), -0.18, 0.18)
+            return heading, fpa, True
+        track = self.env.sensor_model.tracks[index]
+        if track.position_ned_m is not None:
+            bearing = bearing_to_points(
+                own.position_ned_m,
+                track.position_ned_m,
+            )
+            return bearing, own.pitch_rad, False
+        rwr = self.env.sensor_model.rwr[index]
+        if rwr.emitter_warning or rwr.launch_warning:
+            return rwr.bearing_rad, 0.0, False
+        return own.yaw_rad, own.pitch_rad, False
+
+    def _option_to_action(
+        self,
+        index: int,
+        option: int,
+    ) -> tuple[NDArray[np.float32], float]:
+        env = self.env
+        own = env.agents[index]
+        if not own.alive:
+            return np.zeros(4, dtype=np.float32), 0.0
+        rwr = env.sensor_model.rwr[index]
+        target_bearing, target_fpa, target_available = (
+            self._target_bearing_and_fpa(index)
+        )
+        threat_bearing = (
+            rwr.launch_bearing_rad
+            if rwr.launch_warning
+            else (rwr.bearing_rad if rwr.emitter_warning else target_bearing)
+        )
+        speed = clamp(max(own.speed_mps, 285.0), 250.0, 340.0)
+        fpa = target_fpa
+        side_sign = 1.0 if option in {
+            OPTION_CRANK_RIGHT,
+            OPTION_BEAM_RIGHT,
+            OPTION_NOTCH_RIGHT,
+        } else -1.0
+        if option in {OPTION_PRESS_DRY, OPTION_LAUNCH_INTERCEPT}:
+            heading = target_bearing
+            speed = clamp(own.speed_mps, 260.0, 310.0)
+        elif option in {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}:
+            heading = wrap_angle(target_bearing + side_sign * math.radians(45.0))
+            speed = 295.0
+        elif option in {OPTION_BEAM_LEFT, OPTION_BEAM_RIGHT}:
+            heading = wrap_angle(threat_bearing + side_sign * math.pi / 2.0)
+            fpa = min(target_fpa, -0.06) if own.altitude_m > 2500.0 else 0.0
+            speed = 320.0
+        elif option in {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}:
+            heading = wrap_angle(threat_bearing + side_sign * math.pi / 2.0)
+            fpa = 0.0
+            speed = 325.0
+        elif option == OPTION_DRAG:
+            heading = wrap_angle(threat_bearing + math.pi)
+            fpa = -0.08 if own.altitude_m > 2500.0 else 0.0
+            speed = 340.0
+        else:
+            heading = target_bearing
+
+        dlz_quality = self._dlz_quality(index)
+        launch = bool(
+            option == OPTION_LAUNCH_INTERCEPT
+            and env.launch_ready_for(index)
+            and own.missiles > 0
+            and dlz_quality >= 0.55
+        )
+        chaff_capable = option in {
+            OPTION_CRANK_LEFT,
+            OPTION_CRANK_RIGHT,
+            OPTION_NOTCH_LEFT,
+            OPTION_NOTCH_RIGHT,
+            OPTION_DRAG,
+        }
+        deploy = bool(
+            chaff_capable
+            and rwr.launch_warning
+            and own.flares > 0
+            and env.countermeasure_cooldown_s[index] <= 0.0
+            and rwr.launch_strength >= 0.85
+        )
+        weapon = 1.0 if deploy else (-1.0 if launch else 0.0)
+        action = env.flight_target_to_action(
+            index,
+            FlightTarget(
+                heading_rad=heading,
+                altitude_m=own.altitude_m,
+                speed_mps=speed,
+                flight_path_angle_rad=fpa,
+            ),
+            weapon=weapon,
+        )
+        return np.asarray(action, dtype=np.float32), dlz_quality
+
+    def _scripted_opponent_option(self) -> int:
+        env = self.env
+        opponent_index = self.opponent_index
+        rwr = env.sensor_model.rwr[opponent_index]
+        launch_age = rwr.launch_age_s
+        own_outgoing = bool(env.outgoing_missiles_for(opponent_index))
+
+        def defending(hold_s: float) -> bool:
+            return bool(
+                rwr.launch_warning
+                or (math.isfinite(launch_age) and launch_age < hold_s)
+            )
+
+        left_crank = (
+            OPTION_CRANK_LEFT
+            if self.opponent_side < 0
+            else OPTION_CRANK_RIGHT
+        )
+        left_beam = (
+            OPTION_BEAM_LEFT if self.opponent_side < 0 else OPTION_BEAM_RIGHT
+        )
+        left_notch = (
+            OPTION_NOTCH_LEFT if self.opponent_side < 0 else OPTION_NOTCH_RIGHT
+        )
+        ready_to_fire = bool(
+            env.launch_ready_for(opponent_index)
+            and self._dlz_quality(opponent_index)
+            >= self.launch_dlz_threshold
+        )
+        if self.opponent_profile == "ace_crank":
+            if defending(34.0):
+                return left_notch
+            if own_outgoing:
+                return left_crank
+            if ready_to_fire and not own_outgoing:
+                return OPTION_LAUNCH_INTERCEPT
+            return OPTION_PRESS_DRY
+        if self.opponent_profile == "aggressive":
+            if defending(12.0):
+                return left_notch
+            if own_outgoing:
+                return left_crank
+            if ready_to_fire and not own_outgoing:
+                return OPTION_LAUNCH_INTERCEPT
+            return OPTION_PRESS_DRY
+        if self.opponent_profile == "defensive":
+            if defending(48.0):
+                return OPTION_DRAG
+            if own_outgoing:
+                return left_crank
+            if ready_to_fire and not own_outgoing:
+                return OPTION_LAUNCH_INTERCEPT
+            return OPTION_PRESS_DRY
+        if self.opponent_profile == "drag":
+            if defending(38.0):
+                return OPTION_DRAG
+            if own_outgoing:
+                return left_crank
+            if ready_to_fire and not own_outgoing:
+                return OPTION_LAUNCH_INTERCEPT
+            return OPTION_PRESS_DRY
+        return OPTION_PRESS_DRY
+
+    # ------------------------------------------------------------------
+    # Rewards and observations
+    # ------------------------------------------------------------------
+    def _potential(self) -> float:
+        env = self.env
+        own_index = self.learner_index
+        metrics = env._sensor_target_metrics(own_index)
+        if metrics is None or not env.radar_lock[own_index]:
+            offense = -0.5
+            energy = 0.0
+        else:
+            dlz = self._dlz_quality(own_index)
+            offense = 1.2 * (dlz - 0.45) + 0.3 * clamp(
+                float(metrics["closure_mps"]) / 500.0,
+                -0.5,
+                1.0,
+            )
+            energy = 0.3 * math.tanh(
+                float(metrics["energy_advantage_m"]) / 3500.0
+            )
+        own_outgoing = env.outgoing_missiles_for(own_index)
+        if own_outgoing:
+            supported = any(
+                env.missile_guidance_flags(m.missile_id).guided
+                for m in own_outgoing
+            )
+            support = 1.6 if supported else -2.0
+        else:
+            support = 0.0
+        rwr = env.sensor_model.rwr[own_index]
+        if rwr.launch_warning:
+            threat = -2.2 * (0.4 + float(rwr.launch_strength))
+        elif math.isfinite(rwr.launch_age_s):
+            threat = -0.45
+        else:
+            threat = 0.0
+        return float(offense + support + threat + energy)
+
+    def _reward_components(
+        self,
+        info: dict,
+        *,
+        option: int,
+        previous_option: int,
+        dlz_quality: float,
+        incoming_guided_at_start: bool,
+    ) -> dict[str, float]:
+        cfg = self.reward_config
+        terms: dict[str, float] = {
+            "potential_shaping": 0.0,
+            "launch_quality": 0.0,
+            "launch_cost": 0.0,
+            "invalid_launch": 0.0,
+            "hit": 0.0,
+            "damage": 0.0,
+            "missile_defeated": 0.0,
+            "wasted_missile": 0.0,
+            "illumination_break": 0.0,
+            "decoy": 0.0,
+            "chaff": 0.0,
+            "option_switch": 0.0,
+            "terminal": 0.0,
+        }
+        phi_next = 0.0 if self._done else self._potential()
+        terms["potential_shaping"] = cfg.potential_weight * (
+            cfg.gamma * phi_next - self._previous_potential
+        )
+        self._previous_potential = phi_next
+        if option != previous_option:
+            terms["option_switch"] = cfg.option_switch_penalty
+        own_index = self.learner_index
+        opponent_index = self.opponent_index
+        for event in info.get("missile_events", []):
+            event_type = event.get("type")
+            actor = event.get("actor")
+            target = event.get("target")
+            if event_type == "launch" and actor == own_index:
+                if event.get("accepted"):
+                    terms["launch_quality"] = cfg.launch_quality_scale * (
+                        dlz_quality - 0.5
+                    )
+                    terms["launch_cost"] = cfg.launch_cost
+                else:
+                    terms["invalid_launch"] = cfg.invalid_launch_penalty
+            elif event_type == "hit":
+                if actor == own_index:
+                    terms["hit"] = cfg.hit_bonus
+                elif target == own_index:
+                    terms["damage"] = cfg.damage_penalty
+            elif event_type == "missile_expired":
+                if target == own_index:
+                    terms["missile_defeated"] = cfg.missile_defeated_bonus
+                elif actor == own_index:
+                    terms["wasted_missile"] = cfg.wasted_missile_penalty
+            elif event_type == "guidance_lost" and actor == own_index:
+                terms["illumination_break"] = cfg.illumination_break_penalty
+            elif event_type == "decoyed":
+                if target == own_index:
+                    terms["decoy"] = cfg.decoyed_enemy_missile_bonus
+                elif actor == own_index:
+                    terms["decoy"] = 0.0
+            elif (
+                event_type == "countermeasure"
+                and actor == own_index
+                and event.get("accepted")
+            ):
+                terms["chaff"] = (
+                    cfg.effective_chaff_bonus
+                    if incoming_guided_at_start
+                    else cfg.chaff_cost
+                )
+        reason = self.env.termination_reason
+        if self._done:
+            learner_direct_win = reason == (
+                "blue_win" if own_index == 0 else "blue_shot_down"
+            )
+            opponent_altitude_loss = reason == (
+                "blue_win_red_altitude_loss"
+                if own_index == 0
+                else "blue_altitude_loss"
+            )
+            learner_direct_death = reason == (
+                "blue_shot_down" if own_index == 0 else "blue_win"
+            )
+            learner_altitude_death = reason == (
+                "blue_altitude_loss"
+                if own_index == 0
+                else "blue_win_red_altitude_loss"
+            )
+            if learner_direct_win:
+                terms["terminal"] = cfg.kill_bonus
+            elif opponent_altitude_loss:
+                # An opponent-controlled drag that hits the floor is a
+                # survival outcome, not a BVR kill or a successful merge.
+                terms["terminal"] = 20.0
+            elif learner_direct_death or learner_altitude_death:
+                terms["terminal"] = cfg.death_penalty
+            elif reason in {"mutual_kill", "mutual_altitude_loss"}:
+                terms["terminal"] = cfg.mutual_penalty
+            elif reason == "wvr_transition":
+                terms["terminal"] = cfg.merge_penalty
+            elif reason == "timeout":
+                terms["terminal"] = cfg.timeout_penalty
+        return {key: float(value) for key, value in terms.items()}
+
+    def _observation(self) -> NDArray[np.float32]:
+        return self._observation_for(
+            self.learner_index,
+            self.previous_option,
+        )
+
+    def _observation_for(
+        self,
+        own_index: int,
+        previous_option: int,
+    ) -> NDArray[np.float32]:
+        base = np.asarray(self.env._observation(own_index), dtype=np.float32)
+        env = self.env
+        metrics = env._sensor_target_metrics(own_index)
+        rwr = env.sensor_model.rwr[own_index]
+        own_outgoing = env.outgoing_missiles_for(own_index)
+        # Own fire-control custody is onboard telemetry. Incoming missile
+        # guidance is deliberately absent: the pilot only has RWR warning and
+        # launch-memory age, never the seeker/datalink flag.
+        own_supported = bool(own_outgoing and env.radar_lock[own_index])
+        dlz = self._dlz_quality(own_index)
+        if metrics is not None:
+            est_range = clamp(float(metrics["range_km"]) / 120.0, 0.0, 1.0)
+            est_closure = clamp(float(metrics["closure_mps"]) / 800.0, -1.0, 1.0)
+            est_ata = clamp(float(metrics["angle_off_deg"]) / 180.0, 0.0, 1.0)
+            est_aspect = clamp(float(metrics["target_aspect_deg"]) / 180.0, 0.0, 1.0)
+            energy = clamp(float(metrics["energy_advantage_m"]) / 10000.0, -1.0, 1.0)
+        else:
+            est_range = est_closure = est_ata = est_aspect = energy = 0.0
+        rwr_bearing = (
+            wrap_angle(rwr.bearing_rad - env.agents[own_index].yaw_rad)
+            / math.pi
+            if rwr.emitter_warning or rwr.launch_warning
+            else 0.0
+        )
+        launch_memory = (
+            clamp(rwr.launch_age_s / 75.0, 0.0, 1.0)
+            if math.isfinite(rwr.launch_age_s)
+            else 1.0
+        )
+        previous = np.zeros(N_OPTIONS, dtype=np.float32)
+        previous[previous_option] = 1.0
+        extra = np.asarray(
+            [
+                float(env.launch_ready_for(own_index)),
+                dlz,
+                est_range,
+                est_closure,
+                est_ata,
+                est_aspect,
+                energy,
+                float(bool(own_outgoing)),
+                float(own_supported),
+                float(rwr.launch_warning),
+                float(rwr.signal_strength if rwr.emitter_warning else 0.0),
+                rwr_bearing,
+                launch_memory,
+                *previous.tolist(),
+            ],
+            dtype=np.float32,
+        )
+        observation = np.concatenate([base, extra]).astype(np.float32)
+        if observation.shape != self.observation_space.shape:
+            raise RuntimeError(
+                f"Duel observation dimension mismatch: {observation.shape}"
+            )
+        return observation
+
+    def close(self) -> None:
+        self.env.close()
+
+
+def ace_option_for_observation(
+    env: BVRDuelEnv,
+    *,
+    side: int = 1,
+) -> int:
+    """Discrete doctrine expert used only for BC warm start.
+
+    It follows onboard track, RWR warning, launch memory and own weapon state.
+    Incoming missile seeker/datalink truth and target ground truth are never
+    read. The defensive choice is sticky to avoid one-step left/right or
+    defend/attack chattering.
+    """
+    del side
+    base_env = env.env
+    own_index = env.learner_index
+    own_outgoing = base_env.outgoing_missiles_for(own_index)
+    own_supported = any(
+        base_env.missile_guidance_flags(missile.missile_id).guided
+        for missile in own_outgoing
+    )
+    rwr = base_env.sensor_model.rwr[own_index]
+    own = base_env.agents[own_index]
+    launch_age = rwr.launch_age_s
+    defense_horizon_s = 34.0
+    defense_active = bool(
+        rwr.launch_warning
+        or (
+            math.isfinite(launch_age) and launch_age < defense_horizon_s
+        )
+    )
+    previous = int(env.previous_option)
+    notch_options = {OPTION_NOTCH_LEFT, OPTION_NOTCH_RIGHT}
+    crank_options = {OPTION_CRANK_LEFT, OPTION_CRANK_RIGHT}
+
+    def right_of_nose(bearing_rad: float) -> bool:
+        return wrap_angle(bearing_rad - own.yaw_rad) >= 0.0
+
+    # F-pole / crank-support: when both sides have shots in flight, a pilot
+    # supports the own SARH missile from a 45-degree crank instead of beaming
+    # and immediately making the own shot ballistic. This is the key
+    # counter-launch behaviour that prevents mutual chaff-and-notch waste.
+    if defense_active and own_outgoing and own_supported:
+        if previous in crank_options:
+            return previous
+        metrics = base_env._sensor_target_metrics(own_index)
+        if metrics is not None:
+            target_bearing = bearing_to_points(
+                own.position_ned_m,
+                np.asarray(metrics["position_ned_m"], dtype=float),
+            )
+        else:
+            target_bearing = own.yaw_rad
+        return (
+            OPTION_CRANK_RIGHT
+            if right_of_nose(target_bearing)
+            else OPTION_CRANK_LEFT
+        )
+
+    if defense_active:
+        if previous in notch_options:
+            return previous
+        threat_bearing = (
+            rwr.launch_bearing_rad
+            if rwr.launch_warning
+            else (rwr.bearing_rad if rwr.emitter_warning else own.yaw_rad)
+        )
+        return (
+            OPTION_NOTCH_RIGHT
+            if right_of_nose(threat_bearing)
+            else OPTION_NOTCH_LEFT
+        )
+
+    if own_outgoing and own_supported:
+        if previous in crank_options:
+            return previous
+        metrics = base_env._sensor_target_metrics(own_index)
+        if metrics is not None:
+            target_bearing = bearing_to_points(
+                own.position_ned_m,
+                np.asarray(metrics["position_ned_m"], dtype=float),
+            )
+        else:
+            target_bearing = own.yaw_rad
+        return (
+            OPTION_CRANK_RIGHT
+            if right_of_nose(target_bearing)
+            else OPTION_CRANK_LEFT
+        )
+
+    if (
+        base_env.launch_ready_for(own_index)
+        and env._dlz_quality(own_index) >= env.launch_dlz_threshold
+        and (not own_outgoing or not own_supported)
+    ):
+        return OPTION_LAUNCH_INTERCEPT
+    if own_outgoing:
+        if previous in crank_options:
+            return previous
+        metrics = base_env._sensor_target_metrics(own_index)
+        if metrics is not None:
+            target_bearing = bearing_to_points(
+                own.position_ned_m,
+                np.asarray(metrics["position_ned_m"], dtype=float),
+            )
+        else:
+            target_bearing = own.yaw_rad
+        return (
+            OPTION_CRANK_RIGHT
+            if right_of_nose(target_bearing)
+            else OPTION_CRANK_LEFT
+        )
+    return OPTION_PRESS_DRY
+

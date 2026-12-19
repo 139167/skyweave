@@ -390,6 +390,160 @@ def build_parser() -> argparse.ArgumentParser:
         default="artifacts/viewer/bvr_interactive.html",
     )
 
+    duel_train = subparsers.add_parser(
+        "bvr-duel-train",
+        help=(
+            "Train the sensor-only discrete tactical-option BVR duel policy "
+            "(BC warm start plus PPO)."
+        ),
+    )
+    duel_train.add_argument("--steps", type=int, default=40_000)
+    duel_train.add_argument("--num-envs", type=int, default=8)
+    duel_train.add_argument("--rollout-steps", type=int, default=128)
+    duel_train.add_argument("--bc-steps", type=int, default=24_000)
+    duel_train.add_argument("--bc-epochs", type=int, default=60)
+    duel_train.add_argument("--learning-rate", type=float, default=1.2e-4)
+    duel_train.add_argument("--behavior-coef", type=float, default=0.25)
+    duel_train.add_argument("--entropy-coef", type=float, default=0.001)
+    duel_train.add_argument("--eval-interval", type=int, default=4_096)
+    duel_train.add_argument("--eval-episodes", type=int, default=8)
+    duel_train.add_argument("--seed", type=int, default=41)
+    duel_train.add_argument("--max-time", type=float, default=210.0)
+    duel_train.add_argument("--output", type=str, default="runs/bvr_duel")
+
+    selfplay_train = subparsers.add_parser(
+        "bvr-duel-selfplay-train",
+        help=(
+            "Train both aircraft with symmetric sensor-only self-play and "
+            "frozen-snapshot league opponents."
+        ),
+    )
+    selfplay_train.add_argument("--steps", type=int, default=40_000)
+    selfplay_train.add_argument("--num-envs", type=int, default=8)
+    selfplay_train.add_argument("--rollout-steps", type=int, default=128)
+    selfplay_train.add_argument("--bc-steps", type=int, default=24_000)
+    selfplay_train.add_argument("--bc-epochs", type=int, default=60)
+    selfplay_train.add_argument("--learning-rate", type=float, default=1.2e-4)
+    selfplay_train.add_argument("--behavior-coef", type=float, default=0.25)
+    selfplay_train.add_argument("--entropy-coef", type=float, default=0.001)
+    selfplay_train.add_argument("--eval-interval", type=int, default=4_096)
+    selfplay_train.add_argument("--eval-episodes", type=int, default=12)
+    selfplay_train.add_argument("--seed", type=int, default=73)
+    selfplay_train.add_argument("--max-time", type=float, default=210.0)
+    selfplay_train.add_argument(
+        "--frozen-opponent-fraction",
+        type=float,
+        default=0.25,
+    )
+    selfplay_train.add_argument(
+        "--output",
+        type=str,
+        default="runs/bvr_duel_selfplay",
+    )
+
+    duel_eval = subparsers.add_parser(
+        "bvr-duel-eval",
+        help=(
+            "Strict pure-BVR evaluation over ace_crank, aggressive, "
+            "defensive and drag opponents."
+        ),
+    )
+    duel_eval.add_argument("--checkpoint", type=str, required=True)
+    duel_eval.add_argument("--episodes-per-profile", type=int, default=24)
+    duel_eval.add_argument("--seed", type=int, default=77_000)
+    duel_eval.add_argument("--max-time", type=float, default=210.0)
+    duel_eval.add_argument("--output", type=str, default=None)
+    duel_eval.add_argument(
+        "--self-play",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Evaluate the same policy on both sides instead of scripted red.",
+    )
+
+    duel_replay = subparsers.add_parser(
+        "bvr-duel-replay",
+        help="Render a sensor-only option-policy BVR duel to an MP4.",
+    )
+    duel_replay.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_duel_selfplay.pt",
+    )
+    duel_replay.add_argument("--seed", type=int, default=30_008)
+    duel_replay.add_argument(
+        "--opponent-profile",
+        choices=("ace_crank", "aggressive", "defensive", "drag"),
+        default="ace_crank",
+    )
+    duel_replay.add_argument("--fps", type=int, default=10)
+    duel_replay.add_argument("--width", type=int, default=1280)
+    duel_replay.add_argument("--height", type=int, default=720)
+    duel_replay.add_argument(
+        "--self-play",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Let the checkpoint control both aircraft; --no-self-play uses scripted red.",
+    )
+    duel_replay.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/videos/bvr_duel_selfplay.mp4",
+    )
+    duel_replay.add_argument(
+        "--poster",
+        type=str,
+        default="artifacts/videos/bvr_duel_selfplay.png",
+    )
+    duel_replay.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | Sensor-Only BVR Option Duel",
+    )
+
+    duel_viewer = subparsers.add_parser(
+        "bvr-duel-viewer",
+        help=(
+            "Export the offline interactive duel replay with global, "
+            "attached-aircraft and onboard-sensor views."
+        ),
+    )
+    duel_viewer.add_argument(
+        "--checkpoint",
+        type=str,
+        default="artifacts/ppo_bvr_duel_selfplay.pt",
+    )
+    duel_viewer.add_argument("--seed", type=int, default=30_008)
+    duel_viewer.add_argument(
+        "--opponent-profile",
+        choices=("ace_crank", "aggressive", "defensive", "drag"),
+        default="ace_crank",
+    )
+    duel_viewer.add_argument(
+        "--self-play",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    duel_viewer.add_argument(
+        "--initial-view",
+        choices=("global", "chase", "sensor"),
+        default="global",
+    )
+    duel_viewer.add_argument(
+        "--initial-aircraft",
+        choices=("blue", "red"),
+        default="blue",
+    )
+    duel_viewer.add_argument(
+        "--title",
+        type=str,
+        default="Skyweave | Sensor-Only BVR Option Duel",
+    )
+    duel_viewer.add_argument(
+        "--output",
+        type=str,
+        default="artifacts/viewer/bvr_duel_selfplay.html",
+    )
+
     a2a_eval = subparsers.add_parser(
         "a2a-eval",
         help="Evaluate the frozen BVR→WVR hierarchical policies and rule BVR baseline.",
@@ -869,6 +1023,180 @@ def main(argv: list[str] | None = None) -> int:
             args.checkpoint,
             args.output,
             seed=args.seed,
+            initial_view=args.initial_view,
+            initial_aircraft=args.initial_aircraft,
+            title=args.title,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "bvr-duel-train":
+        from .training.bvr_duel import DuelPPOConfig, train_option_policy
+
+        config = DuelPPOConfig(
+            total_steps=args.steps,
+            num_envs=args.num_envs,
+            rollout_steps=args.rollout_steps,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            learning_rate=args.learning_rate,
+            behavior_coef=args.behavior_coef,
+            entropy_coef=args.entropy_coef,
+            eval_interval=args.eval_interval,
+            eval_episodes_per_profile=args.eval_episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+        )
+
+        def duel_report(row: dict) -> None:
+            if "eval_direct_win_rate" in row:
+                print(
+                    f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                    f"win={row['eval_direct_win_rate']:.3f} "
+                    f"death={row['eval_death_rate']:.3f} "
+                    f"merge={row['eval_merge_rate']:.3f} "
+                    f"timeout={row['eval_timeout_rate']:.3f} "
+                    f"pk={row['eval_shot_pk']:.3f}"
+                )
+            elif row["iteration"] % 4 == 0:
+                print(
+                    f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                    f"reward={row['mean_rollout_reward']:.3f} "
+                    f"kl={row['approx_kl']:.4f}"
+                )
+
+        summary = train_option_policy(
+            config,
+            args.output,
+            progress_callback=duel_report,
+        )
+        print(
+            json.dumps(
+                {
+                    "best_checkpoint": summary["best_checkpoint"],
+                    "final_checkpoint": summary["final_checkpoint"],
+                    "teacher_accuracy": summary["teacher_accuracy"],
+                    "post_bc_eval": summary["post_bc_eval"],
+                    "best_eval": summary["best_eval"],
+                    "final_eval": summary["final_eval"],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "bvr-duel-selfplay-train":
+        from .training.bvr_duel import (
+            DuelPPOConfig,
+            train_selfplay_option_policy,
+        )
+
+        config = DuelPPOConfig(
+            total_steps=args.steps,
+            num_envs=args.num_envs,
+            rollout_steps=args.rollout_steps,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            learning_rate=args.learning_rate,
+            behavior_coef=args.behavior_coef,
+            entropy_coef=args.entropy_coef,
+            eval_interval=args.eval_interval,
+            eval_episodes_per_profile=args.eval_episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+        )
+
+        def selfplay_report(row: dict) -> None:
+            if "eval_direct_rate" in row:
+                print(
+                    f"iter={row['iteration']:03d} steps={row['env_steps']:06d} "
+                    f"direct={row['eval_direct_rate']:.3f} "
+                    f"both_launch={row['eval_both_launched_rate']:.3f} "
+                    f"merge={row['eval_merge_rate']:.3f} "
+                    f"timeout={row['eval_timeout_rate']:.3f}"
+                )
+
+        summary = train_selfplay_option_policy(
+            config,
+            args.output,
+            frozen_opponent_fraction=args.frozen_opponent_fraction,
+            progress_callback=selfplay_report,
+        )
+        print(
+            json.dumps(
+                {
+                    "best_checkpoint": summary["best_checkpoint"],
+                    "final_checkpoint": summary["final_checkpoint"],
+                    "post_bc_eval": summary["post_bc_eval"],
+                    "best_eval": summary["best_eval"],
+                    "final_eval": summary["final_eval"],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "bvr-duel-eval":
+        from pathlib import Path
+
+        from .training.bvr_duel import (
+            evaluate_selfplay_policy,
+            evaluate_option_policy,
+            load_option_checkpoint,
+        )
+
+        policy, _metadata = load_option_checkpoint(args.checkpoint)
+        if args.self_play:
+            report = evaluate_selfplay_policy(
+                policy,
+                episodes=args.episodes_per_profile,
+                seed=args.seed,
+                max_time_s=args.max_time,
+            )
+        else:
+            report = evaluate_option_policy(
+                policy,
+                episodes_per_profile=args.episodes_per_profile,
+                seed=args.seed,
+                max_time_s=args.max_time,
+            )
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(
+                json.dumps(report, indent=2),
+                encoding="utf-8",
+            )
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if args.command == "bvr-duel-replay":
+        from .replay.bvr_duel import render_duel_checkpoint_replay
+
+        result = render_duel_checkpoint_replay(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            opponent_profile=args.opponent_profile,
+            self_play=args.self_play,
+            poster_path=args.poster,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+            title=args.title,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "bvr-duel-viewer":
+        from .replay.bvr_duel import build_duel_checkpoint_viewer
+
+        result = build_duel_checkpoint_viewer(
+            args.checkpoint,
+            args.output,
+            seed=args.seed,
+            opponent_profile=args.opponent_profile,
+            self_play=args.self_play,
             initial_view=args.initial_view,
             initial_aircraft=args.initial_aircraft,
             title=args.title,
