@@ -936,6 +936,134 @@ def evaluate_selfplay_policy(
     return aggregate_selfplay_outcomes(outcomes)
 
 
+def evaluate_policy_match(
+    policy_a: OptionActorCritic | OptionEnsemblePolicy,
+    policy_b: OptionActorCritic | OptionEnsemblePolicy,
+    *,
+    episodes: int = 64,
+    seed: int = 120_000,
+    max_time_s: float = 210.0,
+) -> dict[str, Any]:
+    """Head-to-head candidate match with blue/red assignments alternated."""
+    device = next(policy_a.parameters()).device
+    policy_b = policy_b.to(device)
+    policy_a.eval()
+    policy_b.eval()
+    env = BVRDuelEnv(
+        seed=seed,
+        randomize=True,
+        max_time_s=max_time_s,
+        learner_index=0,
+    )
+    candidate_a_wins = 0
+    candidate_b_wins = 0
+    timeouts = 0
+    merges = 0
+    both_launched = 0
+    a_launches = 0
+    b_launches = 0
+    a_hits = 0
+    b_hits = 0
+    for episode in range(episodes):
+        swap_sides = episode % 2 == 1
+        blue_policy = policy_b if swap_sides else policy_a
+        red_policy = policy_a if swap_sides else policy_b
+        observation_blue, _ = env.reset(seed=seed + episode)
+        tally = _new_selfplay_tally()
+        previous_blue = OPTION_PRESS_DRY
+        previous_red = OPTION_PRESS_DRY
+        while not env._done:
+            observation_red = env._observation_for(1, previous_red)
+            with torch.no_grad():
+                blue_option = int(
+                    blue_policy.act(
+                        torch.as_tensor(
+                            observation_blue,
+                            dtype=torch.float32,
+                            device=device,
+                        ),
+                        deterministic=True,
+                    )[0].item()
+                )
+                red_option = int(
+                    red_policy.act(
+                        torch.as_tensor(
+                            observation_red,
+                            dtype=torch.float32,
+                            device=device,
+                        ),
+                        deterministic=True,
+                    )[0].item()
+                )
+            observation_blue, _reward, terminated, truncated, info = env.step(
+                blue_option,
+                opponent_option=red_option,
+            )
+            _record_selfplay_step(
+                env,
+                tally,
+                info,
+                blue_option=blue_option,
+                red_option=red_option,
+                previous_blue=previous_blue,
+                previous_red=previous_red,
+            )
+            previous_blue = blue_option
+            previous_red = red_option
+            if terminated or truncated:
+                break
+        outcome = _finalize_selfplay_outcome(env, tally)
+        reason = outcome["termination_reason"]
+        direct_blue = reason == "blue_win"
+        direct_red = reason == "blue_shot_down"
+        if direct_blue:
+            if swap_sides:
+                candidate_b_wins += 1
+            else:
+                candidate_a_wins += 1
+        elif direct_red:
+            if swap_sides:
+                candidate_a_wins += 1
+            else:
+                candidate_b_wins += 1
+        if reason == "timeout":
+            timeouts += 1
+        if reason == "wvr_transition":
+            merges += 1
+        both_launched += int(outcome["both_launched"])
+        if swap_sides:
+            a_launches += tally["launches"][1]
+            b_launches += tally["launches"][0]
+            a_hits += tally["hits"][1]
+            b_hits += tally["hits"][0]
+        else:
+            a_launches += tally["launches"][0]
+            b_launches += tally["launches"][1]
+            a_hits += tally["hits"][0]
+            b_hits += tally["hits"][1]
+    env.close()
+    return {
+        "episodes": episodes,
+        "candidate_a_direct_wins": candidate_a_wins,
+        "candidate_b_direct_wins": candidate_b_wins,
+        "candidate_a_win_rate": candidate_a_wins / max(episodes, 1),
+        "candidate_b_win_rate": candidate_b_wins / max(episodes, 1),
+        "timeout_rate": timeouts / max(episodes, 1),
+        "merge_rate": merges / max(episodes, 1),
+        "both_launched_rate": both_launched / max(episodes, 1),
+        "candidate_a_launches": a_launches,
+        "candidate_b_launches": b_launches,
+        "candidate_a_hits": a_hits,
+        "candidate_b_hits": b_hits,
+        "candidate_a_shot_pk": (
+            a_hits / a_launches if a_launches else 0.0
+        ),
+        "candidate_b_shot_pk": (
+            b_hits / b_launches if b_launches else 0.0
+        ),
+    }
+
+
 def _selfplay_checkpoint_score(evaluation: dict[str, Any]) -> float:
     return float(
         evaluation["direct_decision_rate"]
@@ -1472,6 +1600,7 @@ def train_selfplay_option_policy(
     reward_config: OptionDuelRewardConfig | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     frozen_opponent_fraction: float = 0.25,
+    init_checkpoint: str | Path | None = None,
 ) -> dict[str, Any]:
     """Train one symmetric option policy with both aircraft learning.
 
@@ -1503,35 +1632,60 @@ def train_selfplay_option_policy(
         "duel_reward": asdict(reward),
         "config": asdict(config),
         "frozen_opponent_fraction": frozen_opponent_fraction,
+        "init_checkpoint": (
+            str(init_checkpoint) if init_checkpoint is not None else None
+        ),
     }
 
-    half_bc = max(1, config.bc_steps // 2)
-    blue_obs, blue_actions = _collect_bc_dataset(
-        steps=half_bc,
-        seed=config.seed + 50_000,
-        max_time_s=config.max_time_s,
-        randomize=config.randomize,
-        learner_index=0,
-    )
-    red_obs, red_actions = _collect_bc_dataset(
-        steps=half_bc,
-        seed=config.seed + 51_000,
-        max_time_s=config.max_time_s,
-        randomize=config.randomize,
-        learner_index=1,
-    )
-    observations = np.concatenate([blue_obs, red_obs], axis=0)
-    actions = np.concatenate([blue_actions, red_actions], axis=0)
-    bc_loss = _train_bc(
-        policy,
-        observations,
-        actions,
-        epochs=config.bc_epochs,
-        batch_size=config.bc_batch_size,
-        learning_rate=config.bc_learning_rate,
-        label_smoothing=config.bc_label_smoothing,
-        device=device,
-    )
+    if init_checkpoint is not None:
+        source, _source_metadata = load_option_checkpoint(init_checkpoint)
+        if (
+            source.observation_dim != policy.observation_dim
+            or source.n_options != policy.n_options
+        ):
+            raise ValueError(
+                "Self-play init checkpoint does not match current option "
+                "observation/action dimensions."
+            )
+        policy.load_state_dict(source.state_dict())
+        agreement_obs, agreement_actions = _collect_bc_dataset(
+            steps=min(2048, max(config.bc_steps, 2048)),
+            seed=config.seed + 50_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            learner_index=0,
+        )
+        observations = agreement_obs
+        actions = agreement_actions
+        bc_loss = 0.0
+    else:
+        half_bc = max(1, config.bc_steps // 2)
+        blue_obs, blue_actions = _collect_bc_dataset(
+            steps=half_bc,
+            seed=config.seed + 50_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            learner_index=0,
+        )
+        red_obs, red_actions = _collect_bc_dataset(
+            steps=half_bc,
+            seed=config.seed + 51_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            learner_index=1,
+        )
+        observations = np.concatenate([blue_obs, red_obs], axis=0)
+        actions = np.concatenate([blue_actions, red_actions], axis=0)
+        bc_loss = _train_bc(
+            policy,
+            observations,
+            actions,
+            epochs=config.bc_epochs,
+            batch_size=config.bc_batch_size,
+            learning_rate=config.bc_learning_rate,
+            label_smoothing=config.bc_label_smoothing,
+            device=device,
+        )
     with torch.no_grad():
         sample = torch.as_tensor(observations[: min(4096, len(observations))])
         predicted = policy.logits(sample).argmax(dim=-1)
@@ -1811,6 +1965,222 @@ def train_selfplay_option_policy(
         "best_checkpoint": str(best_path),
         "final_checkpoint": str(checkpoint_dir / "latest.pt"),
         "history": history,
+    }
+    (output_path / "summary.json").write_text(
+        json.dumps(summary, indent=2),
+        encoding="utf-8",
+    )
+    return summary
+
+
+@dataclass(frozen=True)
+class LeagueConfig:
+    generations: int = 2
+    candidates_per_generation: int = 2
+    generation1_steps: int = 24_576
+    iteration_steps: int = 10_240
+    bc_steps: int = 16_000
+    bc_epochs: int = 50
+    num_envs: int = 8
+    rollout_steps: int = 128
+    eval_interval: int = 4_096
+    inner_eval_episodes: int = 4
+    tournament_episodes: int = 32
+    final_eval_episodes: int = 96
+    max_time_s: float = 210.0
+    seed: int = 101
+
+
+def _run_round_robin(
+    candidates: dict[str, Path],
+    *,
+    episodes: int,
+    seed: int,
+    max_time_s: float,
+) -> tuple[str, dict[str, Any]]:
+    loaded = {
+        name: load_option_checkpoint(path)[0]
+        for name, path in candidates.items()
+    }
+    standings = {
+        name: {
+            "wins": 0,
+            "losses": 0,
+            "direct_for": 0,
+            "direct_against": 0,
+        }
+        for name in candidates
+    }
+    pairings: list[dict[str, Any]] = []
+    names = list(candidates)
+    for left_index in range(len(names)):
+        for right_index in range(left_index + 1, len(names)):
+            left = names[left_index]
+            right = names[right_index]
+            result = evaluate_policy_match(
+                loaded[left],
+                loaded[right],
+                episodes=episodes,
+                seed=seed + left_index * 10_000 + right_index * 1_000,
+                max_time_s=max_time_s,
+            )
+            standings[left]["wins"] += result["candidate_a_direct_wins"]
+            standings[left]["losses"] += result["candidate_b_direct_wins"]
+            standings[left]["direct_for"] += result["candidate_a_direct_wins"]
+            standings[left]["direct_against"] += result[
+                "candidate_b_direct_wins"
+            ]
+            standings[right]["wins"] += result["candidate_b_direct_wins"]
+            standings[right]["losses"] += result["candidate_a_direct_wins"]
+            standings[right]["direct_for"] += result["candidate_b_direct_wins"]
+            standings[right]["direct_against"] += result[
+                "candidate_a_direct_wins"
+            ]
+            pairings.append(
+                {"left": left, "right": right, **result}
+            )
+    champion = max(
+        names,
+        key=lambda name: (
+            standings[name]["wins"] - standings[name]["losses"],
+            standings[name]["wins"],
+            -standings[name]["direct_against"],
+        ),
+    )
+    return champion, {
+        "standings": standings,
+        "pairings": pairings,
+        "champion": champion,
+    }
+
+
+def train_selfplay_league(
+    config: LeagueConfig,
+    output_dir: str | Path,
+    *,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Iterated king-of-the-hill: duel, select king, fine-tune challengers."""
+    output_path = Path(output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+    generations: list[dict[str, Any]] = []
+    candidate_paths: dict[str, Path] = {}
+    king_name: str | None = None
+    king_path: Path | None = None
+
+    for generation in range(1, config.generations + 1):
+        new_names: list[str] = []
+        for candidate_index in range(config.candidates_per_generation):
+            name = f"g{generation}_c{candidate_index}"
+            candidate_dir = output_path / name
+            is_first_generation = generation == 1
+            train_config = DuelPPOConfig(
+                total_steps=(
+                    config.generation1_steps
+                    if is_first_generation
+                    else config.iteration_steps
+                ),
+                num_envs=config.num_envs,
+                rollout_steps=config.rollout_steps,
+                bc_steps=config.bc_steps if is_first_generation else 0,
+                bc_epochs=config.bc_epochs if is_first_generation else 1,
+                eval_interval=config.eval_interval,
+                eval_episodes_per_profile=config.inner_eval_episodes,
+                max_time_s=config.max_time_s,
+                seed=config.seed
+                + generation * 1_000
+                + candidate_index * 137,
+                learning_rate=(
+                    1.2e-4 if is_first_generation else 6e-5
+                ),
+                behavior_coef=0.25 if is_first_generation else 0.45,
+            )
+            if progress_callback is not None:
+                progress_callback(
+                    {
+                        "event": "train_start",
+                        "generation": generation,
+                        "candidate": name,
+                        "init_checkpoint": (
+                            None if is_first_generation else str(king_path)
+                        ),
+                    }
+                )
+            result = train_selfplay_option_policy(
+                train_config,
+                candidate_dir,
+                init_checkpoint=(
+                    None if is_first_generation else king_path
+                ),
+                progress_callback=None,
+            )
+            path = Path(result["final_checkpoint"])
+            candidate_paths[name] = path
+            new_names.append(name)
+            if progress_callback is not None:
+                progress_callback(
+                    {
+                        "event": "train_complete",
+                        "generation": generation,
+                        "candidate": name,
+                        "checkpoint": str(path),
+                    }
+                )
+
+        contenders = {name: candidate_paths[name] for name in new_names}
+        if king_name is not None and king_path is not None:
+            contenders[king_name] = king_path
+        champion, tournament = _run_round_robin(
+            contenders,
+            episodes=config.tournament_episodes,
+            seed=config.seed + generation * 20_000,
+            max_time_s=config.max_time_s,
+        )
+        king_name = champion
+        king_path = contenders[champion]
+        generation_record = {
+            "generation": generation,
+            "new_candidates": new_names,
+            **tournament,
+        }
+        generations.append(generation_record)
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "event": "king_selected",
+                    "generation": generation,
+                    "king": champion,
+                    "checkpoint": str(king_path),
+                    "standings": tournament["standings"],
+                }
+            )
+
+    assert king_path is not None
+    champion_policy, _champion_metadata = load_option_checkpoint(king_path)
+    final_eval = evaluate_selfplay_policy(
+        champion_policy,
+        episodes=config.final_eval_episodes,
+        seed=config.seed + 900_000,
+        max_time_s=config.max_time_s,
+    )
+    champion_copy = output_path / "king.pt"
+    save_option_checkpoint(
+        champion_copy,
+        champion_policy,
+        {
+            "stage": "league_king",
+            "training_mode": "two_candidate_iterated_selfplay_league",
+            "source_checkpoint": str(king_path),
+            "league_config": asdict(config),
+            "evaluation": final_eval,
+        },
+    )
+    summary = {
+        "config": asdict(config),
+        "generations": generations,
+        "king": king_name,
+        "king_checkpoint": str(champion_copy),
+        "final_eval": final_eval,
     }
     (output_path / "summary.json").write_text(
         json.dumps(summary, indent=2),

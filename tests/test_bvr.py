@@ -219,3 +219,43 @@ def test_bvr_rule_baseline_and_training_smoke(tmp_path: Path) -> None:
     assert (tmp_path / "summary.json").exists()
     assert (tmp_path / "metrics.jsonl").exists()
     assert result.final_eval is not None
+
+
+def test_bvr_default_loadout_is_two_medium_range_missiles() -> None:
+    env = BVREnv(seed=13, randomize=False)
+    env.reset(seed=13)
+    assert env.max_missiles == 2
+    assert [agent.missiles for agent in env.agents] == [2, 2]
+
+
+def test_bvr_does_not_end_at_first_death_with_live_enemy_missile() -> None:
+    env = BVREnv(seed=14, randomize=False, max_time_s=60.0)
+    env.reset(seed=14)
+    env.agents[1].alive = False
+    env.agents[1].health = 0.0
+    blue = env.agents[0]
+    missile = MissileState(
+        missile_id=91,
+        owner_index=1,
+        target_index=0,
+        position_ned_m=blue.position_ned_m + np.array([4000.0, 0.0, 0.0]),
+        velocity_ned_mps=np.array([-900.0, 0.0, 0.0]),
+        age_s=8.0,
+    )
+    env.missiles.append(missile)
+    env._missile_guidance[91] = (True, False, True)
+    env._missile_guidance_previous[91] = True
+    env._check_termination(set())
+    assert not env.done
+
+    # Once the dead shooter's round is ballistic and its CPA is outside the
+    # hit radius, the survivor is safe and only then is victory awarded.
+    env._missile_guidance[91] = (False, False, False)
+    missile.position_ned_m = blue.position_ned_m + np.array([5000.0, 0.0, 0.0])
+    missile.velocity_ned_mps = np.array([900.0, 0.0, 0.0])
+    events: list[dict] = []
+    env._check_termination(set(), events)
+    assert env.done
+    assert env.termination_reason == "blue_win"
+    assert not missile.alive
+    assert any(event.get("type") == "missile_harmless" for event in events)

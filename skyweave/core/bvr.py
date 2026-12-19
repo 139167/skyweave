@@ -492,7 +492,7 @@ class BVREnv(gym.Env):
         radar_gimbal_deg: float = 60.0,
         launch_cooldown_s: float = 1.5,
         countermeasure_cooldown_s: float = 1.0,
-        max_missiles: int = 4,
+        max_missiles: int = 2,
         max_flares: int = 16,
         max_heading_delta_rad: float = DEFAULT_MAX_HEADING_DELTA_RAD,
         max_flight_path_delta_rad: float = DEFAULT_MAX_FLIGHT_PATH_DELTA_RAD,
@@ -943,7 +943,7 @@ class BVREnv(gym.Env):
         self._advance_missiles(deploy_flags, events)
         self._apply_damage(events)
         self._deactivate_orphaned_missiles()
-        self._check_termination(crashed)
+        self._check_termination(crashed, events)
 
         step_state = BVRStepState(
             previous_action=previous_action,
@@ -1218,17 +1218,94 @@ class BVREnv(gym.Env):
             if missile.alive and not self.agents[missile.target_index].alive:
                 missile.alive = False
 
-    def _check_termination(self, crashed: set[int]) -> None:
+    def _ballistic_miss_is_harmless(
+        self,
+        missile: MissileState,
+        survivor_index: int,
+    ) -> bool:
+        if self.missile_guidance_flags(missile.missile_id).guided:
+            return False
+        survivor = self.agents[survivor_index]
+        relative_position = (
+            survivor.position_ned_m - missile.position_ned_m
+        )
+        relative_velocity = (
+            survivor.velocity_ned_mps - missile.velocity_ned_mps
+        )
+        speed_sq = float(np.dot(relative_velocity, relative_velocity))
+        if speed_sq <= 1e-9:
+            closest_range = vector_norm(relative_position)
+        else:
+            time_to_cpa = max(
+                0.0,
+                -float(np.dot(relative_position, relative_velocity)) / speed_sq,
+            )
+            closest_range = vector_norm(
+                relative_position + relative_velocity * time_to_cpa
+            )
+        return bool(
+            closest_range
+            > self.missile_model.config.hit_radius_m * 2.0
+        )
+
+    def _check_termination(
+        self,
+        crashed: set[int],
+        events: list[dict[str, Any]] | None = None,
+    ) -> None:
         own_alive = self.agents[0].alive
         target_alive = self.agents[1].alive
-        if not own_alive or not target_alive:
+        if self.time_s >= self.max_time_s:
             self.done = True
+            self.termination_reason = "timeout"
+            return
+        if not own_alive or not target_alive:
             if not own_alive and not target_alive:
+                self.done = True
                 if 0 in crashed or 1 in crashed:
                     self.termination_reason = "mutual_altitude_loss"
                 else:
                     self.termination_reason = "mutual_kill"
-            elif not own_alive:
+                return
+
+            survivor_index = 0 if own_alive else 1
+            dead_index = 1 - survivor_index
+            # A dead shooter's final SARH round may still coast into the
+            # survivor. Do not award victory merely because the enemy died
+            # first; continue until every remaining hostile missile either
+            # hits, expires, or is provably a ballistic miss.
+            remaining_threats = [
+                missile
+                for missile in self.missiles
+                if missile.alive
+                and missile.owner_index == dead_index
+                and missile.target_index == survivor_index
+            ]
+            unresolved = False
+            for missile in remaining_threats:
+                if self._ballistic_miss_is_harmless(
+                    missile,
+                    survivor_index,
+                ):
+                    missile.alive = False
+                    if events is not None:
+                        events.append(
+                            {
+                                "type": "missile_harmless",
+                                "missile_id": missile.missile_id,
+                                "actor": missile.owner_index,
+                                "target": missile.target_index,
+                                "reason": "ballistic_cpa_outside_hit_radius",
+                                "time_s": self.time_s,
+                            }
+                        )
+                else:
+                    unresolved = True
+            if unresolved:
+                return
+
+            self.done = True
+            if not own_alive:
                 self.termination_reason = (
                     "blue_altitude_loss" if 0 in crashed else "blue_shot_down"
                 )
@@ -1250,9 +1327,6 @@ class BVREnv(gym.Env):
             self.done = True
             self.termination_reason = "wvr_transition"
             return
-        if self.time_s >= self.max_time_s:
-            self.done = True
-            self.termination_reason = "timeout"
 
     # ------------------------------------------------------------------
     # Radar, geometry and observation

@@ -59,6 +59,7 @@ class MissileState:
     notch_timer_s: float = 0.0
     min_target_range_m: float = math.inf
     last_decoyed: bool = False
+    radar_support_lost: bool = False
 
     @property
     def speed_mps(self) -> float:
@@ -77,6 +78,7 @@ class MissileState:
             notch_timer_s=self.notch_timer_s,
             min_target_range_m=self.min_target_range_m,
             last_decoyed=self.last_decoyed,
+            radar_support_lost=self.radar_support_lost,
         )
 
 
@@ -159,10 +161,20 @@ class MissileModel:
         shooter_range_km = (
             vector_norm(target.position_ned_m - shooter.position_ned_m) / 1000.0
         )
-        datalink_locked = bool(
+        support_present = bool(
             shooter.alive
             and shooter_has_radar_lock
             and shooter_range_km <= cfg.datalink_range_km
+        )
+        if not support_present:
+            # R-27R/ER employment requires continuous STT illumination. In
+            # this stricter model, loss of radar support permanently breaks
+            # SARH guidance; the round can still coast ballistically by
+            # inertia but cannot be re-guided after lock returns.
+            missile.radar_support_lost = True
+        datalink_locked = bool(
+            support_present
+            and not missile.radar_support_lost
             and not decoy_active
         )
         # Semi-active homing has no autonomous acquisition: illumination loss

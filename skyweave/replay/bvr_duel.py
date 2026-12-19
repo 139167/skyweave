@@ -187,7 +187,7 @@ def render_duel_checkpoint_replay(
         height=height,
         fps=fps,
         view_aircraft=None,
-        poster_fraction=0.87 if self_play else 0.78,
+        poster_fraction=0.93 if self_play else 0.78,
     )
     return {
         **result,

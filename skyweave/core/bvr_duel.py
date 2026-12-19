@@ -69,6 +69,10 @@ DUEL_FEATURE_NAMES: tuple[str, ...] = (
     "duel_rwr_strength",
     "duel_rwr_bearing_norm",
     "duel_launch_memory_norm",
+    "duel_radar_stt_active",
+    "duel_radar_scan_block_norm",
+    "duel_radar_notch_timer_norm",
+    "duel_ground_clutter_norm",
     *(f"duel_previous_{name}" for name in OPTION_NAMES),
 )
 DUEL_OBSERVATION_NAMES: tuple[str, ...] = (
@@ -120,7 +124,7 @@ class BVRDuelEnv(gym.Env):
         max_time_s: float = 360.0,
         sensor_config: SensorConfig | None = None,
         reward_config: OptionDuelRewardConfig | None = None,
-        launch_dlz_threshold: float = 0.78,
+        launch_dlz_threshold: float = 0.90,
         learner_index: int = 0,
     ) -> None:
         super().__init__()
@@ -691,6 +695,7 @@ class BVRDuelEnv(gym.Env):
         env = self.env
         metrics = env._sensor_target_metrics(own_index)
         rwr = env.sensor_model.rwr[own_index]
+        radar_track = env.sensor_model.tracks[own_index]
         own_outgoing = env.outgoing_missiles_for(own_index)
         # Own fire-control custody is onboard telemetry. Incoming missile
         # guidance is deliberately absent: the pilot only has RWR warning and
@@ -733,6 +738,21 @@ class BVRDuelEnv(gym.Env):
                 float(rwr.signal_strength if rwr.emitter_warning else 0.0),
                 rwr_bearing,
                 launch_memory,
+                float(radar_track.lock),
+                float(
+                    radar_track.scan_block
+                    / max(env.sensor_model.config.radar_scan_blocks - 1, 1)
+                ),
+                clamp(
+                    radar_track.notch_timer_s
+                    / max(
+                        env.sensor_model.config.radar_notch_break_s,
+                        1e-6,
+                    ),
+                    0.0,
+                    1.0,
+                ),
+                clamp(radar_track.clutter_strength, 0.0, 1.0),
                 *previous.tolist(),
             ],
             dtype=np.float32,

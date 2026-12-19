@@ -788,10 +788,12 @@ function drawSensorSidebar(frame,st,track,rwr,metrics,fi){
   function row(k,v,color=DDI_TEXT){ctx.font='11px ui-monospace,monospace';ctx.fillStyle=DDI_DIM;ctx.fillText(k,px+18,y);ctx.fillStyle=color;ctx.fillText(String(v),px+156,y);y+=16;}
   ctx.strokeStyle='#1d6b37';ctx.beginPath();ctx.moveTo(px+12,y-6);ctx.lineTo(px+pw-12,y-6);ctx.stroke();
   section('RADAR FORMAT / MODEL CONTROL');
-  row('MODE','TWS track-while-scan');
+  const scanMode=String(track.scan_mode||'search').toUpperCase();
+  row('MODE',scanMode==='STT'?'STT single-target track':'SEARCH sector scan',scanMode==='STT'?DDI_GREEN:DDI_TEXT);
   row('RANGE SCALE',`${DATA.radarRangeKm} KM / ${(DATA.radarRangeKm/1.852).toFixed(0)} NM`);
   row('AZ SCAN','±60°  (ATA axis)');
-  row('BARS / PRF','N/A — generic PD model');
+  row('SCAN BLOCK',`BLOCK ${Number(track.scan_block||0)+1} / ${Number(DATA.sensorConfig?.radar_scan_blocks||6)}`);
+  row('BARS / PRF','PD waveform · sector blocks');
   row('SCAN / COAST',`${Number(DATA.sensorConfig?.radar_scan_period_s||2).toFixed(1)}s / ${Number(DATA.sensorConfig?.radar_coast_s||3).toFixed(1)}s`);
   ctx.strokeStyle='#1d6b37';ctx.beginPath();ctx.moveTo(px+12,y-2);ctx.lineTo(px+pw-12,y-2);ctx.stroke();y+=8;
   section('TRACK FILE 1 / 10');
@@ -808,6 +810,8 @@ function drawSensorSidebar(frame,st,track,rwr,metrics,fi){
   row('TGT ASPECT',metrics.aspectDeg!=null?`${metrics.aspectDeg.toFixed(0)}°`:'--');
   row('LAR / LAUNCH',metrics.larReady?'IN ENVELOPE':'NO SOLUTION',metrics.larReady?DDI_GREEN:DDI_DIM);
   row('AGE / QUALITY',`${track.age_s!=null?Number(track.age_s).toFixed(1)+'S':'--'} / ${Math.round((track.quality||0)*100)}%`);
+  row('PD NOTCH / Q',`${Math.round((track.notch_timer_s||0)*10)/10}S / ${Math.round((track.track_quality||0)*100)}%`,(track.notch_timer_s||0)>0?'#fb7185':DDI_TEXT);
+  row('LOOK-DOWN CLUTTER',`${Math.round((track.clutter_strength||0)*100)}%`,(track.clutter_strength||0)>0.25?'#fb7185':DDI_TEXT);
   row('POS σ / VEL σ',`${track.position_sigma_m!=null?Math.round(track.position_sigma_m)+'M':'--'} / ${track.velocity_sigma_mps!=null?Number(track.velocity_sigma_mps).toFixed(1)+'M/S':'--'}`);
   row('MSI OFFBOARD','NONE — not modeled',DDI_DIM);
   ctx.strokeStyle='#1d6b37';ctx.beginPath();ctx.moveTo(px+12,y-2);ctx.lineTo(px+pw-12,y-2);ctx.stroke();y+=8;

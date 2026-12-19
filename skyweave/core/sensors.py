@@ -22,11 +22,16 @@ class SensorConfig:
     radar_range_km: float = 120.0
     radar_gimbal_deg: float = 60.0
     radar_scan_period_s: float = 2.0
+    radar_scan_blocks: int = 6
+    radar_track_revisit_s: float = 0.5
     radar_coast_s: float = 3.0
     radar_max_detection_probability: float = 0.92
     radar_min_detection_probability: float = 0.18
     radar_range_falloff: float = 0.72
     radar_notch_detection_probability: float = 0.04
+    radar_notch_break_s: float = 1.5
+    radar_track_quality_threshold: float = 0.24
+    radar_lookdown_clutter_max: float = 0.72
     # Inside this range the target fills enough of the Doppler cell that the
     # simple pulse-Doppler notch model no longer grants automatic invisibility.
     radar_notch_min_range_km: float = 12.0
@@ -58,6 +63,11 @@ class RadarPerception:
     velocity_sigma_mps: float
     range_km: float | None
     closure_mps: float | None
+    scan_mode: str = "search"
+    scan_block: int = 0
+    track_quality: float = 0.0
+    notch_timer_s: float = 0.0
+    clutter_strength: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -82,7 +92,15 @@ class RwrPerception:
 
 
 class RadarSensor:
-    """One observer's radar track with finite scan and measurement noise."""
+    """Pulse-Doppler radar with sector scan, search tracks and STT lock.
+
+    Search mode is a cyclic antenna bar scan: only the azimuth block currently
+    crossed by the antenna can refresh the target track. Once quality is high
+    enough, the fire-control radar enters single-target track (STT), cued to
+    the target at a faster revisit rate. Beaming targets fall into the Doppler
+    notch and low targets viewed against ground clutter have reduced detection
+    and quality.
+    """
 
     def __init__(self, config: SensorConfig) -> None:
         self.config = config
@@ -94,6 +112,14 @@ class RadarSensor:
         self.position_sigma_m = math.inf
         self.velocity_sigma_mps = math.inf
         self.valid = False
+        self.scan_block_index = 0
+        self.last_block_time_s: float | None = None
+        self.track_mode = False
+        self.lock_quality = 0.0
+        self.notch_timer_s = 0.0
+        self.clutter_strength = 0.0
+        self.last_update_mode = "none"
+        self.last_update_block = 0
 
     def reset(self) -> None:
         self.position_ned_m = None
@@ -104,6 +130,153 @@ class RadarSensor:
         self.position_sigma_m = math.inf
         self.velocity_sigma_mps = math.inf
         self.valid = False
+        self.scan_block_index = 0
+        self.last_block_time_s = None
+        self.track_mode = False
+        self.lock_quality = 0.0
+        self.notch_timer_s = 0.0
+        self.clutter_strength = 0.0
+        self.last_update_mode = "none"
+        self.last_update_block = 0
+
+    def _target_block(
+        self,
+        observer: AircraftState,
+        target: AircraftState,
+    ) -> int | None:
+        relative = target.position_ned_m - observer.position_ned_m
+        bearing = wrap_angle(
+            bearing_to_points(observer.position_ned_m, target.position_ned_m)
+            - observer.yaw_rad
+        )
+        gimbal_rad = math.radians(self.config.radar_gimbal_deg)
+        if abs(bearing) > gimbal_rad + 1e-9:
+            return None
+        normalized = (bearing + gimbal_rad) / max(2.0 * gimbal_rad, 1e-9)
+        return int(
+            clamp(
+                math.floor(normalized * self.config.radar_scan_blocks),
+                0,
+                self.config.radar_scan_blocks - 1,
+            )
+        )
+
+    def _lookdown_clutter(
+        self,
+        observer: AircraftState,
+        target: AircraftState,
+    ) -> float:
+        """Ground-clutter severity for a low target below the radar."""
+        observer_altitude = max(observer.altitude_m, 0.0)
+        target_altitude = max(target.altitude_m, 0.0)
+        altitude_drop = observer_altitude - target_altitude
+        if altitude_drop <= 150.0:
+            return 0.0
+        lookdown = clamp(altitude_drop / 3500.0, 0.0, 1.0)
+        # Ground return dominates when the target is low relative to terrain
+        # (there is no terrain-elevation field yet; 0 m MSL is the surface).
+        surface_factor = clamp(1.0 - target_altitude / 4000.0, 0.0, 1.0)
+        return float(
+            clamp(
+                self.config.radar_lookdown_clutter_max
+                * lookdown
+                * surface_factor,
+                0.0,
+                1.0,
+            )
+        )
+
+    def _advance_antenna(
+        self,
+        *,
+        time_s: float,
+        dt: float,
+        target_block: int | None,
+    ) -> bool:
+        """Advance the physical antenna and return whether it dwells target."""
+        cfg = self.config
+        if self.last_block_time_s is None:
+            # Setup performs one full acquisition sweep before t=0. The
+            # steady-state scan below starts from the block that last hit.
+            self.last_block_time_s = time_s
+            if target_block is not None:
+                self.scan_block_index = target_block
+                self.last_update_mode = "search"
+                self.last_update_block = target_block
+                return True
+            self.scan_block_index = 0
+            return False
+
+        elapsed = max(0.0, time_s - self.last_block_time_s)
+        if self.track_mode:
+            revisit = max(cfg.radar_track_revisit_s, 1e-3)
+            if elapsed + 1e-9 < revisit:
+                return False
+            # STT keeps the antenna cued to the tracked target.
+            self.last_block_time_s = time_s
+            if target_block is not None:
+                self.scan_block_index = target_block
+            self.last_update_mode = "stt"
+            self.last_update_block = self.scan_block_index
+            return target_block is not None
+
+        blocks = max(int(cfg.radar_scan_blocks), 1)
+        dwell = max(cfg.radar_scan_period_s / blocks, 1e-3)
+        crossed = int(elapsed // dwell)
+        if crossed <= 0:
+            return False
+        target_hit = False
+        for _ in range(min(crossed, blocks * 4)):
+            self.scan_block_index = (self.scan_block_index + 1) % blocks
+            if target_block is not None and self.scan_block_index == target_block:
+                target_hit = True
+        self.last_block_time_s += crossed * dwell
+        if self.last_block_time_s > time_s:
+            self.last_block_time_s = time_s
+        self.last_update_mode = "search"
+        self.last_update_block = self.scan_block_index
+        return target_hit
+
+    def _measurement(
+        self,
+        *,
+        observer: AircraftState,
+        target: AircraftState,
+        range_km: float,
+        target_notching: bool,
+        clutter_strength: float,
+        rng: np.random.Generator,
+    ) -> tuple[bool, float, float]:
+        cfg = self.config
+        normalized_range = clamp(
+            range_km / max(cfg.radar_range_km, 1e-6),
+            0.0,
+            1.0,
+        )
+        probability = clamp(
+            cfg.radar_max_detection_probability
+            - cfg.radar_range_falloff * normalized_range**2,
+            cfg.radar_min_detection_probability,
+            cfg.radar_max_detection_probability,
+        )
+        probability *= 1.0 - 0.72 * clutter_strength
+        if target_notching:
+            probability = min(
+                probability,
+                cfg.radar_notch_detection_probability,
+            )
+        pos_sigma = (
+            cfg.radar_position_sigma_base_m
+            + cfg.radar_position_sigma_per_km_m * range_km
+        ) * (1.0 + 2.2 * clutter_strength)
+        vel_sigma = (
+            cfg.radar_velocity_sigma_base_mps
+            + cfg.radar_velocity_sigma_per_km_mps * range_km
+        ) * (1.0 + 2.0 * clutter_strength)
+        if target_notching:
+            pos_sigma *= 2.5
+            vel_sigma *= 2.5
+        return float(rng.random()) < probability, pos_sigma, vel_sigma
 
     def update(
         self,
@@ -127,76 +300,124 @@ class RadarSensor:
                 self.last_age_s = time_s - self.last_seen_s
                 if self.last_age_s > cfg.radar_coast_s:
                     self.valid = False
+                    self.track_mode = False
 
-        should_scan = bool(
-            self.last_scan_s is None
-            or time_s - self.last_scan_s >= cfg.radar_scan_period_s - 1e-9
+        target_block = self._target_block(observer, target)
+        clutter_strength = self._lookdown_clutter(observer, target)
+        self.clutter_strength = clutter_strength
+        block_hit = self._advance_antenna(
+            time_s=time_s,
+            dt=dt,
+            target_block=target_block,
         )
-        if should_scan:
-            self.last_scan_s = time_s
-            if geometric_visibility and observer.alive and target.alive:
-                range_km = (
-                    vector_norm(target.position_ned_m - observer.position_ned_m)
-                    / 1000.0
+        self.last_scan_s = self.last_block_time_s
+
+        if self.track_mode and target_notching and geometric_lock:
+            self.notch_timer_s += max(dt, 0.0)
+            self.lock_quality *= math.exp(-1.35 * max(dt, 0.0))
+            if self.notch_timer_s + 1e-9 >= cfg.radar_notch_break_s:
+                self.track_mode = False
+                self.lock_quality = 0.0
+        elif geometric_lock:
+            self.notch_timer_s = max(0.0, self.notch_timer_s - max(dt, 0.0))
+
+        range_km = (
+            vector_norm(target.position_ned_m - observer.position_ned_m)
+            / 1000.0
+        )
+        measured = False
+        if (
+            block_hit
+            and geometric_visibility
+            and geometric_lock
+            and observer.alive
+            and target.alive
+        ):
+            success, pos_sigma, vel_sigma = self._measurement(
+                observer=observer,
+                target=target,
+                range_km=range_km,
+                target_notching=target_notching,
+                clutter_strength=clutter_strength,
+                rng=rng,
+            )
+            if success:
+                measured = True
+                measured_position = target.position_ned_m + rng.normal(
+                    0.0,
+                    pos_sigma,
+                    size=3,
                 )
-                normalized_range = clamp(
-                    range_km / max(cfg.radar_range_km, 1e-6),
+                measured_velocity = target.velocity_ned_mps + rng.normal(
+                    0.0,
+                    vel_sigma,
+                    size=3,
+                )
+                if (
+                    self.valid
+                    and self.position_ned_m is not None
+                    and self.velocity_ned_mps is not None
+                ):
+                    self.position_ned_m = (
+                        cfg.radar_position_filter_alpha * measured_position
+                        + (1.0 - cfg.radar_position_filter_alpha)
+                        * self.position_ned_m
+                    )
+                    self.velocity_ned_mps = (
+                        cfg.radar_velocity_filter_alpha * measured_velocity
+                        + (1.0 - cfg.radar_velocity_filter_alpha)
+                        * self.velocity_ned_mps
+                    )
+                else:
+                    self.position_ned_m = measured_position
+                    self.velocity_ned_mps = measured_velocity
+                self.last_seen_s = time_s
+                self.last_age_s = 0.0
+                self.position_sigma_m = pos_sigma
+                self.velocity_sigma_mps = vel_sigma
+                self.valid = True
+                measurement_quality = clamp(
+                    (
+                        1.0
+                        / (
+                            1.0
+                            + pos_sigma / 1800.0
+                            + vel_sigma / 90.0
+                        )
+                    )
+                    * (1.0 - 0.55 * clutter_strength),
                     0.0,
                     1.0,
                 )
-                probability = clamp(
-                    cfg.radar_max_detection_probability
-                    - cfg.radar_range_falloff * normalized_range**2,
-                    cfg.radar_min_detection_probability,
-                    cfg.radar_max_detection_probability,
+                self.lock_quality = (
+                    0.68 * measurement_quality
+                    + 0.32 * self.lock_quality
                 )
-                if target_notching:
-                    probability = min(
-                        probability,
-                        cfg.radar_notch_detection_probability,
-                    )
-                if float(rng.random()) < probability:
-                    pos_sigma = (
-                        cfg.radar_position_sigma_base_m
-                        + cfg.radar_position_sigma_per_km_m * range_km
-                    )
-                    vel_sigma = (
-                        cfg.radar_velocity_sigma_base_mps
-                        + cfg.radar_velocity_sigma_per_km_mps * range_km
-                    )
-                    measured_position = target.position_ned_m + rng.normal(
-                        0.0,
-                        pos_sigma,
-                        size=3,
-                    )
-                    measured_velocity = target.velocity_ned_mps + rng.normal(
-                        0.0,
-                        vel_sigma,
-                        size=3,
-                    )
-                    if (
-                        self.valid
-                        and self.position_ned_m is not None
-                        and self.velocity_ned_mps is not None
-                    ):
-                        self.position_ned_m = (
-                            cfg.radar_position_filter_alpha * measured_position
-                            + (1.0 - cfg.radar_position_filter_alpha)
-                            * self.position_ned_m
-                        )
-                        self.velocity_ned_mps = (
-                            cfg.radar_velocity_filter_alpha * measured_velocity
-                            + (1.0 - cfg.radar_velocity_filter_alpha)
-                            * self.velocity_ned_mps
-                        )
-                    else:
-                        self.position_ned_m = measured_position
-                        self.velocity_ned_mps = measured_velocity
-                    self.last_seen_s = time_s
-                    self.last_age_s = 0.0
-                    self.position_sigma_m = pos_sigma
-                    self.velocity_sigma_mps = vel_sigma
-                    self.valid = True
+                if (
+                    not target_notching
+                    and not self.track_mode
+                    and self.lock_quality >= cfg.radar_track_quality_threshold
+                    and geometric_lock
+                ):
+                    self.track_mode = True
+                    self.notch_timer_s = 0.0
+        elif self.track_mode:
+            self.lock_quality *= math.exp(-0.65 * max(dt, 0.0))
+
+        if not geometric_lock:
+            self.notch_timer_s = 0.0
+            if self.track_mode:
+                self.lock_quality *= math.exp(-1.0 * max(dt, 0.0))
+        notch_grace = bool(
+            target_notching
+            and self.notch_timer_s + 1e-9 < cfg.radar_notch_break_s
+        )
+        if (
+            self.track_mode
+            and self.lock_quality < cfg.radar_track_quality_threshold * 0.65
+            and not notch_grace
+        ):
+            self.track_mode = False
 
         detected = bool(
             self.valid
@@ -205,7 +426,11 @@ class RadarSensor:
             and self.last_seen_s is not None
             and time_s - self.last_seen_s <= cfg.radar_coast_s
         )
-        locked = bool(detected and geometric_lock and not target_notching)
+        locked = bool(
+            detected
+            and geometric_lock
+            and self.track_mode
+        )
         if not detected or self.position_ned_m is None or self.velocity_ned_mps is None:
             return RadarPerception(
                 detected=False,
@@ -217,6 +442,11 @@ class RadarSensor:
                 velocity_sigma_mps=math.inf,
                 range_km=None,
                 closure_mps=None,
+                scan_mode="stt" if self.track_mode else "search",
+                scan_block=self.scan_block_index,
+                track_quality=float(clamp(self.lock_quality, 0.0, 1.0)),
+                notch_timer_s=float(self.notch_timer_s),
+                clutter_strength=float(clutter_strength),
             )
         relative = self.position_ned_m - observer.position_ned_m
         range_m = vector_norm(relative)
@@ -244,6 +474,11 @@ class RadarSensor:
             velocity_sigma_mps=float(self.velocity_sigma_mps),
             range_km=range_m / 1000.0,
             closure_mps=closure,
+            scan_mode="stt" if self.track_mode else "search",
+            scan_block=self.scan_block_index,
+            track_quality=float(clamp(self.lock_quality, 0.0, 1.0)),
+            notch_timer_s=float(self.notch_timer_s),
+            clutter_strength=float(clutter_strength),
         )
 
 
@@ -533,6 +768,11 @@ class TrackState:
     source: str = "none"
     position_sigma_m: float = math.inf
     velocity_sigma_mps: float = math.inf
+    scan_mode: str = "search"
+    scan_block: int = 0
+    track_quality: float = 0.0
+    notch_timer_s: float = 0.0
+    clutter_strength: float = 0.0
 
 
 @dataclass
@@ -671,6 +911,11 @@ class RadarRWRModel:
                 ),
                 position_sigma_m=math.inf,
                 velocity_sigma_mps=math.inf,
+                scan_mode=radar_perception.scan_mode,
+                scan_block=radar_perception.scan_block,
+                track_quality=radar_perception.track_quality,
+                notch_timer_s=radar_perception.notch_timer_s,
+                clutter_strength=radar_perception.clutter_strength,
             )
             if visual_perception.detected:
                 track.valid = True
@@ -692,6 +937,11 @@ class RadarRWRModel:
                         1.0,
                     )
                 )
+                track.scan_mode = radar_perception.scan_mode
+                track.scan_block = radar_perception.scan_block
+                track.track_quality = radar_perception.track_quality
+                track.notch_timer_s = radar_perception.notch_timer_s
+                track.clutter_strength = radar_perception.clutter_strength
                 track.source = "visual"
             elif radar_perception.detected:
                 track.valid = True
@@ -713,6 +963,9 @@ class RadarRWRModel:
                         1.0,
                     )
                 )
+                track.track_quality = radar_perception.track_quality
+                track.notch_timer_s = radar_perception.notch_timer_s
+                track.clutter_strength = radar_perception.clutter_strength
                 track.source = "radar"
             self.tracks[index] = track
 
@@ -891,6 +1144,11 @@ class RadarRWRModel:
                 if math.isfinite(track.velocity_sigma_mps)
                 else None
             ),
+            "scan_mode": track.scan_mode,
+            "scan_block": int(track.scan_block),
+            "track_quality": float(track.track_quality),
+            "notch_timer_s": float(track.notch_timer_s),
+            "clutter_strength": float(track.clutter_strength),
         }
 
     def rwr_snapshot(self, index: int) -> dict[str, Any]:

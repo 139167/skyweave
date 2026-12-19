@@ -9,6 +9,8 @@ from skyweave.core.bvr import (
 )
 from skyweave.core.gym_env import AirCombatEnv, OBSERVATION_NAMES
 from skyweave.core.sensors import SensorConfig
+from skyweave.core.sensors import RadarRWRModel
+from skyweave.core.state import AircraftState
 
 
 def _always_detect_config(**overrides) -> SensorConfig:
@@ -105,6 +107,99 @@ def test_rwr_replaces_incoming_missile_truth_channels() -> None:
     assert 0.0 < observation[index["rwr_signal_strength_norm"]] <= 1.0
     # An RWR only exposes a coarse bearing, not missile elevation/range.
     assert -1.0 <= observation[index["rwr_emitter_bearing_norm"]] <= 1.0
+
+
+def test_pd_stt_lock_breaks_after_notch_dwell() -> None:
+    config = _always_detect_config()
+    model = RadarRWRModel(config)
+    model.reset(seed=1)
+    blue = AircraftState(
+        entity_id="blue",
+        team="blue",
+        position_ned_m=np.array([-40_000.0, 0.0, -8000.0]),
+        velocity_ned_mps=np.array([260.0, 0.0, 0.0]),
+        yaw_rad=0.0,
+    )
+    red = AircraftState(
+        entity_id="red",
+        team="red",
+        position_ned_m=np.array([40_000.0, 0.0, -8000.0]),
+        velocity_ned_mps=np.array([-260.0, 0.0, 0.0]),
+        yaw_rad=np.pi,
+    )
+    model.update([blue, red], time_s=0.0, dt=0.0)
+    assert model.tracks[0].lock
+    assert model.tracks[0].scan_mode == "stt"
+
+    # Turn to a 3-9 beam. STT survives briefly through track memory, then
+    # leaves lock after the configured PD notch dwell.
+    red.velocity_ned_mps = np.array([0.0, 260.0, 0.0])
+    red.yaw_rad = np.pi / 2.0
+    for index, time_s in enumerate((0.5, 1.0, 1.5), start=1):
+        blue.position_ned_m += blue.velocity_ned_mps * 0.5
+        red.position_ned_m += red.velocity_ned_mps * 0.5
+        model.update([blue, red], time_s=time_s, dt=0.5)
+        if index < 3:
+            assert model.tracks[0].lock
+        else:
+            assert not model.tracks[0].lock
+            assert model.tracks[0].scan_mode == "search"
+    assert not model.rwr[1].lock_warning
+
+
+def test_lookdown_ground_clutter_is_stronger_for_low_targets() -> None:
+    model = RadarRWRModel(_always_detect_config())
+    sensor = model.radars[0]
+    observer = AircraftState(
+        entity_id="blue",
+        team="blue",
+        position_ned_m=np.array([0.0, 0.0, -6000.0]),
+        velocity_ned_mps=np.array([250.0, 0.0, 0.0]),
+    )
+    low_target = AircraftState(
+        entity_id="low",
+        team="red",
+        position_ned_m=np.array([30_000.0, 0.0, -500.0]),
+        velocity_ned_mps=np.array([-250.0, 0.0, 0.0]),
+    )
+    high_target = AircraftState(
+        entity_id="high",
+        team="red",
+        position_ned_m=np.array([30_000.0, 0.0, -9000.0]),
+        velocity_ned_mps=np.array([-250.0, 0.0, 0.0]),
+    )
+    assert sensor._lookdown_clutter(observer, low_target) > 0.45
+    assert sensor._lookdown_clutter(observer, high_target) == 0.0
+
+
+def test_search_scan_advances_one_antenna_block_region_at_a_time() -> None:
+    config = SensorConfig(
+        radar_max_detection_probability=0.0,
+        radar_min_detection_probability=0.0,
+        radar_scan_blocks=6,
+        radar_scan_period_s=2.0,
+    )
+    model = RadarRWRModel(config)
+    model.reset(seed=2)
+    blue = AircraftState(
+        entity_id="blue",
+        team="blue",
+        position_ned_m=np.array([-40_000.0, 0.0, -8000.0]),
+        velocity_ned_mps=np.array([260.0, 0.0, 0.0]),
+    )
+    red = AircraftState(
+        entity_id="red",
+        team="red",
+        position_ned_m=np.array([40_000.0, 0.0, -8000.0]),
+        velocity_ned_mps=np.array([-260.0, 0.0, 0.0]),
+    )
+    model.update([blue, red], time_s=0.0, dt=0.0)
+    first_block = model.tracks[0].scan_block
+    blue.position_ned_m += blue.velocity_ned_mps * 0.5
+    red.position_ned_m += red.velocity_ned_mps * 0.5
+    model.update([blue, red], time_s=0.5, dt=0.5)
+    assert model.tracks[0].scan_mode == "search"
+    assert model.tracks[0].scan_block != first_block
 
 
 def test_wvr_visual_observation_is_estimated_without_target_truth() -> None:

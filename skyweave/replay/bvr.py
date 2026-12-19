@@ -583,9 +583,27 @@ def _draw_frame(
         for item in end_missiles.values()
         if item.get("alive") and int(item.get("target_index", -1)) == 0
     ]
+    own_track = (
+        frame.end_sensors[0].get("track", {})
+        if frame.end_sensors
+        else {}
+    )
     rows = [
         ("RANGE", f"{frame.range_km:.2f} km"),
         ("RADAR LOCK", "YES" if sensor.get("radar_lock") else "NO"),
+        (
+            "RADAR MODE",
+            str(own_track.get("scan_mode", "search")).upper(),
+        ),
+        ("SCAN BLOCK", f"{int(own_track.get('scan_block', 0)) + 1}"),
+        (
+            "PD NOTCH",
+            f"{float(own_track.get('notch_timer_s', 0.0)):.1f} s",
+        ),
+        (
+            "CLUTTER",
+            f"{float(own_track.get('clutter_strength', 0.0)) * 100:.0f}%",
+        ),
         ("RWR", "WARNING" if sensor.get("rwr_warning") else "CLEAR"),
         ("INBOUND", str(len(incoming))),
         ("OUTGOING", str(len(outgoing))),

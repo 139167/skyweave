@@ -215,14 +215,17 @@ def test_semi_active_guidance_requires_continuous_radar_illumination() -> None:
     assert not without_radar.seeker_locked
     assert not without_radar.datalink_locked
     assert not without_radar.guided
-    # SARH may resume only if the launch aircraft restores illumination.
+    # Continuous illumination is mandatory: after support is lost the round
+    # stays ballistic even if radar lock returns later.
     restored = model.guidance_status(
         missile,
         shooter=shooter,
         target=target,
         shooter_has_radar_lock=True,
     )
-    assert restored.guided
+    assert missile.radar_support_lost
+    assert not restored.datalink_locked
+    assert not restored.guided
 
 
 def test_chaff_can_decoy_guided_missile_for_limited_duration() -> None:

@@ -237,6 +237,15 @@ SARH BVR+冻结 WVR 胜率 **97.7%**、阵亡 0%、互毁 0%、超时 2.3%，平
 [bvr_duel_selfplay.mp4](artifacts/videos/bvr_duel_selfplay.mp4) 与
 [bvr_duel_selfplay.html](artifacts/viewer/bvr_duel_selfplay.html)。
 
+传感器与 SARH 进一步收紧后，现役联赛王者为
+[ppo_bvr_duel_league.pt](artifacts/ppo_bvr_duel_league.pt)：6 区块 PD 扫描、
+STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射中断永久转弹道、
+每机仅 2 枚中距弹，以及“存活方已绝对安全”才结算。两代“两候选对练→胜者
+为王→王者初始化下一代挑战者”的迭代、96 场指标与新物理复盘见
+[0017-pd-radar-sarh-league.md](docs/experiments/0017-pd-radar-sarh-league.md)、
+[bvr_duel_league.mp4](artifacts/videos/bvr_duel_league.mp4) 和
+[bvr_duel_league.html](artifacts/viewer/bvr_duel_league.html)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

@@ -441,6 +441,29 @@ def build_parser() -> argparse.ArgumentParser:
         default="runs/bvr_duel_selfplay",
     )
 
+    league_train = subparsers.add_parser(
+        "bvr-duel-league-train",
+        help=(
+            "Run iterated two-candidate self-play duels: every generation "
+            "selects the match winner as king, then fine-tunes new challengers."
+        ),
+    )
+    league_train.add_argument("--generations", type=int, default=2)
+    league_train.add_argument("--candidates", type=int, default=2)
+    league_train.add_argument("--generation1-steps", type=int, default=24_576)
+    league_train.add_argument("--iteration-steps", type=int, default=10_240)
+    league_train.add_argument("--bc-steps", type=int, default=16_000)
+    league_train.add_argument("--bc-epochs", type=int, default=50)
+    league_train.add_argument("--tournament-episodes", type=int, default=32)
+    league_train.add_argument("--final-eval-episodes", type=int, default=96)
+    league_train.add_argument("--seed", type=int, default=101)
+    league_train.add_argument("--max-time", type=float, default=210.0)
+    league_train.add_argument(
+        "--output",
+        type=str,
+        default="runs/bvr_duel_league",
+    )
+
     duel_eval = subparsers.add_parser(
         "bvr-duel-eval",
         help=(
@@ -1134,6 +1157,43 @@ def main(argv: list[str] | None = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.command == "bvr-duel-league-train":
+        from .training.bvr_duel import LeagueConfig, train_selfplay_league
+
+        config = LeagueConfig(
+            generations=args.generations,
+            candidates_per_generation=args.candidates,
+            generation1_steps=args.generation1_steps,
+            iteration_steps=args.iteration_steps,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            tournament_episodes=args.tournament_episodes,
+            final_eval_episodes=args.final_eval_episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+        )
+
+        def league_report(row: dict) -> None:
+            if row.get("event") == "king_selected":
+                print(
+                    f"generation={row['generation']} "
+                    f"king={row['king']} checkpoint={row['checkpoint']}"
+                )
+            elif row.get("event") == "train_start":
+                print(
+                    f"generation={row['generation']} "
+                    f"training={row['candidate']} "
+                    f"init={row['init_checkpoint']}"
+                )
+
+        summary = train_selfplay_league(
+            config,
+            args.output,
+            progress_callback=league_report,
+        )
+        print(json.dumps(summary, indent=2))
         return 0
 
     if args.command == "bvr-duel-eval":
