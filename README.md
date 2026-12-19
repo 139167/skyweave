@@ -43,6 +43,18 @@ chflags -R nohidden .venv
 ./.venv/bin/python -m skyweave.cli --help
 ```
 
+## 最新模型对模型演示
+
+- [BVR 最新联赛王 vs 初始王](artifacts/videos/demo_bvr_latest.mp4)：seed
+  `800022`，131 秒，蓝方 `ppo_bvr_league_v3_king.pt` 击落红方
+  `ppo_bvr_duel_v2.pt`，终局 `blue_win`。
+- [WVR 最新联赛王 vs 初始王](artifacts/videos/demo_wvr_latest.mp4)：
+  seed `700005`，68.5 秒，红方 `ppo_wvr_league_v3_king.pt` 击落蓝方
+  `ppo_wvr_tactics_v2.pt`，终局 `blue_shot_down`。
+
+两段均为双方学习模型、共享真实物理世界与前向传感器限制，不是对静态脚本
+目标机的视频。
+
 常用训练/评测示例：
 
 ```bash

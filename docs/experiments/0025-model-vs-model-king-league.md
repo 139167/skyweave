@@ -72,6 +72,8 @@
 - 模型对模型视频：`artifacts/videos/wvr_league_v3_vs_initial.mp4`
   （种子 700005，68.5 s，蓝方初始王、红方联赛王者，红方 4 次点射后
   击落蓝方；`blue_shot_down`）。
+- 最新独立演示文件：`artifacts/videos/demo_wvr_latest.mp4`（同 seed/对局，
+  用于统一演示入口）。
 
 负结果/限制：头对头仍有 43.75% 超时；策略仍未使用 LAG/EXTEND，BREAK
 极少；SEARCH 占比约 58%，说明大量决策处于视场丢失后的搜索阶段。王者
@@ -101,6 +103,8 @@
   NOTCH 0.4%/0.1%、DRAG 0%。
 - 模型对模型视频：`artifacts/videos/bvr_league_v3_vs_initial.mp4`
   （种子 800022，131 s，蓝方联赛王者击落红方初始王，`blue_win`）。
+- 最新独立演示文件：`artifacts/videos/demo_bvr_latest.mp4`（同 seed/对局，
+  用于统一演示入口）。
 
 负结果/限制：BVR 王者对初始王 8-8 持平，融合率仍 48.4%，自博弈红蓝
 直接胜率不对称（12.5% vs 31.25%）；支持照射比仍偏低，NOTCH 几乎不用；
