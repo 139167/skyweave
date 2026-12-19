@@ -64,12 +64,13 @@ class WvrHardResidualPolicy(ActorCritic):
         king_policy: ActorCritic,
         *,
         hidden_sizes: tuple[int, ...] = (128, 128),
+        init_log_std: float = -2.7,
     ) -> None:
         super().__init__(
             observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
             action_dim=3,
             hidden_sizes=hidden_sizes,
-            init_log_std=-2.7,
+            init_log_std=float(init_log_std),
         )
         self.actor = WvrResidualActor(
             king_policy.actor,
@@ -145,6 +146,7 @@ class WvrHardConfig:
     max_time_s: float = 90.0
     deviation_penalty: float = 0.035
     smoothness_penalty: float = 0.02
+    init_log_std: float = -1.5
 
 
 def _hard_reward(
@@ -226,7 +228,10 @@ def train_wvr_hard_challenger(
     king.eval()
     for parameter in king.parameters():
         parameter.requires_grad_(False)
-    policy = WvrHardResidualPolicy(king).to(device)
+    policy = WvrHardResidualPolicy(
+        king,
+        init_log_std=config.init_log_std,
+    ).to(device)
     reference_actor = copy.deepcopy(policy.actor).to(device)
     reference_actor.eval()
     optimizer = _ManualAdam(

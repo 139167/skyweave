@@ -42,6 +42,7 @@ class SensorConfig:
     radar_position_filter_alpha: float = 0.68
     radar_velocity_filter_alpha: float = 0.55
     visual_range_km: float = 10.0
+    visual_half_fov_deg: float = 60.0
     visual_position_sigma_base_m: float = 5.0
     visual_position_sigma_per_km_m: float = 3.0
     visual_velocity_sigma_base_mps: float = 1.0
@@ -50,6 +51,25 @@ class SensorConfig:
     visual_velocity_filter_alpha: float = 0.90
     rwr_bearing_sigma_deg: float = 6.0
     rwr_launch_memory_s: float = 75.0
+
+
+def target_in_forward_visual_cone(
+    observer: AircraftState,
+    target: AircraftState,
+    config: SensorConfig,
+) -> bool:
+    """True only when a live target is within visual range and nose FOV."""
+    if not observer.alive or not target.alive:
+        return False
+    relative = target.position_ned_m - observer.position_ned_m
+    range_m = vector_norm(relative)
+    if range_m / 1000.0 > config.visual_range_km:
+        return False
+    los = unit_vector(relative)
+    forward = unit_vector(observer.forward())
+    cosine = clamp(float(np.dot(forward, los)), -1.0, 1.0)
+    angle_deg = math.degrees(math.acos(cosine))
+    return bool(angle_deg <= config.visual_half_fov_deg)
 
 
 @dataclass(frozen=True)
@@ -725,14 +745,10 @@ class SensorSuite:
         *,
         time_s: float,
     ) -> VisualPerception:
-        range_km = (
-            vector_norm(target.position_ned_m - observer.position_ned_m)
-            / 1000.0
-        )
-        visible = bool(
-            observer.alive
-            and target.alive
-            and range_km <= self.config.visual_range_km
+        visible = target_in_forward_visual_cone(
+            observer,
+            target,
+            self.config,
         )
         return self.visual.update(
             observer=observer,
@@ -878,10 +894,10 @@ class RadarRWRModel:
                 observer=observer,
                 target=target,
                 time_s=time_s,
-                geometric_visibility=bool(
-                    observer.alive
-                    and target.alive
-                    and range_m / 1000.0 <= self.config.visual_range_km
+                geometric_visibility=target_in_forward_visual_cone(
+                    observer,
+                    target,
+                    self.config,
                 ),
                 rng=self.rng,
             )

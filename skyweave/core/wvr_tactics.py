@@ -133,6 +133,7 @@ class WvrTacticsEnv(gym.Env):
             dtype=np.float32,
         )
         self.previous_option = OPTION_LEAD
+        self.last_seen_bearing_rad: float | None = None
         self._previous_phi = 0.0
         self._done = False
 
@@ -167,6 +168,7 @@ class WvrTacticsEnv(gym.Env):
         if selected_kind not in {None, "standard"}:
             self._reset_curriculum_state(selected_kind)
         self.previous_option = OPTION_LEAD
+        self.last_seen_bearing_rad = None
         self._done = False
         self._previous_phi = self._potential()
         return self._observation(), {
@@ -259,11 +261,29 @@ class WvrTacticsEnv(gym.Env):
         target: Any | None,
     ) -> FlightTarget:
         own = self.base.world.own
+        if concepts is not None and target is not None and concepts.engagement_active:
+            self.last_seen_bearing_rad = bearing_to_points(
+                own.position_ned_m,
+                target.position_ned_m,
+            )
         if concepts is None or target is None or not concepts.engagement_active:
+            last_seen = getattr(self, "last_seen_bearing_rad", None)
+            if last_seen is not None:
+                relative = wrap_angle(last_seen - own.yaw_rad)
+                if abs(relative) > 0.12:
+                    search_turn = clamp(relative, -0.65, 0.65)
+                else:
+                    search_turn = (
+                        -0.55 if option == OPTION_BREAK_LEFT else 0.55
+                    )
+            else:
+                search_turn = (
+                    -0.55 if option == OPTION_BREAK_LEFT else 0.55
+                )
             return FlightTarget(
-                heading_rad=own.yaw_rad,
+                heading_rad=wrap_angle(own.yaw_rad + search_turn),
                 altitude_m=own.altitude_m,
-                speed_mps=clamp(own.speed_mps, 240.0, 290.0),
+                speed_mps=250.0,
                 flight_path_angle_rad=0.0,
             )
         relative = target.position_ned_m - own.position_ned_m

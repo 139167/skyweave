@@ -314,6 +314,19 @@ STT 0.5 s 重访、3-9 凹口 1.5 s 脱锁、低空下视地面杂波、照射�
 - 数据：[wvr_pool_v4_eval.json](artifacts/wvr_pool_v4_eval.json)、
   [bvr_hard_pool_eval.json](artifacts/bvr_hard_pool_eval.json)。
 
+非全知感知修正：
+
+- WVR/BVR 视觉都必须满足前向 **60°** 与视觉距离，六点后方不再产生视觉测量；
+- WVR 机炮阶段无独立 RWR 时不再回退到全局几何告警；
+- 红方 `ReactiveTargetPolicy` 只对自身视觉锥内目标反应；
+- 目标丢失后只保留最后目视方位并主动扫描，不保留目标后续真值；
+- FOV 修正后旧 WVR 胜率全部失效；重训基线
+  [ppo_wvr_fov_tactics_v1.pt](artifacts/ppo_wvr_fov_tactics_v1.pt) 对规则机
+  54.2%、0 阵亡，但公平传感器对战仍 95%+ 超时，暂不晋升；
+- 详细结果见
+  [0023-forward-cone-non-omniscience.md](docs/experiments/0023-forward-cone-non-omniscience.md)
+  与 [wvr_fov_tactics_eval.json](artifacts/wvr_fov_tactics_eval.json)。
+
 无上帝视角版本已接入同一条 SARH BVR→WVR 链：策略只看雷达估计航迹、RWR
 告警/粗方位和视觉估计，命中裁判才使用真值。传感器 WVR 独立评测 100 局为
 76%；传感器 SARH 整链三组 100 局为 **57.7%** 胜、31.3% 阵亡、8.3% 互毁、

@@ -74,6 +74,7 @@ class WvrVersusEnv:
         adapter = object.__new__(WvrTacticsEnv)
         adapter.base = base
         adapter.previous_option = OPTION_LEAD
+        adapter.last_seen_bearing_rad = None
         adapter.reward_config = WvrTacticRewardConfig()
         adapter._done = False
         adapter._previous_phi = 0.0

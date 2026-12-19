@@ -27,7 +27,12 @@ from .geometry import (
     wrap_angle,
 )
 from .opponent import ReactiveTargetPolicy
-from .sensors import SensorConfig, VisualPerception, VisualSensor
+from .sensors import (
+    SensorConfig,
+    VisualPerception,
+    VisualSensor,
+    target_in_forward_visual_cone,
+)
 from .state import AircraftState
 from .simulation import (
     SCENARIOS,
@@ -451,17 +456,14 @@ class AirCombatEnv(gym.Env):
         self._update_visual_sensor()
 
     def _update_visual_sensor(self) -> None:
-        range_m = vector_norm(
-            self.world.target.position_ned_m
-            - self.world.own.position_ned_m
-        )
         self._visual_perception = self.visual_sensor.update(
             observer=self.world.own,
             target=self.world.target,
             time_s=self.world.time_s,
-            geometric_visibility=bool(
-                range_m / 1000.0
-                <= self.scenario.tactical.visual_range_km
+            geometric_visibility=target_in_forward_visual_cone(
+                self.world.own,
+                self.world.target,
+                self.sensor_config,
             ),
             rng=self.sensor_rng,
         )
@@ -491,7 +493,7 @@ class AirCombatEnv(gym.Env):
     def _sensor_observation(self) -> NDArray[np.float32]:
         own = self.world.own
         perception = self._visual_perception
-        raw_sensor = self.world.sensor_picture()
+        external_rwr = bool(self.scenario.external_rwr_warning)
         if (
             perception is not None
             and perception.detected
@@ -535,8 +537,8 @@ class AirCombatEnv(gym.Env):
             sensor_picture = SensorPicture(
                 target_detected=True,
                 radar_lock=False,
-                rwr_warning=bool(raw_sensor.rwr_warning),
-                missile_inbound=False,
+                rwr_warning=external_rwr,
+                missile_inbound=bool(self.scenario.external_missile_inbound),
             )
             concepts = extract_concepts(
                 own,
@@ -577,7 +579,7 @@ class AirCombatEnv(gym.Env):
             "speed_norm": own.speed_mps / 350.0,
             "fuel_fraction": own.fuel_fraction,
             "ammo_fraction": own.ammo_fraction,
-            "rwr_warning": float(raw_sensor.rwr_warning),
+            "rwr_warning": float(external_rwr),
             "engagement_active": float(self.world.engagement_active),
             "previous_heading_action": float(self._last_action[0]),
             "previous_flight_path_action": float(self._last_action[1]),

@@ -10,6 +10,7 @@ from skyweave.core.bvr import (
 from skyweave.core.gym_env import AirCombatEnv, OBSERVATION_NAMES
 from skyweave.core.sensors import SensorConfig
 from skyweave.core.sensors import RadarRWRModel
+from skyweave.core.opponent import ReactiveTargetPolicy
 from skyweave.core.state import AircraftState
 
 
@@ -252,6 +253,71 @@ def test_wvr_sensor_without_visual_contact_is_neutral() -> None:
     assert np.allclose(observation[9:21], 0.0)
     assert observation[21] == 0.0
     assert observation[22] == 0.0
+
+
+def test_visual_sensor_cannot_see_target_behind_forward_cone() -> None:
+    env = AirCombatEnv(observation_mode="sensor")
+    source = BVREnv(seed=0, randomize=False)
+    source.reset(seed=0)
+    own = source.agents[0].copy()
+    target = source.agents[1].copy()
+    own.position_ned_m = np.array([0.0, 0.0, -4000.0])
+    own.velocity_ned_mps = np.array([240.0, 0.0, 0.0])
+    own.yaw_rad = 0.0
+    target.position_ned_m = own.position_ned_m + np.array([-8000.0, 2500.0, 0.0])
+    target.velocity_ned_mps = np.array([-200.0, 0.0, 0.0])
+    observation, _ = env.reset_from_state(
+        own,
+        target,
+        seed=4,
+        require_merge=False,
+    )
+    assert env._visual_perception is not None
+    assert not env._visual_perception.detected
+    index = {name: i for i, name in enumerate(OBSERVATION_NAMES)}
+    assert observation[index["target_detected"]] == 0.0
+    assert observation[index["rwr_warning"]] == 0.0
+    assert observation[index["range_norm"]] == 0.0
+
+
+def test_bvr_sensor_has_no_target_track_outside_radar_and_visual_fov() -> None:
+    env = BVREnv(
+        seed=5,
+        randomize=False,
+        observation_mode="sensor",
+        sensor_config=_always_detect_config(),
+    )
+    env.reset(seed=5)
+    own, target = env.agents
+    own.position_ned_m = np.array([0.0, 0.0, -6000.0])
+    own.velocity_ned_mps = np.array([260.0, 0.0, 0.0])
+    own.yaw_rad = 0.0
+    target.position_ned_m = np.array([-8000.0, 2000.0, -6000.0])
+    target.velocity_ned_mps = np.array([250.0, 0.0, 0.0])
+    env.sensor_model.reset(seed=7)
+    env._update_radar_locks(dt=0.0)
+    observation = env._observation(0)
+    index = {name: i for i, name in enumerate(SENSOR_BVR_OBSERVATION_NAMES)}
+    assert observation[index["target_detected"]] == 0.0
+    assert not env.sensor_model.tracks[0].valid
+
+
+def test_reactive_rule_pilot_does_not_reply_to_unseen_target() -> None:
+    env = AirCombatEnv(observation_mode="sensor")
+    env.reset(seed=2)
+    red = env.world.target
+    blue = env.world.own
+    red.position_ned_m = np.array([0.0, 0.0, -5000.0])
+    red.velocity_ned_mps = np.array([230.0, 0.0, 0.0])
+    red.yaw_rad = 0.0
+    blue.position_ned_m = np.array([-800.0, 500.0, -5000.0])
+    blue.velocity_ned_mps = np.array([230.0, 0.0, 0.0])
+    env.world.engagement_active = True
+    target = ReactiveTargetPolicy().target(
+        env.world,
+        np.random.default_rng(0),
+    )
+    assert target.heading_rad == red.heading_rad
     assert np.allclose(observation[24:29], 0.0)
     assert observation[29] == 1.0
 
