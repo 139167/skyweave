@@ -8,8 +8,8 @@
 | `skyweave/training/` | PPO、BC/DAgger、策略网络、课程与硬对手训练 | 是 |
 | `skyweave/replay/` | 回合记录、视频渲染、离线交互观看器 | 是 |
 | `skyweave/cli.py` | 统一命令行入口 | 是 |
-| `artifacts/` | 当前可交付模型、评测 JSON、视频、观看器 | 是，需登记 |
-| `artifacts/archive/` | 已淘汰或未被引用的历史产物 | 是，不用于默认入口 |
+| `artifacts/` | 当前可交付模型、评测 JSON、视频、观看器 | **否，本地生成** |
+| `artifacts/archive/` | 已淘汰或未被引用的历史产物 | **否，本地归档** |
 | `docs/experiments/` | 按 `NNNN-topic.md` 递增的实验、结果和负结论 | 是 |
 | `docs/operations/` | 目录、模型登记、清理和文档维护 | 是 |
 | `configs/` | 可复现的连续/FFA PPO 配置 | 是 |
@@ -20,13 +20,16 @@
 ## 产物生命周期
 
 1. 实验进行中：训练输出写到 `runs/<experiment>/`，不提交。
-2. 评测通过并准备对外：模型/JSON/视频复制到 `artifacts/`，并在
+2. 评测通过并准备本地交付：模型/JSON/视频复制到 `artifacts/`，并在
    [model-registry.md](model-registry.md) 登记用途、维度、评测和状态。
 3. 新候选失败：保留评测 JSON 和实验文档，不覆盖冠军权重。
 4. 模型被替代且没有当前入口引用：移到 `artifacts/archive/`，不要继续堆在
    `artifacts/` 根目录。
 5. 传感器协议改变（如全知→FOV、主动弹→SARH）时，旧权重明确标记失效，
    不能沿用旧胜率。
+
+`artifacts/`、`runs/`、`*.pt`、`*.mp4` 等生成产物不在 Git 跟踪范围内。
+文档中的产物路径用于本地复现，不是远端仓库文件链接。
 
 正式模型文件名遵循：
 
@@ -68,7 +71,7 @@ artifacts/viewer/<name>.html
 - `.DS_Store`；
 - `runs/` 下的空目录和 `runs/test_3d.*`；
 
-不会删除正式 `artifacts/`、`.venv/`、源码或文档。
+不会删除本地 `artifacts/`、`.venv/`、源码或文档。
 
 不要默认执行 `rm -rf runs`，因为那会删除本地训练曲线和未提交的候选证据。
 

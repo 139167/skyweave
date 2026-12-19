@@ -7,7 +7,31 @@ __pycache__/
 build/
 dist/
 runs/
+artifacts/
 *.acmi
 .DS_Store
 .vscode/
+
+# Generated test, coverage and local benchmark outputs
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.pytype/
+*.prof
+*.log
+playwright-report/
+test-results/
+
+# Local model / media exports
+*.pt
+*.pth
+*.onnx
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.gif
 

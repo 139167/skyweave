@@ -108,6 +108,11 @@ chflags -R nohidden .venv
 
 ## 当前产物怎么认
 
+> **生成产物不进入 Git。** `artifacts/` 与 `runs/` 都被 `.gitignore` 忽略；
+> 模型权重、评测 JSON、MP4、截图、交互 HTML 和训练日志只保存在本地。
+> 仓库只包含源码、配置、测试、脚本和文档；下文 `artifacts/...` 路径表示本地
+> 生成/下载位置，不在远端仓库中。
+
 正式产物只放在 `artifacts/` 根目录、`artifacts/videos/` 和
 `artifacts/viewer/`；未被引用或已淘汰的历史权重移到 `artifacts/archive/`。
 
