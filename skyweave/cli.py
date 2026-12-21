@@ -100,6 +100,12 @@ def build_parser() -> argparse.ArgumentParser:
     timing.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
     timing.add_argument("--output", help="Defaults to timing.json next to the archive.")
     timing.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
+    windows = subparsers.add_parser(
+        "audit-windows", help="Track paired classifier errors and recoveries to tick 512 (0036)."
+    )
+    windows.add_argument("report", nargs="?", default="runs/validation/0036/new/retention.json")
+    windows.add_argument("--output", help="Defaults to windows.json next to the archive.")
+    windows.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -950,10 +956,12 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command in {"audit-recovery", "audit-timing"}:
+    if args.command in {"audit-recovery", "audit-timing", "audit-windows"}:
         from pathlib import Path
 
-        if args.command == "audit-timing":
+        if args.command == "audit-windows":
+            from .evaluation.windows import evaluate_windows as evaluate
+        elif args.command == "audit-timing":
             from .evaluation.timing import evaluate_timing as evaluate
         else:
             from .evaluation.recovery import evaluate_recovery as evaluate
