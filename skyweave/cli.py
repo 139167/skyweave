@@ -66,6 +66,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "recall":
             validation.add_argument("--seed", type=int, default=103100)
 
+    probe = subparsers.add_parser(
+        "probe-orders", help="Train and compare order-state memory classifiers (0032)."
+    )
+    probe.add_argument("--seed", type=int, default=103200)
+    probe.add_argument("--runs", type=int, default=3)
+    probe.add_argument("--output", default="runs/validation/0032/probe.json")
+
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
         "--config",
@@ -901,6 +908,16 @@ def main(argv: list[str] | None = None) -> int:
 
                 report = validate_orders(args.backend)
         except (ImportError, ValueError) as error:
+            parser.error(str(error))
+        _write_validation_report(report, args.output)
+        return 0
+
+    if args.command == "probe-orders":
+        from .training.order_recall import probe_orders
+
+        try:
+            report = probe_orders(args.seed, args.runs)
+        except ValueError as error:
             parser.error(str(error))
         _write_validation_report(report, args.output)
         return 0
