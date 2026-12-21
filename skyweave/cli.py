@@ -56,11 +56,15 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
     validate.add_argument("--output", default="runs/validation/0026/heading")
 
-    orders = subparsers.add_parser(
-        "validate-orders", help="Replay delayed, replaced and cancelled flight orders (0030)."
-    )
-    orders.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="kinematic")
-    orders.add_argument("--output", default="runs/validation/0030/orders.json")
+    for name, number, description in (
+        ("orders", "0030", "Replay delayed, replaced and cancelled flight orders."),
+        ("recall", "0031", "Compare visual recall across flight order changes."),
+    ):
+        validation = subparsers.add_parser(f"validate-{name}", help=f"{description} ({number})")
+        validation.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="kinematic")
+        validation.add_argument("--output", default=f"runs/validation/{number}/{name}.json")
+        if name == "recall":
+            validation.add_argument("--seed", type=int, default=103100)
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -886,12 +890,17 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command == "validate-orders":
-        from .evaluation.orders import validate_orders
-
+    if args.command in {"validate-orders", "validate-recall"}:
         try:
-            report = validate_orders(args.backend)
-        except ImportError as error:
+            if args.command == "validate-recall":
+                from .evaluation.recall import validate_recall
+
+                report = validate_recall(args.backend, args.seed)
+            else:
+                from .evaluation.orders import validate_orders
+
+                report = validate_orders(args.backend)
+        except (ImportError, ValueError) as error:
             parser.error(str(error))
         _write_validation_report(report, args.output)
         return 0
