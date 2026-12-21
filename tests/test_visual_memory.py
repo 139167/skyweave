@@ -1,13 +1,16 @@
 """The sensor owns sighting history even when the pilot skips a frame."""
 
+import json
 import math
 
 import numpy as np
 import pytest
 
+from skyweave.cli import main
 from skyweave.core.geometry import bearing_to_points, wrap_angle
 from skyweave.core.wvr_tactics import WvrTacticsEnv
 from skyweave.core.wvr_versus import WvrVersusEnv
+from skyweave.evaluation.visual import audit_visual
 
 
 def _read(env, side=0):
@@ -74,3 +77,32 @@ def test_v4_sensor_only_gym():
     assert obs.shape == (58,) and env.observation_space.contains(obs)
     assert info["observation_names"][-1] == "tactic_memory_only"
     assert env.observation_space.contains(env.step(0)[0])
+
+
+def test_visual_audit_repeats_and_separates_noise_from_filter(tmp_path):
+    path = tmp_path / "visual.json"
+    assert main(["audit-wvr-visual", "--episodes", "2", "--output", str(path)]) == 0
+    report = json.loads(path.read_text())
+    assert report == audit_visual(seed=992900, episodes=2, max_time_s=30.0)
+    original, rotated = report["orientations"].values()
+    assert original["counts"] == rotated["counts"]
+    for group in (original, rotated):
+        counts = group["counts"]
+        assert counts["current"] > 0 and counts["read_checks"] >= counts["memory"] > 0
+        assert not any(value for key, value in counts.items() if key.endswith("_mismatches"))
+        for unit in ("m", "mps"):
+            errors = group["errors"]
+            noise, lag, total = (errors[f"{k}_{unit}"] for k in ("noise", "filter", "total"))
+            assert total["count"] == counts["current"]
+            assert noise["rms_norm"] > 0 and lag["rms_norm"] > 0
+            np.testing.assert_allclose(np.add(noise["mean"], lag["mean"]), total["mean"])
+    assert original["errors"]["filter_m"]["mean"] == pytest.approx(
+        rotated["errors"]["filter_m"]["mean"]
+    )
+    assert original["errors"]["noise_m"] != rotated["errors"]["noise_m"]
+
+
+@pytest.mark.parametrize("episodes, duration", [(0, 1), (1, float("nan")), (1, 0)])
+def test_visual_audit_rejects_empty_or_unbounded_runs(episodes, duration):
+    with pytest.raises(ValueError):
+        audit_visual(seed=1, episodes=episodes, max_time_s=duration)

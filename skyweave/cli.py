@@ -40,13 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     rotation.add_argument("--max-time", type=float, default=90.0)
     rotation.add_argument("--output", default="runs/validation/0027/rotation.json")
 
-    observations = subparsers.add_parser(
-        "audit-wvr-observations", help="Compare WVR v2/v3 observations without a model (0028)."
-    )
-    observations.add_argument("--episodes", type=int, default=32)
-    observations.add_argument("--seed", type=int, default=982800)
-    observations.add_argument("--max-time", type=float, default=30.0)
-    observations.add_argument("--output", default="runs/validation/0028/observations.json")
+    for name, number, seed, description in (
+        ("observations", "0028", 982800, "Compare WVR v2/v3 observations without a model."),
+        ("visual", "0029", 992900, "Audit v4 visual history and filtered measurement errors."),
+    ):
+        audit = subparsers.add_parser(f"audit-wvr-{name}", help=f"{description} ({number})")
+        audit.add_argument("--episodes", type=int, default=32)
+        audit.add_argument("--seed", type=int, default=seed)
+        audit.add_argument("--max-time", type=float, default=30.0)
+        audit.add_argument("--output", default=f"runs/validation/{number}/{name}.json")
 
     validate = subparsers.add_parser(
         "validate-heading", help="Run the paired heading revisions benchmark (0026)."
@@ -847,13 +849,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in {"audit-wvr-rotation", "audit-wvr-observations"}:
+    if args.command in {"audit-wvr-rotation", "audit-wvr-observations", "audit-wvr-visual"}:
         from pathlib import Path
         from .evaluation.rotation import audit_observations, audit_rotation
 
         settings = dict(seed=args.seed, episodes=args.episodes, max_time_s=args.max_time)
         try:
-            if args.command == "audit-wvr-observations":
+            if args.command == "audit-wvr-visual":
+                from .evaluation.visual import audit_visual
+
+                report = audit_visual(**settings)
+            elif args.command == "audit-wvr-observations":
                 report = audit_observations(**settings)
             else:
                 from .training.wvr_tactics import load_wvr_tactics_checkpoint
