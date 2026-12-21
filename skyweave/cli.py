@@ -88,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
     audit.add_argument("--output", help="Defaults to receipts.json next to the archive.")
+    recovery = subparsers.add_parser(
+        "audit-recovery", help="Measure immediate and delayed errors in frozen probes (0034)."
+    )
+    recovery.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
+    recovery.add_argument("--output", help="Defaults to recovery.json next to the archive.")
+    recovery.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -936,6 +942,28 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             parser.error(str(error))
         _write_validation_report(report, args.output)
+        return 0
+
+    if args.command == "audit-recovery":
+        from pathlib import Path
+        from .evaluation.recovery import evaluate_recovery
+
+        path = Path(args.report)
+        output = Path(args.output) if args.output else path.with_name("recovery.json")
+        try:
+            if output.resolve() == path.resolve() or output.suffix != ".json":
+                parser.error("Choose a separate .json file for the recovery report")
+            if output.exists() and not args.check:
+                parser.error("Recovery output exists. Use --check or choose another --output")
+            report = evaluate_recovery(path)
+            if args.check:
+                if report != json.loads(output.read_text(encoding="utf-8")):
+                    parser.error("Recovery report mismatch")
+                print(json.dumps({"scores_verified": True, "runs": report["runs"]}))
+            else:
+                _write_validation_report(report, str(output))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
         return 0
 
     if args.command in {"probe-retention", "verify-retention", "audit-retention"}:
