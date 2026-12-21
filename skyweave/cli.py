@@ -112,6 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
     readout.add_argument("report", nargs="?", default="runs/validation/0036/new/retention.json")
     readout.add_argument("--output", help="Defaults to readout.json next to the archive.")
     readout.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
+    transfer = subparsers.add_parser(
+        "audit-transfer", help="Test a frozen assignment threshold across silent intervals (0038)."
+    )
+    transfer.add_argument("report", nargs="?", default="runs/validation/0038/retention.json")
+    transfer.add_argument("--output", help="Defaults to transfer.json next to the archive.")
+    transfer.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -962,10 +968,13 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command in {"audit-recovery", "audit-timing", "audit-windows", "audit-readout"}:
+    if args.command in {"audit-recovery", "audit-timing", "audit-windows", "audit-readout",
+                        "audit-transfer"}:
         from pathlib import Path
 
-        if args.command == "audit-readout":
+        if args.command == "audit-transfer":
+            from .evaluation.transfer import evaluate_transfer as evaluate
+        elif args.command == "audit-readout":
             from .evaluation.readout import evaluate_readout as evaluate
         elif args.command == "audit-windows":
             from .evaluation.windows import evaluate_windows as evaluate

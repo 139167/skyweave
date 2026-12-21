@@ -24,12 +24,20 @@ KEYS = tuple(
 )
 
 
+def _odd_histories() -> torch.Tensor:
+    return torch.tensor([history.count("2") % 2 == 1 for _, _, history in KEYS])
+
+
+def _midpoints(scores: torch.Tensor, odd: torch.Tensor) -> torch.Tensor:
+    """Thresholds indexed by held-out parity, fitted on the opposite parity."""
+    return torch.stack([scores[train].mean(0).mean() for train in (odd, ~odd)])
+
+
 def _held_out(states: torch.Tensor, scores: torch.Tensor, odd: torch.Tensor):
     """Fit two balanced class means on other histories. Never compare test siblings."""
-    threshold = torch.empty_like(scores, dtype=torch.bool)
+    threshold = scores > _midpoints(scores, odd)[odd.long(), None]
     nearest = torch.empty_like(threshold)
     for test in (odd, ~odd):
-        threshold[test] = scores[test] > scores[~test].mean(0).mean()
         centers = states[~test].mean(0)
         distances = (states[test, :, None, :] - centers).square().sum(-1)
         nearest[test] = distances[..., 0] < distances[..., 1]
@@ -69,7 +77,7 @@ def _observe(model: RetentionProbe, events: torch.Tensor, arrivals: torch.Tensor
     logits = model.readout(states)
     rows = torch.arange(len(events))
     start = arrivals.repeat_interleave(len(timing.HISTORIES))
-    odd = torch.tensor([history.count("2") % 2 == 1 for _, _, history in KEYS])
+    odd = _odd_histories()
     return {
         str(t): _measure(
             states[rows, start + t].reshape(len(KEYS), 2, -1),
