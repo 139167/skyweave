@@ -13,8 +13,7 @@ from ..core.wvr_tactics import (
     OPTION_LEAD,
     OPTION_PURE,
     WVR_OPTION_NAMES,
-    WvrTacticRewardConfig,
-    WvrTacticsEnv,
+    WvrTactics,
 )
 from ..training.wvr_tactics import (
     OptionActorCritic,
@@ -27,6 +26,7 @@ from ..training.wvr_hard import (
     load_wvr_hard_checkpoint,
 )
 from ..core.wvr_versus import WvrVersusEnv
+from ..evaluation.wvr import WvrDuel, WvrOptionPilot
 from .recorder import ReplayEpisode, ReplaySegment, record_episode
 from .renderer import render_replay
 
@@ -41,7 +41,7 @@ class _Runner:
         ),
     ) -> None:
         self.policy = policy
-        self.adapter: WvrTacticsEnv | None = None
+        self.adapter: WvrTactics | None = None
         self.base_env: AirCombatEnv | None = None
         self.previous_option = OPTION_LEAD
         self.last_option = OPTION_LEAD
@@ -53,11 +53,7 @@ class _Runner:
     ) -> np.ndarray:
         del base_observation
         if self.base_env is not env:
-            adapter = object.__new__(WvrTacticsEnv)
-            adapter.base = env
-            adapter.reward_config = WvrTacticRewardConfig()
-            WvrTacticsEnv._init_tactical_state(adapter)
-            self.adapter = adapter
+            self.adapter = WvrTactics(env)
             self.base_env = env
             self.previous_option = OPTION_LEAD
         assert self.adapter is not None
@@ -191,28 +187,6 @@ def _load_wvr_option_policy(
         return load_wvr_moe_checkpoint(checkpoint)
 
 
-def _policy_option(
-    policy: OptionActorCritic | WvrMoEPolicy,
-    env: WvrVersusEnv,
-    side: int,
-) -> int:
-    adapter = env.wt_blue if side == 0 else env.wt_red
-    observation = env.tactic_observation(side, int(adapter.previous_option))
-    device = next(policy.parameters()).device
-    with torch.no_grad():
-        option = int(
-            policy.act(
-                torch.as_tensor(
-                    observation,
-                    dtype=torch.float32,
-                    device=device,
-                ).unsqueeze(0),
-                deterministic=True,
-            )[0].item()
-        )
-    return option
-
-
 def record_wvr_versus_episode(
     blue_policy: OptionActorCritic | WvrMoEPolicy,
     red_policy: OptionActorCritic | WvrMoEPolicy,
@@ -232,9 +206,8 @@ def record_wvr_versus_episode(
         curriculum_mix=curriculum_mix,
         start_kind=start_kind,
     )
-    blue_policy.eval()
-    red_policy.eval()
-    env.reset(seed=seed)
+    duel = WvrDuel(env, WvrOptionPilot(blue_policy), WvrOptionPilot(red_policy))
+    duel.reset(seed=seed)
     segments: list[ReplaySegment] = []
     total_reward = 0.0
     termination_reason: str | None = None
@@ -244,11 +217,7 @@ def record_wvr_versus_episode(
         start_time = float(env.time_s)
         start_own = env.world.own.copy()
         start_target = env.world.target.copy()
-        blue_option = _policy_option(blue_policy, env, 0)
-        red_option = _policy_option(red_policy, env, 1)
-        _blue_obs, _red_obs, blue_reward, _red_reward, done, info = (
-            env.tactic_step(blue_option, red_option)
-        )
+        _blue_obs, _red_obs, blue_reward, _red_reward, done, info = duel.step()
         end_concepts = dict(info["concepts_blue"])
         termination_reason = info.get("termination_reason")
         segments.append(

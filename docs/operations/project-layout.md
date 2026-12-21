@@ -6,11 +6,13 @@
 |---|---|---|
 | `skyweave/core/` | 飞机/导弹/传感器/概念/世界与 Gym 环境 | 是 |
 | `skyweave/training/` | PPO、BC/DAgger、策略网络、课程与硬对手训练 | 是 |
+| `skyweave/evaluation/` | 双机 Pilot 适配、独立评估协议、航向实验与配对统计 | 是 |
 | `skyweave/replay/` | 回合记录、视频渲染、离线交互观看器 | 是 |
 | `skyweave/cli.py` | 统一命令行入口 | 是 |
 | `artifacts/` | 当前可交付模型、评测 JSON、视频、观看器 | **否，本地生成** |
 | `artifacts/archive/` | 已淘汰或未被引用的历史产物 | **否，本地归档** |
 | `docs/experiments/` | 按 `NNNN-topic.md` 递增的实验、结果和负结论 | 是 |
+| `docs/research/` | 研究计划、专题记录与复现材料 | 是 |
 | `docs/operations/` | 目录、模型登记、清理和文档维护 | 是 |
 | `configs/` | 可复现的连续/FFA PPO 配置 | 是 |
 | `tests/` | 单元与集成测试 | 是 |

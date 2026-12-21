@@ -110,11 +110,7 @@ def test_wvr_initial_visual_tracks_only_use_current_geometry(kind):
     before = [env.base_observation(side).copy() for side in (0, 1)]
     # A fresh sensor update at the same seed must give the exact initial track.
     env.blue._reset_visual_sensor(52)
-    env._swap()
-    try:
-        env.red._reset_visual_sensor(52 ^ 0x71A5)
-    finally:
-        env._swap()
+    env.red._reset_visual_sensor(52 ^ 0x71A5)
     for side in (0, 1):
         np.testing.assert_array_equal(env.base_observation(side), before[side])
 

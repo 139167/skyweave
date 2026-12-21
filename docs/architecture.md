@@ -3,7 +3,13 @@
 > 注：本文主要保留平台分层与早期设计目标。当前实现已经加入 BVR/WVR 战术
 > 选项、4v4 共享战场、严格 SARH、PD 雷达/三级 RWR 与前向 FOV 视觉；当前
 > 模型和感知协议状态以 [项目 README](../README.md)、
-> [模型登记表](operations/model-registry.md) 和编号 0017–0023 的实验为准。
+> [模型登记表](operations/model-registry.md) 和[最新实验索引](operations/documentation-index.md)为准。
+
+## 当前双机 WVR 决策流程
+
+每架次由 `WvrDuel` 重置两个独立的 `Pilot`。两个座位可复用冻结权重，各自的 `AircraftStation` 保存传感器和连续控制历史，`WvrTactics` 保存接触与选项历史。双方读取同一时刻的本侧观测，再由 `WvrVersusEnv` 确定执行选项并推进一次共享世界。裁判信息供计分和回放使用。
+
+这套入口已用于冻结选项策略的双机评估和回放。连续控制、训练采样与 BVR 仍有各自的入口。参见 [0027 的组件说明与验证范围](experiments/0027-wvr-pilot.md)。
 
 ## 目标
 

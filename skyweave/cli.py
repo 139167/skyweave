@@ -31,6 +31,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
+    rotation = subparsers.add_parser(
+        "audit-wvr-rotation", help="Compare WVR pilot requests at fixed controls (0027)."
+    )
+    rotation.add_argument("--checkpoint", required=True)
+    rotation.add_argument("--episodes", type=int, default=32)
+    rotation.add_argument("--seed", type=int, default=972700)
+    rotation.add_argument("--max-time", type=float, default=90.0)
+    rotation.add_argument("--output", default="runs/validation/0027/rotation.json")
+
     validate = subparsers.add_parser(
         "validate-heading", help="Run the paired heading revisions benchmark (0026)."
     )
@@ -829,6 +838,25 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "audit-wvr-rotation":
+        from pathlib import Path
+        from .evaluation.rotation import audit_rotation
+        from .training.wvr_tactics import load_wvr_tactics_checkpoint
+
+        try:
+            policy, _ = load_wvr_tactics_checkpoint(args.checkpoint)
+            report = audit_rotation(
+                policy, seed=args.seed, episodes=args.episodes, max_time_s=args.max_time
+            )
+        except ValueError as error:
+            parser.error(str(error))
+        report["checkpoint"] = args.checkpoint
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        print(json.dumps({k: v for k, v in report.items() if k != "trials"}, indent=2))
+        return 0
 
     if args.command == "validate-heading":
         from .evaluation.heading import run_benchmark

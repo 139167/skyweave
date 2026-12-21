@@ -21,7 +21,7 @@ from .geometry import (
     vector_norm,
     wrap_angle,
 )
-from .gym_env import AirCombatEnv, OBSERVATION_NAMES
+from .gym_env import AirCombatEnv, AircraftStation, OBSERVATION_NAMES
 from .sensors import SensorConfig
 from .simulation import SCENARIOS
 from .state import AircraftState
@@ -90,58 +90,68 @@ class WvrTacticRewardConfig:
     min_option_hold_steps: int = 2
 
 
-class WvrTacticsEnv(gym.Env):
-    """Sensor-only BFM over stable, human-readable maneuver primitives."""
-
-    metadata = {"render_modes": []}
+class WvrTactics:
+    """Per-station observation memory, option rules and reward accounting."""
 
     def __init__(
-        self,
-        *,
-        seed: int = 0,
-        randomize: bool = True,
-        observation_mode: str = "sensor",
-        sensor_config: SensorConfig | None = None,
-        reward_config: WvrTacticRewardConfig | None = None,
-        max_time_s: float | None = None,
-        curriculum_mix: bool = False,
-        start_kind: str | None = None,
+        self, base: AircraftStation, reward_config: WvrTacticRewardConfig | None = None
     ) -> None:
         super().__init__()
-        self.seed_value = int(seed)
-        self.randomize = bool(randomize)
+        self.base = base
         self.reward_config = reward_config or WvrTacticRewardConfig()
-        if start_kind not in {
-            None,
-            "standard",
-            "defensive",
-            "offensive",
-            "merge",
-            "low_energy",
-        }:
-            raise ValueError(f"Unknown WVR start_kind {start_kind!r}")
-        self.curriculum_mix = bool(curriculum_mix)
-        self.start_kind = start_kind
-        self._curriculum_rng = np.random.default_rng(seed)
-        self.base = AirCombatEnv(
-            SCENARIOS["wvr"],
-            randomize=randomize,
-            observation_mode=observation_mode,
-            sensor_config=sensor_config,
-        )
-        if max_time_s is not None:
-            self.base._base_scenario = replace(
-                self.base._base_scenario,
-                max_time_s=float(max_time_s),
-            )
-        self.action_space = spaces.Discrete(WVR_N_OPTIONS)
-        self.observation_space = spaces.Box(
-            low=-np.inf,
-            high=np.inf,
-            shape=(len(WVR_TACTICS_OBSERVATION_NAMES),),
-            dtype=np.float32,
-        )
         self._init_tactical_state()
+
+    def reset_tactics(self) -> None:
+        self._init_tactical_state()
+        self._previous_phi = self._potential()
+        if not self.contact:
+            self.previous_option = OPTION_SEARCH
+        elif not self.engagement_active:
+            self.previous_option = OPTION_PURE
+        else:
+            self.previous_option = OPTION_LEAD
+
+    def finish_option(self, option: int, done: bool, fired: bool) -> dict[str, float]:
+        """Commit one executed option. The caller supplies its terminal scoring rule."""
+        self._done = done
+        cfg = self.reward_config
+        phi_next = 0.0 if self._done else self._potential()
+        terms = {
+            "potential_shaping": cfg.potential_coef
+            * (cfg.gamma * phi_next - self._previous_phi),
+            "option_switch": (
+                cfg.option_switch_penalty
+                if option != self.previous_option
+                else 0.0
+            ),
+            "burst": 0.0,
+            "gun_solution": 0.0,
+            "reacquire": 0.0,
+            "terminal": 0.0,
+        }
+        self._previous_phi = phi_next
+        if option == self.previous_option:
+            self.option_hold_steps += 1
+        else:
+            self.option_hold_steps = 0
+        self.previous_option = option
+        if fired:
+            terms["burst"] = cfg.burst_penalty
+        if not self._done:
+            concepts_next, _ = self._perceived()
+            if (
+                self.contact
+                and self.engagement_active
+                and concepts_next is not None
+                and concepts_next.gun_solution_ready
+            ):
+                terms["gun_solution"] = cfg.gun_solution_bonus_per_step
+            if (
+                self._reacquired_at_time_s
+                == float(self.base.world.time_s)
+            ):
+                terms["reacquire"] = cfg.reacquisition_bonus
+        return terms
 
     def _init_tactical_state(self) -> None:
         self.previous_option = OPTION_LEAD
@@ -165,11 +175,13 @@ class WvrTacticsEnv(gym.Env):
         now = float(self.base.world.time_s)
         in_contact = concepts is not None and target is not None
         if in_contact:
-            own = self.base.world.own
+            own = self.base.own
             self.last_seen_bearing_rad = bearing_to_points(
                 own.position_ned_m,
                 target.position_ned_m,
             )
+            # Legacy 59-feature checkpoints see zero age at normal decision
+            # intervals. Change this threshold only with a new schema (0027).
             if (
                 self.last_contact_time_s is None
                 or now - self.last_contact_time_s
@@ -200,128 +212,10 @@ class WvrTacticsEnv(gym.Env):
             concepts is not None and concepts.engagement_active
         )
 
-    def reset(
-        self,
-        *,
-        seed: int | None = None,
-        options: dict | None = None,
-    ) -> tuple[NDArray[np.float32], dict[str, Any]]:
-        super().reset(seed=seed)
-        if seed is not None:
-            self.seed_value = int(seed)
-            self._curriculum_rng = np.random.default_rng(int(seed) + 991)
-        self.base.reset(seed=self.seed_value)
-        selected_kind = (
-            str(options.get("start_kind"))
-            if options and options.get("start_kind")
-            else self.start_kind
-        )
-        if selected_kind is None and self.curriculum_mix:
-            selected_kind = str(
-                self._curriculum_rng.choice(
-                    [
-                        "standard",
-                        "defensive",
-                        "offensive",
-                        "merge",
-                        "low_energy",
-                    ]
-                )
-            )
-        if selected_kind not in {None, "standard"}:
-            self._reset_curriculum_state(selected_kind)
-        self.previous_option = OPTION_LEAD
-        self.last_seen_bearing_rad = None
-        self.last_contact_time_s = None
-        self.track_start_time_s = None
-        self.time_since_contact_s = 0.0
-        self.track_age_s = 0.0
-        self.contact = False
-        self.engagement_active = False
-        self.lost_track = False
-        self._reacquired_at_time_s = -math.inf
-        self.option_hold_steps = 0
-        self._done = False
-        self._previous_phi = self._potential()
-        if not self.contact:
-            self.previous_option = OPTION_SEARCH
-        elif not self.engagement_active:
-            self.previous_option = OPTION_PURE
-        else:
-            self.previous_option = OPTION_LEAD
-        return self._observation(), {
-            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
-            "option_names": WVR_OPTION_NAMES,
-            "observation_mode": self.base.observation_mode,
-            "policy_observation_uses_ground_truth_target": bool(
-                self.base.observation_mode == "privileged"
-            ),
-            "start_kind": selected_kind or "standard",
-        }
-
-    def _reset_curriculum_state(self, kind: str) -> None:
-        altitude = 6500.0
-        if kind == "defensive":
-            own_pos = np.array([0.0, 0.0, -altitude])
-            target_pos = np.array([-3000.0, 0.0, -altitude])
-            own_vel = np.array([235.0, 0.0, 0.0])
-            target_vel = np.array([260.0, 0.0, 0.0])
-            own_yaw, target_yaw = 0.0, 0.0
-        elif kind == "offensive":
-            own_pos = np.array([-950.0, 0.0, -altitude])
-            target_pos = np.array([0.0, 0.0, -altitude])
-            own_vel = np.array([255.0, 0.0, 0.0])
-            target_vel = np.array([245.0, 0.0, 0.0])
-            own_yaw, target_yaw = 0.0, 0.0
-        elif kind == "merge":
-            own_pos = np.array([-700.0, 0.0, -altitude])
-            target_pos = np.array([700.0, 0.0, -altitude])
-            own_vel = np.array([255.0, 0.0, 0.0])
-            target_vel = np.array([-255.0, 0.0, 0.0])
-            own_yaw, target_yaw = 0.0, math.pi
-        else:
-            own_pos = np.array([-1400.0, 180.0, -altitude])
-            target_pos = np.array([-250.0, -120.0, -altitude])
-            own_vel = np.array([165.0, 15.0, 0.0])
-            target_vel = np.array([250.0, -25.0, 0.0])
-            own_yaw = math.atan2(own_vel[1], own_vel[0])
-            target_yaw = math.atan2(target_vel[1], target_vel[0])
-        own = AircraftState(
-            entity_id="blue",
-            team="blue",
-            position_ned_m=own_pos,
-            velocity_ned_mps=own_vel,
-            yaw_rad=own_yaw,
-            ammo_fraction=1.0,
-        )
-        target = AircraftState(
-            entity_id="red",
-            team="red",
-            position_ned_m=target_pos,
-            velocity_ned_mps=target_vel,
-            yaw_rad=target_yaw,
-            ammo_fraction=1.0,
-        )
-        self.base.reset_from_state(
-            own,
-            target,
-            seed=self.seed_value,
-            max_time_s=self.base._base_scenario.max_time_s,
-            require_merge=False,
-            reactive_target=True,
-            objective="wvr_guns",
-        )
-
     def _perceived(
         self,
     ) -> tuple[Any | None, Any | None]:
-        if self.base.observation_mode == "sensor":
-            self.base._sensor_observation()
-            concepts = self.base.perceived_concepts()
-            target = self.base.perceived_target()
-        else:
-            concepts = self.base.world.concepts()
-            target = self.base.world.target
+        concepts, target = self.base.perceived_pair()
         self._update_track(concepts, target)
         return concepts, target
 
@@ -341,7 +235,7 @@ class WvrTacticsEnv(gym.Env):
         concepts: Any | None,
         target: Any | None,
     ) -> FlightTarget:
-        own = self.base.world.own
+        own = self.base.own
         if not self.contact or concepts is None or target is None:
             return FlightTarget(
                 heading_rad=wrap_angle(own.yaw_rad + 0.55),
@@ -433,7 +327,7 @@ class WvrTacticsEnv(gym.Env):
     def _option_to_action(self, option: int) -> NDArray[np.float32]:
         concepts, target = self._perceived()
         desired = self._flight_target(option, concepts, target)
-        own = self.base.world.own
+        own = self.base.own
         action = np.array(
             [
                 wrap_angle(desired.heading_rad - own.yaw_rad)
@@ -514,102 +408,7 @@ class WvrTacticsEnv(gym.Env):
                 return previous
         return requested
 
-    def step(
-        self,
-        option: int,
-        *,
-        override_action: NDArray[np.float32] | None = None,
-    ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, Any]]:
-        if self._done:
-            raise RuntimeError("step() called on finished WvrTacticsEnv")
-        requested_option = int(option)
-        if not 0 <= requested_option < WVR_N_OPTIONS:
-            raise ValueError(f"Invalid WVR option {requested_option}")
-        option = self._canonical_option(requested_option)
-        action = (
-            self._option_to_action(option)
-            if override_action is None
-            else np.clip(
-                np.asarray(override_action, dtype=np.float32).reshape(3),
-                -1.0,
-                1.0,
-            )
-        )
-        _base_obs, _base_reward, terminated, truncated, base_info = (
-            self.base.step(action)
-        )
-        self._done = bool(terminated or truncated)
-        cfg = self.reward_config
-        phi_next = 0.0 if self._done else self._potential()
-        terms = {
-            "potential_shaping": cfg.potential_coef
-            * (cfg.gamma * phi_next - self._previous_phi),
-            "option_switch": (
-                cfg.option_switch_penalty
-                if option != self.previous_option
-                else 0.0
-            ),
-            "burst": 0.0,
-            "gun_solution": 0.0,
-            "reacquire": 0.0,
-            "terminal": 0.0,
-        }
-        self._previous_phi = phi_next
-        if option == self.previous_option:
-            self.option_hold_steps += 1
-        else:
-            self.option_hold_steps = 0
-        self.previous_option = option
-        gun_event = base_info.get("gun_event") or {}
-        if gun_event.get("blue_fired"):
-            terms["burst"] = cfg.burst_penalty
-        if not self._done:
-            concepts_next, _ = self._perceived()
-            if (
-                self.contact
-                and self.engagement_active
-                and concepts_next is not None
-                and concepts_next.gun_solution_ready
-            ):
-                terms["gun_solution"] = cfg.gun_solution_bonus_per_step
-            if (
-                self._reacquired_at_time_s
-                == float(self.base.world.time_s)
-            ):
-                terms["reacquire"] = cfg.reacquisition_bonus
-        if self._done:
-            reason = str(base_info.get("termination_reason"))
-            if reason == "gun_hit":
-                terms["terminal"] = cfg.win_bonus
-            elif reason == "blue_shot_down":
-                terms["terminal"] = cfg.death_penalty
-            elif reason in {"mutual_gun_hit", "mutual_gun_solution"}:
-                terms["terminal"] = cfg.mutual_penalty
-            elif reason == "timeout":
-                terms["terminal"] = cfg.timeout_penalty
-            elif "altitude_loss" in reason:
-                terms["terminal"] = cfg.altitude_loss_penalty
-        reward = float(sum(terms.values()))
-        info = {
-            **base_info,
-            "wvr_option": option,
-            "wvr_option_name": WVR_OPTION_NAMES[option],
-            "wvr_requested_option": requested_option,
-            "tactic_action": action.tolist(),
-            "tactic_reward_terms": terms,
-            "total_reward": reward,
-            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
-            "option_names": WVR_OPTION_NAMES,
-        }
-        return (
-            self._observation(),
-            reward,
-            bool(terminated),
-            bool(truncated),
-            info,
-        )
-
-    def _observation(self) -> NDArray[np.float32]:
+    def _observation(self, previous_option: int | None = None) -> NDArray[np.float32]:
         concepts, target = self._perceived()
         if concepts is None:
             base = np.zeros(len(OBSERVATION_NAMES), dtype=np.float32)
@@ -618,7 +417,7 @@ class WvrTacticsEnv(gym.Env):
                 self.base._observation(concepts),
                 dtype=np.float32,
             )
-        own = self.base.world.own
+        own = self.base.own
         if concepts is None or target is None:
             range_norm = 1.0
             closure_norm = 0.0
@@ -682,6 +481,7 @@ class WvrTacticsEnv(gym.Env):
                 -1.0,
                 1.0,
             )
+            # Legacy feature uses the world north component, not elevation rate.
             fpa_rate_norm = clamp(
                 float(los_rate[0])
                 * self.base.scenario.decision_interval_s
@@ -713,7 +513,7 @@ class WvrTacticsEnv(gym.Env):
             )
         track_age_norm = clamp(self.track_age_s / 15.0, 0.0, 1.0)
         previous = np.zeros(WVR_N_OPTIONS, dtype=np.float32)
-        previous[self.previous_option] = 1.0
+        previous[self.previous_option if previous_option is None else previous_option] = 1.0
         extra = np.asarray(
             [
                 range_norm,
@@ -738,6 +538,213 @@ class WvrTacticsEnv(gym.Env):
             dtype=np.float32,
         )
         return np.concatenate([base, extra]).astype(np.float32)
+
+
+class WvrTacticsEnv(WvrTactics, gym.Env):
+    """Sensor-only BFM over stable, human-readable maneuver primitives."""
+
+    metadata = {"render_modes": []}
+
+    def __init__(
+        self,
+        *,
+        seed: int = 0,
+        randomize: bool = True,
+        observation_mode: str = "sensor",
+        sensor_config: SensorConfig | None = None,
+        reward_config: WvrTacticRewardConfig | None = None,
+        max_time_s: float | None = None,
+        curriculum_mix: bool = False,
+        start_kind: str | None = None,
+    ) -> None:
+        self.seed_value = int(seed)
+        self.randomize = bool(randomize)
+        if start_kind not in {
+            None,
+            "standard",
+            "defensive",
+            "offensive",
+            "merge",
+            "low_energy",
+        }:
+            raise ValueError(f"Unknown WVR start_kind {start_kind!r}")
+        self.curriculum_mix = bool(curriculum_mix)
+        self.start_kind = start_kind
+        self._curriculum_rng = np.random.default_rng(seed)
+        base = AirCombatEnv(
+            SCENARIOS["wvr"],
+            randomize=randomize,
+            observation_mode=observation_mode,
+            sensor_config=sensor_config,
+        )
+        super().__init__(base, reward_config)
+        if max_time_s is not None:
+            self.base._base_scenario = replace(
+                self.base._base_scenario,
+                max_time_s=float(max_time_s),
+            )
+        self.action_space = spaces.Discrete(WVR_N_OPTIONS)
+        self.observation_space = spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(len(WVR_TACTICS_OBSERVATION_NAMES),),
+            dtype=np.float32,
+        )
+
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict | None = None,
+    ) -> tuple[NDArray[np.float32], dict[str, Any]]:
+        super().reset(seed=seed)
+        if seed is not None:
+            self.seed_value = int(seed)
+            self._curriculum_rng = np.random.default_rng(int(seed) + 991)
+        self.base.reset(seed=self.seed_value)
+        selected_kind = (
+            str(options.get("start_kind"))
+            if options and options.get("start_kind")
+            else self.start_kind
+        )
+        if selected_kind is None and self.curriculum_mix:
+            selected_kind = str(
+                self._curriculum_rng.choice(
+                    [
+                        "standard",
+                        "defensive",
+                        "offensive",
+                        "merge",
+                        "low_energy",
+                    ]
+                )
+            )
+        if selected_kind not in {None, "standard"}:
+            self._reset_curriculum_state(selected_kind)
+        self.reset_tactics()
+        return self._observation(), {
+            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
+            "option_names": WVR_OPTION_NAMES,
+            "observation_mode": self.base.observation_mode,
+            "policy_observation_uses_ground_truth_target": bool(
+                self.base.observation_mode == "privileged"
+            ),
+            "start_kind": selected_kind or "standard",
+        }
+
+    def _reset_curriculum_state(self, kind: str) -> None:
+        altitude = 6500.0
+        if kind == "defensive":
+            own_pos = np.array([0.0, 0.0, -altitude])
+            target_pos = np.array([-3000.0, 0.0, -altitude])
+            own_vel = np.array([235.0, 0.0, 0.0])
+            target_vel = np.array([260.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, 0.0
+        elif kind == "offensive":
+            own_pos = np.array([-950.0, 0.0, -altitude])
+            target_pos = np.array([0.0, 0.0, -altitude])
+            own_vel = np.array([255.0, 0.0, 0.0])
+            target_vel = np.array([245.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, 0.0
+        elif kind == "merge":
+            own_pos = np.array([-700.0, 0.0, -altitude])
+            target_pos = np.array([700.0, 0.0, -altitude])
+            own_vel = np.array([255.0, 0.0, 0.0])
+            target_vel = np.array([-255.0, 0.0, 0.0])
+            own_yaw, target_yaw = 0.0, math.pi
+        else:
+            own_pos = np.array([-1400.0, 180.0, -altitude])
+            target_pos = np.array([-250.0, -120.0, -altitude])
+            own_vel = np.array([165.0, 15.0, 0.0])
+            target_vel = np.array([250.0, -25.0, 0.0])
+            own_yaw = math.atan2(own_vel[1], own_vel[0])
+            target_yaw = math.atan2(target_vel[1], target_vel[0])
+        own = AircraftState(
+            entity_id="blue",
+            team="blue",
+            position_ned_m=own_pos,
+            velocity_ned_mps=own_vel,
+            yaw_rad=own_yaw,
+            ammo_fraction=1.0,
+        )
+        target = AircraftState(
+            entity_id="red",
+            team="red",
+            position_ned_m=target_pos,
+            velocity_ned_mps=target_vel,
+            yaw_rad=target_yaw,
+            ammo_fraction=1.0,
+        )
+        self.base.reset_from_state(
+            own,
+            target,
+            seed=self.seed_value,
+            max_time_s=self.base._base_scenario.max_time_s,
+            require_merge=False,
+            reactive_target=True,
+            objective="wvr_guns",
+        )
+
+    def step(
+        self,
+        option: int,
+        *,
+        override_action: NDArray[np.float32] | None = None,
+    ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, Any]]:
+        if self._done:
+            raise RuntimeError("step() called on finished WvrTacticsEnv")
+        requested_option = int(option)
+        if not 0 <= requested_option < WVR_N_OPTIONS:
+            raise ValueError(f"Invalid WVR option {requested_option}")
+        option = self._canonical_option(requested_option)
+        action = (
+            self._option_to_action(option)
+            if override_action is None
+            else np.clip(
+                np.asarray(override_action, dtype=np.float32).reshape(3),
+                -1.0,
+                1.0,
+            )
+        )
+        _base_obs, _base_reward, terminated, truncated, base_info = (
+            self.base.step(action)
+        )
+        self._done = bool(terminated or truncated)
+        cfg = self.reward_config
+        terms = self.finish_option(
+            option, self._done, bool((base_info.get("gun_event") or {}).get("blue_fired"))
+        )
+        if self._done:
+            reason = str(base_info.get("termination_reason"))
+            if reason == "gun_hit":
+                terms["terminal"] = cfg.win_bonus
+            elif reason == "blue_shot_down":
+                terms["terminal"] = cfg.death_penalty
+            elif reason in {"mutual_gun_hit", "mutual_gun_solution"}:
+                terms["terminal"] = cfg.mutual_penalty
+            elif reason == "timeout":
+                terms["terminal"] = cfg.timeout_penalty
+            elif "altitude_loss" in reason:
+                terms["terminal"] = cfg.altitude_loss_penalty
+        reward = float(sum(terms.values()))
+        info = {
+            **base_info,
+            "wvr_option": option,
+            "wvr_option_name": WVR_OPTION_NAMES[option],
+            "wvr_requested_option": requested_option,
+            "tactic_action": action.tolist(),
+            "tactic_reward_terms": terms,
+            "total_reward": reward,
+            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
+            "option_names": WVR_OPTION_NAMES,
+        }
+        return (
+            self._observation(),
+            reward,
+            bool(terminated),
+            bool(truncated),
+            info,
+        )
 
     def close(self) -> None:
         self.base.close()

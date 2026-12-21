@@ -104,21 +104,21 @@ class AirCombatWorld:
         self.merge_time_s = 0.0 if self.engagement_active else None
         self._reset_called = True
 
-    def sensor_picture(self) -> SensorPicture:
+    def sensor_picture(self, *, reverse: bool = False) -> SensorPicture:
         return build_sensor_picture(
-            self.own,
-            self.target,
+            self.target if reverse else self.own,
+            self.own if reverse else self.target,
             self.scenario.tactical,
             external_missile_inbound=self.scenario.external_missile_inbound,
             external_rwr_warning=self.scenario.external_rwr_warning,
         )
 
-    def concepts(self) -> TacticalConcepts:
+    def concepts(self, *, reverse: bool = False) -> TacticalConcepts:
         return extract_concepts(
-            self.own,
-            self.target,
+            self.target if reverse else self.own,
+            self.own if reverse else self.target,
             self.scenario.tactical,
-            self.sensor_picture(),
+            self.sensor_picture(reverse=reverse),
             engagement_active=self.engagement_active,
         )
 

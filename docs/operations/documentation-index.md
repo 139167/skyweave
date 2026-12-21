@@ -3,6 +3,7 @@
 ## 总览
 
 - [项目 README](../../README.md)
+- [战斗机飞行员智能研究纲领](../research/roadmap.md)
 - [架构说明](../architecture.md)
 - [训练协议](../training.md)
 - [复盘系统](../replay.md)
@@ -13,23 +14,27 @@
 
 按时间从新到旧：
 
-1. [0025 模型对模型王者联赛](../experiments/0025-model-vs-model-king-league.md)
+1. [0027 双机 Pilot 接口与 WVR 方向差异](../experiments/0027-wvr-pilot.md)
+   双机评估与回放共用 Pilot 接口。固定控制后，旧模型的请求仍对绝对航向敏感。
+2. [0026 同场换边与航向改令验证](../experiments/0026-validation.md)
+   WVR 初始化修正、同权重旋转对照、BVR 独立配对评估及跨后端改令误差。0025 的 WVR 成绩仅作历史记录。
+3. [0025 模型对模型王者联赛](../experiments/0025-model-vs-model-king-league.md)
    取消静态目标训练/评测：WVR/BVR 挑战者只对战冻结王者模型，循环赛选王，
    冠军成为下一轮王者；WVR/BVR 联赛结果、王者归档与负结果。
-2. [0024 受感知限制的战术行为修正与重训](../experiments/0024-tactical-behavior-v2.md)
+4. [0024 受感知限制的战术行为修正与重训](../experiments/0024-tactical-behavior-v2.md)
    WVR 搜索/记忆/承诺与防御开局修正；BVR 门限、BEAM/NOTCH 区分、
    单包箔条与导弹支持；v2 候选指标与负结果；旧契约权重不兼容。
-3. [0023 前向视场与非全知修正](../experiments/0023-forward-cone-non-omniscience.md)
+5. [0023 前向视场与非全知修正](../experiments/0023-forward-cone-non-omniscience.md)
    60° 前向视觉、视场外无反应、目标丢失扫描；旧 WVR 胜率失效。
-4. [0022 多场景与多强对手池](../experiments/0022-multiscenario-hard-pools.md)
+6. [0022 多场景与多强对手池](../experiments/0022-multiscenario-hard-pools.md)
    WVR 七类开局与多对手池；BVR 七类几何课程失败候选。
-5. [0021 冻结强王进化](../experiments/0021-hard-opponent-evolution.md)
+7. [0021 冻结强王进化](../experiments/0021-hard-opponent-evolution.md)
    WVR hard_v2 8:6 原王；第二代循环淘汰；BVR 挑战者失败。
-6. [0020 难对手交叉联赛与演示](../experiments/0020-hard-opponent-leagues-and-demos.md)
+8. [0020 难对手交叉联赛与演示](../experiments/0020-hard-opponent-leagues-and-demos.md)
    公平 WVR 对战环境与旧模型循环赛。
-7. [0019 战术 BVR/WVR 重训](../experiments/0019-tactical-bvr-wvr-retrain.md)
-8. [0018 RWR 三级告警与 4v4](../experiments/0018-rwr-tiers-and-team-bvr.md)
-9. [0017 PD 雷达、严格 SARH、2弹与联赛](../experiments/0017-pd-radar-sarh-league.md)
+9. [0019 战术 BVR/WVR 重训](../experiments/0019-tactical-bvr-wvr-retrain.md)
+10. [0018 RWR 三级告警与 4v4](../experiments/0018-rwr-tiers-and-team-bvr.md)
+11. [0017 PD 雷达、严格 SARH、2弹与联赛](../experiments/0017-pd-radar-sarh-league.md)
 
 ## 历史研究
 

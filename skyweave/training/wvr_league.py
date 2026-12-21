@@ -59,11 +59,7 @@ class WvrLeagueConfig:
 
 
 def _side_observation(env: WvrVersusEnv, side: int) -> np.ndarray:
-    adapter = env.wt_blue if side == 0 else env.wt_red
-    return np.asarray(
-        env.tactic_observation(side, int(adapter.previous_option)),
-        dtype=np.float32,
-    )
+    return env.tactic_observation(side)
 
 
 def _act_option(

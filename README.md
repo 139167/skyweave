@@ -18,6 +18,12 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 > 为历史/迁移参考。完整说明见
 > [FOV 非全知修正](docs/experiments/0023-forward-cone-non-omniscience.md) 与
 > [模型对模型王者联赛](docs/experiments/0025-model-vs-model-king-league.md)。
+>
+> **0026 评估更新**　WVR 已修复跨局动作残留与首帧视觉采样。旧联赛成绩仅作历史记录。
+> 同权重对打时，旋转开局会改变获胜阵营。详见[换边与旋转对照](docs/experiments/0026-validation.md)。
+>
+> **0027 双机 Pilot**　WVR 选项评估和回放已共用 Pilot 接口。重跑 0026 的 256 局，四份报告逐字节一致。
+> 固定控制回放显示 v2、v3 的请求都对绝对航向敏感。详见[方向差异与复现方法](docs/experiments/0027-wvr-pilot.md)。
 
 ## 快速开始
 
@@ -123,7 +129,7 @@ chflags -R nohidden .venv
 | BVR 联赛王者 | `artifacts/ppo_bvr_league_v3_king.pt` | 模型对模型联赛冠军；对初始王 v2 64 场 8-8 持平、超时 26.6%、融合 48.4%；视频 `videos/bvr_league_v3_vs_initial.mp4` |
 | BVR 行为候选 | `artifacts/ppo_bvr_duel_v2.pt` | 新 82维契约；直接胜 22.9%、支持比 32.4%、箔条 0.773/发射；阵亡 6.25%；联赛初始王 |
 | BVR 旧契约参考 | `artifacts/ppo_bvr_duel_league_rwr_king.pt` 等 | **81 维旧契约，新加载器不兼容** |
-| WVR 联赛王者 | `artifacts/ppo_wvr_league_v3_king.pt` | 模型对模型联赛冠军；对初始王 v2 64 场 21-15、超时 43.75%、命中率 50%；自博弈 48 场 18-18；视频 `videos/wvr_league_v3_vs_initial.mp4` |
+| WVR 联赛王者 | `artifacts/ppo_wvr_league_v3_king.pt` | 0025 历史冠军。0026 配对复测对 v2 为 22 胜、10 负、32 超时，有明显方向差异。旧视频 `videos/wvr_league_v3_vs_initial.mp4` |
 | WVR 行为候选 | `artifacts/ppo_wvr_tactics_v2.pt` | 新 59维/9选项；标准胜 55% 超时 45%，防御开局胜 98%；联赛初始王 |
 | WVR 旧 FOV 基线 | `artifacts/ppo_wvr_fov_tactics_v1.pt` | **54维/8选项旧契约，新加载器不兼容** |
 | WVR 旧王者 | `artifacts/ppo_wvr_sensor.pt` 等 | **360° 视觉下训练，FOV 后成绩失效** |
@@ -139,12 +145,14 @@ chflags -R nohidden .venv
 skyweave/                  # 安装包
   core/                    # 世界、FDM、导弹、传感器、BVR/WVR/FFA 环境
   training/                # PPO、BC/DAgger、选项策略、硬对手课程
+  evaluation/              # 双机 Pilot、配对评估与独立验证实验
   replay/                  # 3D/交互复盘记录与渲染
   cli.py                   # 命令行入口
 artifacts/                 # 正式模型、评测 JSON、视频、观看器
   archive/                 # 已淘汰/未引用历史产物
 docs/                      # 架构、训练、实验与运维文档
   experiments/             # 按时间编号的实验与负结果
+  research/                # 研究纲领与专题记录
   operations/              # 目录、模型登记、清理与文档索引
   history/                 # 旧版长 README
 configs/                   # 可复现训练配置
@@ -158,6 +166,9 @@ scripts/                   # 清理等维护脚本
 
 ## 文档入口
 
+- [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [双机 Pilot 接口与 WVR 方向差异](docs/experiments/0027-wvr-pilot.md)
+- [同场换边与航向改令验证](docs/experiments/0026-validation.md)
 - [文档索引](docs/operations/documentation-index.md)
 - [当前架构](docs/architecture.md)
 - [训练协议](docs/training.md)

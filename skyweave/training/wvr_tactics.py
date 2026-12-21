@@ -13,6 +13,7 @@ import torch
 from torch import nn
 
 from ..evaluation.matches import MatchSchedule
+from ..evaluation.wvr import WvrDuel, WvrOptionPilot
 from ..core.wvr_tactics import (
     OPTION_BREAK_LEFT,
     OPTION_BREAK_RIGHT,
@@ -822,31 +823,6 @@ def evaluate_wvr_match(
     }
 
 
-def _option_policy_choice(
-    policy: Any,
-    env: WvrVersusEnv,
-    side: int,
-) -> tuple[int, np.ndarray]:
-    adapter = env.wt_blue if side == 0 else env.wt_red
-    observation = env.tactic_observation(
-        side,
-        int(adapter.previous_option),
-    )
-    device = next(policy.parameters()).device
-    with torch.no_grad():
-        option = int(
-            policy.act(
-                torch.as_tensor(
-                    observation,
-                    dtype=torch.float32,
-                    device=device,
-                ).unsqueeze(0),
-                deterministic=True,
-            )[0].item()
-        )
-    return option, observation
-
-
 def evaluate_wvr_option_match(
     policy_a: OptionActorCritic | WvrMoEPolicy,
     policy_b: OptionActorCritic | WvrMoEPolicy,
@@ -868,24 +844,18 @@ def evaluate_wvr_option_match(
         curriculum_mix=curriculum_mix,
         start_kind=start_kind,
     )
-    policy_a.eval()
-    policy_b.eval()
+    pilot_a, pilot_b = WvrOptionPilot(policy_a), WvrOptionPilot(policy_b)
     a_wins = b_wins = timeouts = mutual = 0
     a_shots = b_shots = a_hits = b_hits = 0
     a_reward = b_reward = 0.0
     a_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
     b_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
     for episode_seed, swap in schedule:
-        blue_policy = policy_b if swap else policy_a
-        red_policy = policy_a if swap else policy_b
-        env.reset(seed=episode_seed, rotate_180=rotate_180)
+        blue, red = (pilot_b, pilot_a) if swap else (pilot_a, pilot_b)
+        duel = WvrDuel(env, blue, red)
+        duel.reset(seed=episode_seed, rotate_180=rotate_180)
         while not env.done:
-            blue_opt, _ = _option_policy_choice(blue_policy, env, 0)
-            red_opt, _ = _option_policy_choice(red_policy, env, 1)
-            _ob, _or, blue_r, red_r, done, info = env.tactic_step(
-                blue_opt,
-                red_opt,
-            )
+            _ob, _or, blue_r, red_r, done, info = duel.step()
             chosen_blue = int(info["blue_option"])
             chosen_red = int(info["red_option"])
             if swap:
