@@ -24,6 +24,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0027 双机 Pilot**　WVR 选项评估和回放已共用 Pilot 接口。重跑 0026 的 256 局，四份报告逐字节一致。
 > 固定控制回放显示 v2、v3 的请求都对绝对航向敏感。详见[方向差异与复现方法](docs/experiments/0027-wvr-pilot.md)。
+>
+> **0028 观测版本**　新增可选的 57 维 WVR 局部观测。两份旧权重继续使用 59 维输入。
+> 运行 `python -m skyweave.cli audit-wvr-observations` 可在无权重条件下复现[旋转和连续计时检查](docs/experiments/0028-wvr-observations.md)。
 
 ## 快速开始
 
@@ -167,6 +170,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [WVR 观测版本与旋转复测](docs/experiments/0028-wvr-observations.md)
 - [双机 Pilot 接口与 WVR 方向差异](docs/experiments/0027-wvr-pilot.md)
 - [同场换边与航向改令验证](docs/experiments/0026-validation.md)
 - [文档索引](docs/operations/documentation-index.md)

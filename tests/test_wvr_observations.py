@@ -1,11 +1,13 @@
 """Geometry, sensor timing and compatibility checks for WVR observation schemas."""
 
+import json
 import math
 
 import numpy as np
 import pytest
 import torch
 
+from skyweave.cli import main
 from skyweave.core.geometry import sightline_rates, wrap_angle
 from skyweave.core.wvr_tactics import (
     WVR_N_OPTIONS,
@@ -135,3 +137,18 @@ def test_legacy_pilots_and_checkpoints_reject_wrong_schema(tmp_path):
         torch.save({**payload, key: value}, path)
         with pytest.raises(ValueError, match="schema"):
             load_wvr_tactics_checkpoint(path)
+
+
+def test_observation_audit_cli(tmp_path):
+    path = tmp_path / "audit.json"
+    assert main(["audit-wvr-observations", "--episodes", "2", "--max-time", "2",
+                 "--output", str(path)]) == 0
+    report = json.loads(path.read_text())
+    assert [t["seed"] for t in report["trials"]] == [982800, 982801]
+    assert report["samples"] == report["in_contact"] == 16
+    assert report["termination_mismatches"] == 0
+    old, new = report["schemas"]["v2"], report["schemas"]["v3"]
+    assert old["different"] == 16 and old["positive_duration"] == 0
+    assert old["duration_mismatches"] == new["positive_duration"] == 12
+    assert new["duration_mismatches"] == new["different"] == 0
+    assert new["features"] == {}

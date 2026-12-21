@@ -40,6 +40,14 @@ def build_parser() -> argparse.ArgumentParser:
     rotation.add_argument("--max-time", type=float, default=90.0)
     rotation.add_argument("--output", default="runs/validation/0027/rotation.json")
 
+    observations = subparsers.add_parser(
+        "audit-wvr-observations", help="Compare WVR v2/v3 observations without a model (0028)."
+    )
+    observations.add_argument("--episodes", type=int, default=32)
+    observations.add_argument("--seed", type=int, default=982800)
+    observations.add_argument("--max-time", type=float, default=30.0)
+    observations.add_argument("--output", default="runs/validation/0028/observations.json")
+
     validate = subparsers.add_parser(
         "validate-heading", help="Run the paired heading revisions benchmark (0026)."
     )
@@ -839,19 +847,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "audit-wvr-rotation":
+    if args.command in {"audit-wvr-rotation", "audit-wvr-observations"}:
         from pathlib import Path
-        from .evaluation.rotation import audit_rotation
-        from .training.wvr_tactics import load_wvr_tactics_checkpoint
+        from .evaluation.rotation import audit_observations, audit_rotation
 
+        settings = dict(seed=args.seed, episodes=args.episodes, max_time_s=args.max_time)
         try:
-            policy, _ = load_wvr_tactics_checkpoint(args.checkpoint)
-            report = audit_rotation(
-                policy, seed=args.seed, episodes=args.episodes, max_time_s=args.max_time
-            )
+            if args.command == "audit-wvr-observations":
+                report = audit_observations(**settings)
+            else:
+                from .training.wvr_tactics import load_wvr_tactics_checkpoint
+
+                policy, _ = load_wvr_tactics_checkpoint(args.checkpoint)
+                report = audit_rotation(policy, **settings)
+                report["checkpoint"] = args.checkpoint
         except ValueError as error:
             parser.error(str(error))
-        report["checkpoint"] = args.checkpoint
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
