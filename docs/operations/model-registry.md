@@ -6,7 +6,9 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 在全新 clone 中需要先运行对应训练/评测/渲染命令生成。
 
-## 0033–0034 指令分类器档案
+## 0033–0035 指令分类器档案
+
+[静默位置配对](../experiments/0035-order-timing.md)沿用 0033 的 52 份权重，新增 105300–105309 共 40 份权重，保存在 `runs/validation/0035/new/`。三个组的 `audit-timing` 结果分别存于 `runs/validation/0035/` 下的 main、extra、new 目录。仓库保留[权重和档案摘要](../research/0035-timing/sources.csv)。
 
 [持续学习与旧科目复测](../experiments/0033-order-retention.md)使用离线 GRU 分类器。主实验与复测分别保存在 `runs/validation/0033/retention.json` 和 `runs/validation/0033/extra/retention.json`。每份报告关联同目录的 NPZ 权重，合计 52 份。使用 `verify-retention` 可重新判卷，使用 `audit-retention` 可检查其他八步历史。运行产物仅在本地保留。现有飞行策略及联赛排名未变化。
 

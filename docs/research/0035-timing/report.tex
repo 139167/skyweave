@@ -1,0 +1,149 @@
+% Compile twice with XeLaTeX in this directory. Figure 2 reads curve.csv.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,pgfplots}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={静默的位置如何影响记忆？},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0035}
+\fancyhead[R]{\small\color{slate}序列记忆研究\quad ·\quad 2026 年 12 月 21 日}
+\fancyfoot[L]{\footnotesize\color{slate}冻结分类器的配对实验\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 3}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{23}{31}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{静默的位置如何影响记忆？}
+\lead{保持消息内容与总时长不变，把开头的 128 步静默移到末两条消息之间。新组联合训练模型在 2,560 对题中多出 \textbf{11 对}延迟错误。增量全部来自 \textbf{1 个种子}，其余 9 个净差为零。预期方向在汇总中出现，跨种子证据有限。}
+
+\sub{01\quad 为什么要移动静默}
+在实验 0034 中，有些模型读完最后一条消息时能正确判断有无任务，随后在没有新消息的情况下改变判断。那次实验同时改变了消息节奏和序列长度。这里用同一组模型读两遍完全相同的七条消息，每遍从零隐状态开始，只改变静默所在的位置。
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small]
+\foreach \y/\x/\label in {1.35/5.8/左侧,0/0.75/右侧}{
+ \node[anchor=east] at (-.15,\y){\label};
+ \fill[ink!6] (0,\y-.34) rectangle (14.1,\y+.34);
+ \foreach \i in {0,...,5}{
+  \fill[sea] (\x+.50*\i,\y-.28) rectangle ++(.34,.56);
+ }
+ \fill[warm] (9.1,\y-.34) rectangle ++(.38,.68);
+ \node[slate] at (11.78,\y){观察 128 步};
+}
+\draw[slate,densely dashed] (9.29,-.5)--(9.29,2.02);
+\node[above,warm] at (9.29,2.02){第七条消息};
+\node[sea] at (2.9,1.35){开头静默 137 步};
+\node[sea] at (6.34,0){间隔 128 步};
+\node[slate,below] at (.65,-.35){开头 9 步};
+\end{tikzpicture}
+\end{center}
+\note{图 1\quad 主比较示意，横向距离未按比例绘制。青色为前六条消息，橙色为评分起点。每对题的第七条消息同时到达。前六条消息相邻或各隔 3 步，两种节奏分别配对。}
+
+\sub{02\quad 从一条序列到一对判断}
+输入只有静默、生效和取消。每条有效消息有两种选择，七条消息共 $2^7=128$ 种历史。最后一条是生效，正确答案就一直是“有任务”。最后一条是取消，正确答案就一直是“无任务”。模型是有 16 个隐单元的单向 GRU，评分只读取任务状态分类层。
+
+将收到第七条消息的时刻记为第 0 步。若任一侧当步答错，这一对计入即时错误并退出延迟比较。其余配对记录两侧在第 1 至 128 步是否有过误判，分别记为 $D_L,D_R$。主指标为
+\[
+ \Delta=\sum_{\text{有效配对}} (D_R-D_L)
+       =N_{\text{仅右错}}-N_{\text{仅左错}} .
+\]
+\textbf{正值}表示把静默移到末两条消息之间后，出现延迟错误的题数增加。没有出错的题只表示在窗口内保持正确。协议在新组训练和评分前提交，主指标按 10 个新种子的联合训练分支汇总。
+
+\vspace{3mm}
+\lead{\textbf{事后回放的一对样本}\quad 取联合训练种子 105301，消息依次为生效、生效、生效、取消、取消、生效、生效。前六条紧邻。左侧 128 步内始终答对，右侧在第 111 步首次判为无任务，直到第 128 步仍然如此。可在逐题表中查找列 \texttt{1112211}。}
+
+\newpage
+\titleline{窗口终点会改变观察到的方向}
+\sub{03\quad 预先指定的 128 步结果}
+新组共 10 个种子，每个种子 256 对题。联合训练分支当步全部正确。左侧有 245 对在静默期出过错，右侧有 256 对，分别占 9.57\% 和 10.00\%，相差约 0.43 个百分点。
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+种子 & 仅左错 & 仅右错 & 两侧都错 & 两侧都未错 & 净增 \\
+\midrule
+105301 & 0 & 11 & 117 & 128 & $+11$ \\
+105306 & 0 & 0 & 128 & 128 & 0 \\
+其余 8 个合计 & 0 & 0 & 0 & 2,048 & 0 \\
+\midrule
+合计 & 0 & 11 & 245 & 2,304 & $+11$ \\
+\bottomrule
+\end{tabular*}
+\end{center}
+在两侧都出错的 245 对中，右侧首次出错提前 128 对、持平 5 对、推迟 112 对。即使净增为零，首次错误时刻也可能改变。例如 105306 有 80 对提前、3 对持平、45 对推迟。
+
+\sub{04\quad 事后分析中的观察窗口变化}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=.97\linewidth,height=6.9cm,xmin=84,xmax=128,ymin=0,ymax=280,
+ axis lines=left,axis line style={slate},tick style={slate},tick label style={font=\small},
+ xtick={84,88,92,96,100,104,108,112,116,120,124,128},ytick={0,64,128,192,256},
+ ymajorgrids=true,grid style={ink!12},xlabel={观察截止步},ylabel={累计出错题数},
+ legend style={at={(.025,.97)},anchor=north west,draw=none,font=\small},
+ legend cell align=left]
+\addplot[sea,very thick,const plot,no marks] table[x=tick,y=left,col sep=comma]{curve.csv};
+\addlegendentry{左侧，静默在开头}
+\addplot[warm,very thick,densely dashed,const plot,no marks] table[x=tick,y=right,col sep=comma]{curve.csv};
+\addlegendentry{右侧，静默在末两条之间}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{图 2\quad 在不同截止步之前（含当步）至少错过一次的题数，每侧分母均为 2,560。前 87 步均为零。曲线直接读取逐题复算的 \texttt{curve.csv}。}
+
+到第 96 步，左侧 44 题出过错，右侧为零。到第 104 步，左侧 104 题，右侧 76 题。仅再观察一步，左侧变为 105 题，右侧升至 166 题。第 128 步时两侧差距缩小到 11 题。这些截止步来自看过数据后的复查，不能替代预先固定的主指标。
+
+\newpage
+\titleline{对照、局限与复查路径}
+\sub{05\quad 哪些变化值得继续追踪}
+用 $(L,S,G)$ 表示开头静默、前六条消息之间的统一间隔和末次间隔。$S$ 取 0、3，$G$ 取 0、128。下表均为新组联合训练分支，每行 2,560 对，部分题目在不同对照之间重复使用。
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lllrrr@{}}
+\toprule
+比较 & 左侧 & 右侧 & 仅左错 & 仅右错 & 两侧都错\\
+\midrule
+移动末次间隔 & $(137,S,0)$ & $(9,S,128)$ & 0 & 11 & 245\\
+移动早期间隔 & $(24,0,G)$ & $(9,3,G)$ & 0 & 11 & 245\\
+延长开头 128 步 & $(9,S,0)$ & $(137,S,0)$ & 0 & 0 & 245\\
+延长开头 15 步 & $(9,0,G)$ & $(24,0,G)$ & 0 & 0 & 245\\
+插入末次间隔 & $(9,S,0)$ & $(9,S,128)$ & 0 & 11 & 245\\
+插入早期间隔 & $(9,0,G)$ & $(9,3,G)$ & 0 & 11 & 245\\
+\bottomrule
+\end{tabular*}
+\end{center}
+只延长开头没有增加出错题数，但延长 128 步使 22 对题的首次错误提前。两种移动方式的净增相同，不能据此认定末次间隔具有独特作用。事后逐题检查发现，主比较新增的 11 对都来自前六条消息紧邻、末两条连续生效的历史。
+
+\sub{06\quad 旧模型与新种子}
+采用 0033 的训练程序。第一阶段学习有无任务，第二阶段学习消息是否改变状态。只训练新分类层时，编码器保持冻结。直接微调会更新编码器，联合训练还加入旧题损失。下表列出各分支移动末次间隔时的净增。旧组用于核对已有现象。
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+种子范围 & 学习前 & 只训新层 & 直接微调 & 联合训练\\
+\midrule
+103300 至 103302 & 0 & 0 & $+47$ & $+64$\\
+104300 至 104309 & $+84$ & $+84$ & 0 & $+15$\\
+105300 至 105309 & $+115$ & $+115$ & 0 & $+11$\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{旧两组直接微调分别排除 4 和 64 对即时错误，其余单元格无排除。各列为同种子派生的模型。题目共享历史，不能将配对数当作独立样本量。}
+
+\sub{07\quad 证据与边界}
+新组重训档案逐字节一致。92 份权重均通过复核。旧组与 0034 共享的 26,624 次答题按消息类别和间隔复查，即时和延迟错误计数一致。下一步可用新种子在多个预定时间窗复核方向变化。本实验只测离线分类，未检验闭环飞行或真实时间下的记忆。
+
+\note{研究记录\quad \href{https://github.com/139167/skyweave/commit/fe7d34c}{协议 fe7d34c}\quad
+\href{https://github.com/139167/skyweave/commit/6026cd6}{判卷 6026cd6}\quad
+\href{https://github.com/139167/skyweave/tree/246cf76/docs/research/0035-timing}{逐题数据 246cf76}\quad
+本目录运行 \texttt{python3 check.py} 可复算。}
+\end{document}

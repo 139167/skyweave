@@ -14,41 +14,43 @@
 
 按时间从新到旧：
 
-1. [0034 收令、恢复与静默期错误](../experiments/0034-order-recovery.md)
+1. [0035 静默位置与首次错误](../experiments/0035-order-timing.md) · [中文研究报告](../research/0035-timing/report.pdf)
+   用 10 个新种子复核等时长配对，保留逐题数据、TeX 源文件和独立复算脚本。
+2. [0034 收令、恢复与静默期错误](../experiments/0034-order-recovery.md)
    冻结 52 份权重，检查 2,048 条长序列上的即时错误、恢复时间和延迟错误。
-2. [0033 持续学习与旧科目复测](../experiments/0033-order-retention.md)
+3. [0033 持续学习与旧科目复测](../experiments/0033-order-retention.md)
    13 个种子比较三种训练方法，保存学习前后的权重，并复核消息生效当步的错误。
-3. [0032 指令状态分类与记忆对照](../experiments/0032-order-state-probe.md)
+4. [0032 指令状态分类与记忆对照](../experiments/0032-order-state-probe.md)
    成对比较当前帧、四帧、GRU、逐步清空的 GRU 和显式规则。
-4. [0031 跨改令目视记录](../experiments/0031-visual-order-recall.md)
+5. [0031 跨改令目视记录](../experiments/0031-visual-order-recall.md)
    双后端对照目视丢失时的历史保留、过期和改令清空。
-5. [0030 连续改令与两种评分口径](../experiments/0030-flight-orders.md)
+6. [0030 连续改令与两种评分口径](../experiments/0030-flight-orders.md)
    两个后端复现指令延迟、取消与乱序，分开考核机上跟踪误差和发布方目标误差。
-6. [0029 目视记忆与滤波误差](../experiments/0029-visual-memory.md)
+7. [0029 目视记忆与滤波误差](../experiments/0029-visual-memory.md)
    可选 v4 保留丢失接触时的本机状态，分别测量滤波误差和噪声影响。
-7. [0028 WVR 观测版本与旋转复测](../experiments/0028-wvr-observations.md)
+8. [0028 WVR 观测版本与旋转复测](../experiments/0028-wvr-observations.md)
    新增 57 维可选观测，在固定控制下检验旋转一致性与连续接触时长。原有权重仍用 59 维输入。
-8. [0027 双机 Pilot 接口与 WVR 方向差异](../experiments/0027-wvr-pilot.md)
+9. [0027 双机 Pilot 接口与 WVR 方向差异](../experiments/0027-wvr-pilot.md)
    双机评估与回放共用 Pilot 接口。固定控制后，旧模型的请求仍对绝对航向敏感。
-9. [0026 同场换边与航向改令验证](../experiments/0026-validation.md)
+10. [0026 同场换边与航向改令验证](../experiments/0026-validation.md)
    WVR 初始化修正、同权重旋转对照、BVR 独立配对评估及跨后端改令误差。0025 的 WVR 成绩仅作历史记录。
-10. [0025 模型对模型王者联赛](../experiments/0025-model-vs-model-king-league.md)
+11. [0025 模型对模型王者联赛](../experiments/0025-model-vs-model-king-league.md)
    取消静态目标训练/评测：WVR/BVR 挑战者只对战冻结王者模型，循环赛选王，
    冠军成为下一轮王者；WVR/BVR 联赛结果、王者归档与负结果。
-11. [0024 受感知限制的战术行为修正与重训](../experiments/0024-tactical-behavior-v2.md)
+12. [0024 受感知限制的战术行为修正与重训](../experiments/0024-tactical-behavior-v2.md)
    WVR 搜索/记忆/承诺与防御开局修正；BVR 门限、BEAM/NOTCH 区分、
    单包箔条与导弹支持；v2 候选指标与负结果；旧契约权重不兼容。
-12. [0023 前向视场与非全知修正](../experiments/0023-forward-cone-non-omniscience.md)
+13. [0023 前向视场与非全知修正](../experiments/0023-forward-cone-non-omniscience.md)
    60° 前向视觉、视场外无反应、目标丢失扫描；旧 WVR 胜率失效。
-13. [0022 多场景与多强对手池](../experiments/0022-multiscenario-hard-pools.md)
+14. [0022 多场景与多强对手池](../experiments/0022-multiscenario-hard-pools.md)
    WVR 七类开局与多对手池；BVR 七类几何课程失败候选。
-14. [0021 冻结强王进化](../experiments/0021-hard-opponent-evolution.md)
+15. [0021 冻结强王进化](../experiments/0021-hard-opponent-evolution.md)
    WVR hard_v2 8:6 原王；第二代循环淘汰；BVR 挑战者失败。
-15. [0020 难对手交叉联赛与演示](../experiments/0020-hard-opponent-leagues-and-demos.md)
+16. [0020 难对手交叉联赛与演示](../experiments/0020-hard-opponent-leagues-and-demos.md)
    公平 WVR 对战环境与旧模型循环赛。
-16. [0019 战术 BVR/WVR 重训](../experiments/0019-tactical-bvr-wvr-retrain.md)
-17. [0018 RWR 三级告警与 4v4](../experiments/0018-rwr-tiers-and-team-bvr.md)
-18. [0017 PD 雷达、严格 SARH、2弹与联赛](../experiments/0017-pd-radar-sarh-league.md)
+17. [0019 战术 BVR/WVR 重训](../experiments/0019-tactical-bvr-wvr-retrain.md)
+18. [0018 RWR 三级告警与 4v4](../experiments/0018-rwr-tiers-and-team-bvr.md)
+19. [0017 PD 雷达、严格 SARH、2弹与联赛](../experiments/0017-pd-radar-sarh-league.md)
 
 ## 历史研究
 

@@ -42,6 +42,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0034 长序列复核**　[收令与静默期分开评分](docs/experiments/0034-order-recovery.md)后发现，两个联合训练模型在收令当步答对，随后在没有新消息时改变了判断。
 > 用 `python -m skyweave.cli audit-recovery` 考核本地 0033 主档案，追加 `--check` 复核已有报告。
+>
+> **0035 静默位置**　[配对实验](docs/experiments/0035-order-timing.md)在 10 个新种子上观察到延迟错误净增 11 对，全部来自同一种子。
+> [中文研究报告](docs/research/0035-timing/report.pdf)附逐题复查路径，运行 `python3 docs/research/0035-timing/check.py` 即可核对配对统计和曲线。
 
 ## 快速开始
 
@@ -185,6 +188,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [静默位置与首次错误](docs/experiments/0035-order-timing.md)
 - [收令、恢复与静默期错误](docs/experiments/0034-order-recovery.md)
 - [持续学习与旧科目复测](docs/experiments/0033-order-retention.md)
 - [指令状态分类与记忆对照](docs/experiments/0032-order-state-probe.md)
