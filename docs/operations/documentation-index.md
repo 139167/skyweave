@@ -3,6 +3,7 @@
 ## 总览
 
 - [项目 README](../../README.md)
+- [当前进度、下一步与研究交接](../../TODO.md)
 - [战斗机飞行员智能研究纲领](../research/roadmap.md)
 - [架构说明](../architecture.md)
 - [训练协议](../training.md)
