@@ -36,6 +36,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0031–0032 记忆实验**　[跨改令目视记录](docs/experiments/0031-visual-order-recall.md)比较不同记忆时限。
 > [指令状态分类](docs/experiments/0032-order-state-probe.md)中，GRU 和一位显式状态都能通过配对检查。
+>
+> **0033 持续学习**　[新旧科目复测](docs/experiments/0033-order-retention.md)发现，两个直接微调的模型在取消生效当步出现退步。
+> 用 `python -m skyweave.cli probe-retention` 生成档案，随后用 `verify-retention` 重新判卷。
 
 ## 快速开始
 
@@ -179,6 +182,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [持续学习与旧科目复测](docs/experiments/0033-order-retention.md)
 - [指令状态分类与记忆对照](docs/experiments/0032-order-state-probe.md)
 - [跨改令目视记录](docs/experiments/0031-visual-order-recall.md)
 - [连续改令与两种评分口径](docs/experiments/0030-flight-orders.md)

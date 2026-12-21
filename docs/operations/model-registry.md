@@ -6,6 +6,10 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 在全新 clone 中需要先运行对应训练/评测/渲染命令生成。
 
+## 0033 指令分类器档案
+
+[持续学习与旧科目复测](../experiments/0033-order-retention.md)使用离线 GRU 分类器。主实验与复测分别保存在 `runs/validation/0033/retention.json` 和 `runs/validation/0033/extra/retention.json`。每份报告关联同目录的 NPZ 权重，合计 52 份。使用 `verify-retention` 可重新判卷，使用 `audit-retention` 可检查其他八步历史。运行产物仅在本地保留。现有飞行策略及联赛排名未变化。
+
 ## 0028 WVR 观测兼容性
 
 现有 WVR v2 和联赛 v3 权重均使用默认的 **v2 观测（59 维）**。新加的 v3 观测为 57 维，目前只验证了环境输入，未发布对应权重。详见[版本定义与验证结果](../experiments/0028-wvr-observations.md)。
