@@ -31,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
+    validate = subparsers.add_parser(
+        "validate-heading", help="Run the paired heading revisions benchmark (0026)."
+    )
+    validate.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
+    validate.add_argument("--output", default="runs/validation/0026/heading")
+
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
         "--config",
@@ -736,7 +742,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="standard",
     )
     wvr_match.add_argument("--curriculum-mix", action="store_true")
+    wvr_match.add_argument(
+        "--rotate-180", action="store_true",
+        help="Rotate the standard WVR start by 180 degrees without swapping aircraft.",
+    )
     wvr_match.add_argument("--output", type=str, default=None)
+    for match in (duel_match, wvr_match):
+        match.add_argument(
+            "--paired", action="store_true",
+            help="Repeat each seed with sides swapped. --episodes counts both games per pair.",
+        )
 
     wvr_league = subparsers.add_parser(
         "wvr-league-train",
@@ -814,6 +829,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "validate-heading":
+        from .evaluation.heading import run_benchmark
+
+        try:
+            summary = run_benchmark(args.backend, args.output)
+        except ImportError as error:
+            parser.error(str(error))
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.command in {"bvr-duel-match", "wvr-tactics-match"} and args.paired:
+        if args.episodes <= 0 or args.episodes % 2:
+            parser.error("--paired requires a positive even --episodes count")
+    if args.command == "wvr-tactics-match" and args.rotate_180:
+        if args.curriculum_mix or args.start_kind != "standard":
+            parser.error("--rotate-180 requires the standard WVR start without --curriculum-mix")
 
     if args.command == "list-skills":
         for name, spec in SkillLibrary().specs().items():
@@ -1408,6 +1440,7 @@ def main(argv: list[str] | None = None) -> int:
         report = evaluate_policy_match(
             policy_a,
             policy_b,
+            paired=args.paired,
             episodes=args.episodes,
             seed=args.seed,
             max_time_s=args.max_time,
@@ -1417,6 +1450,8 @@ def main(argv: list[str] | None = None) -> int:
             "checkpoint_b": args.checkpoint_b,
             **report,
         }
+        if args.paired:
+            report["pairing"].update(seed=args.seed, max_time_s=args.max_time)
         if args.output:
             output = Path(args.output)
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -1678,6 +1713,8 @@ def main(argv: list[str] | None = None) -> int:
         report = evaluate_wvr_option_match(
             policy_a,
             policy_b,
+            paired=args.paired,
+            rotate_180=args.rotate_180,
             episodes=args.episodes,
             seed=args.seed,
             max_time_s=args.max_time,
@@ -1691,6 +1728,11 @@ def main(argv: list[str] | None = None) -> int:
             "checkpoint_b": args.checkpoint_b,
             **report,
         }
+        if args.paired:
+            report["pairing"].update(seed=args.seed, max_time_s=args.max_time)
+            report["pairing"].update(
+                start_kind=args.start_kind, curriculum_mix=args.curriculum_mix
+            )
         if args.output:
             output = Path(args.output)
             output.parent.mkdir(parents=True, exist_ok=True)

@@ -475,10 +475,16 @@ def scenario_missile_defense() -> Scenario:
 def sample_wvr_scenario(
     base: Scenario | None,
     rng: np.random.Generator,
+    *,
+    rotate_180: bool = False,
 ) -> Scenario:
     """Sample a randomized head-on merge WVR guns scenario."""
     base = base or SCENARIOS["wvr"]
     own_heading = float(rng.uniform(-0.15, 0.15))
+    if rotate_180:
+        # The bearing, both velocities and mission headings derive from this
+        # heading. Preserve relative geometry and the random draw sequence.
+        own_heading = wrap_angle(own_heading + math.pi)
     target_bearing = float(
         wrap_angle(own_heading + rng.uniform(-0.20, 0.20))
     )

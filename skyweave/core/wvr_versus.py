@@ -88,11 +88,13 @@ class WvrVersusEnv:
             self.world.own,
         )
 
-    def reset(self, *, seed: int | None = None) -> dict[str, Any]:
+    def reset(self, *, seed: int | None = None, rotate_180: bool = False) -> dict[str, Any]:
+        if rotate_180 and (self.curriculum_mix or self.start_kind not in {None, "standard"}):
+            raise ValueError("Rotation requires the standard WVR start.")
         if seed is not None:
             self.seed = int(seed)
             self._curriculum_rng = np.random.default_rng(self.seed + 1701)
-        self.blue.reset(seed=self.seed)
+        self.blue.reset(seed=self.seed, options={"rotate_180": rotate_180})
         if self.blue.scenario.max_time_s != self.max_time_s:
             from dataclasses import replace
 
@@ -121,11 +123,17 @@ class WvrVersusEnv:
             )
         if selected_kind not in {None, "standard"}:
             self._apply_start_kind(selected_kind)
-        # The red station has its own visual sensor noise sequence.
+            # Discard the initial track from the replaced geometry. Standard
+            # starts already have exactly one sample from blue.reset().
+            self.blue._reset_visual_sensor(self.seed)
+        # Red shares the world and therefore never calls AirCombatEnv.reset().
+        self.red._last_action = np.zeros(3, dtype=np.float32)
+        self.red._has_last_action = False
         self._swap()
-        self.red._reset_visual_sensor(self.seed ^ 0x71A5)
-        self._swap()
-        self.blue._update_visual_sensor()
+        try:
+            self.red._reset_visual_sensor(self.seed ^ 0x71A5)
+        finally:
+            self._swap()
         self.done = False
         self.termination_reason = None
         self.time_s = 0.0

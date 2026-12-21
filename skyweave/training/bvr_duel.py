@@ -20,6 +20,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical
 
+from ..evaluation.matches import MatchSchedule
 from ..core.bvr_duel import (
     DUEL_OBSERVATION_NAMES,
     N_OPTIONS,
@@ -1005,11 +1006,13 @@ def evaluate_policy_match(
     policy_b: OptionActorCritic | OptionEnsemblePolicy,
     *,
     episodes: int = 64,
+    paired: bool = False,
     seed: int = 120_000,
     max_time_s: float = 210.0,
     safety_supervisor: bool = False,
 ) -> dict[str, Any]:
     """Head-to-head candidate match with blue/red assignments alternated."""
+    schedule = MatchSchedule(episodes, seed, paired)
     device = next(policy_a.parameters()).device
     policy_b = policy_b.to(device)
     policy_a.eval()
@@ -1031,11 +1034,10 @@ def evaluate_policy_match(
     b_launches = 0
     a_hits = 0
     b_hits = 0
-    for episode in range(episodes):
-        swap_sides = episode % 2 == 1
+    for episode_seed, swap_sides in schedule:
         blue_policy = policy_b if swap_sides else policy_a
         red_policy = policy_a if swap_sides else policy_b
-        observation_blue, _ = env.reset(seed=seed + episode)
+        observation_blue, _ = env.reset(seed=episode_seed)
         tally = _new_selfplay_tally()
         previous_blue = OPTION_PRESS_DRY
         previous_red = OPTION_PRESS_DRY
@@ -1089,6 +1091,10 @@ def evaluate_policy_match(
             "blue_shot_down",
             "blue_altitude_loss",
         }
+        schedule.record(
+            episode_seed, swap_sides, reason,
+            "blue" if direct_blue else "red" if direct_red else None,
+        )
         if direct_blue:
             if swap_sides:
                 candidate_b_wins += 1
@@ -1118,6 +1124,7 @@ def evaluate_policy_match(
             b_hits += tally["hits"][1]
     env.close()
     return {
+        **schedule.report(),
         "episodes": episodes,
         "candidate_a_direct_wins": candidate_a_wins,
         "candidate_b_direct_wins": candidate_b_wins,

@@ -12,6 +12,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from ..evaluation.matches import MatchSchedule
 from ..core.wvr_tactics import (
     OPTION_BREAK_LEFT,
     OPTION_BREAK_RIGHT,
@@ -851,12 +852,15 @@ def evaluate_wvr_option_match(
     policy_b: OptionActorCritic | WvrMoEPolicy,
     *,
     episodes: int = 64,
+    paired: bool = False,
+    rotate_180: bool = False,
     seed: int = 950_000,
     max_time_s: float = 90.0,
     start_kind: str | None = None,
     curriculum_mix: bool = False,
 ) -> dict[str, Any]:
     """Model-vs-model option duel; both sides use canonical dwell/search rules."""
+    schedule = MatchSchedule(episodes, seed, paired)
     env = WvrVersusEnv(
         seed=seed,
         max_time_s=max_time_s,
@@ -871,11 +875,10 @@ def evaluate_wvr_option_match(
     a_reward = b_reward = 0.0
     a_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
     b_options = np.zeros(WVR_N_OPTIONS, dtype=np.int64)
-    for episode in range(episodes):
-        swap = episode % 2 == 1
+    for episode_seed, swap in schedule:
         blue_policy = policy_b if swap else policy_a
         red_policy = policy_a if swap else policy_b
-        env.reset(seed=seed + episode)
+        env.reset(seed=episode_seed, rotate_180=rotate_180)
         while not env.done:
             blue_opt, _ = _option_policy_choice(blue_policy, env, 0)
             red_opt, _ = _option_policy_choice(red_policy, env, 1)
@@ -914,12 +917,15 @@ def evaluate_wvr_option_match(
                     b_hits += red_hit
             if done:
                 reason = str(info.get("termination_reason"))
+                winner = None
                 if reason in {"gun_hit", "target_altitude_loss"}:
+                    winner = "blue"
                     if swap:
                         b_wins += 1
                     else:
                         a_wins += 1
                 elif reason in {"blue_shot_down", "own_altitude_loss"}:
+                    winner = "red"
                     if swap:
                         a_wins += 1
                     else:
@@ -928,10 +934,13 @@ def evaluate_wvr_option_match(
                     mutual += 1
                 elif reason == "timeout":
                     timeouts += 1
+                schedule.record(episode_seed, swap, reason, winner)
                 break
     a_total = max(int(a_options.sum()), 1)
     b_total = max(int(b_options.sum()), 1)
     return {
+        **schedule.report(),
+        **({"rotation_deg": 180} if rotate_180 else {}),
         "episodes": episodes,
         "candidate_a_direct_wins": a_wins,
         "candidate_b_direct_wins": b_wins,

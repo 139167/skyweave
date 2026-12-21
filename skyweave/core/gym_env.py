@@ -207,10 +207,12 @@ class AirCombatEnv(gym.Env):
         seed: int | None = None,
         options: dict[str, Any] | None = None,
     ) -> tuple[NDArray[np.float32], dict[str, Any]]:
-        del options
         super().reset(seed=seed)
         if self.randomize:
-            self.scenario = sample_wvr_scenario(self._base_scenario, self.np_random)
+            self.scenario = sample_wvr_scenario(
+                self._base_scenario, self.np_random,
+                rotate_180=bool(options and options.get("rotate_180")),
+            )
             self.world = AirCombatWorld(
                 self.scenario,
                 own_backend=self.backend,
