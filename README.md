@@ -33,6 +33,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0030 连续改令**　用 `python -m skyweave.cli validate-orders --backend both` 复现[改令、取消与双后端评分对照](docs/experiments/0030-flight-orders.md)。
 > 同一段飞行按机上目标和发布方目标评分，航向误差的比较结果可能反转。
+>
+> **0031–0032 记忆实验**　[跨改令目视记录](docs/experiments/0031-visual-order-recall.md)比较不同记忆时限。
+> [指令状态分类](docs/experiments/0032-order-state-probe.md)中，GRU 和一位显式状态都能通过配对检查。
 
 ## 快速开始
 
@@ -176,6 +179,8 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [指令状态分类与记忆对照](docs/experiments/0032-order-state-probe.md)
+- [跨改令目视记录](docs/experiments/0031-visual-order-recall.md)
 - [连续改令与两种评分口径](docs/experiments/0030-flight-orders.md)
 - [WVR 目视记忆与滤波误差](docs/experiments/0029-visual-memory.md)
 - [WVR 观测版本与旋转复测](docs/experiments/0028-wvr-observations.md)
