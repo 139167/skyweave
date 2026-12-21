@@ -45,6 +45,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0035 静默位置**　[配对实验](docs/experiments/0035-order-timing.md)在 10 个新种子上观察到延迟错误净增 11 对，全部来自同一种子。
 > [中文研究报告](docs/research/0035-timing/report.pdf)附逐题复查路径，运行 `python3 docs/research/0035-timing/check.py` 即可核对配对统计和曲线。
+>
+> **0036 观察窗口与恢复**　[20 个新种子的复测](docs/experiments/0036-order-windows.md)未复现预设的方向反转。
+> [中文研究报告](docs/research/0036-windows/report.pdf)记录了持续到第 512 步的错误。运行 `python3 docs/research/0036-windows/check.py` 可复算。
 
 ## 快速开始
 
@@ -188,6 +191,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [观察窗口与错误持续时间](docs/experiments/0036-order-windows.md)
 - [静默位置与首次错误](docs/experiments/0035-order-timing.md)
 - [收令、恢复与静默期错误](docs/experiments/0034-order-recovery.md)
 - [持续学习与旧科目复测](docs/experiments/0033-order-retention.md)

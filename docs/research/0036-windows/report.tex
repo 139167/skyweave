@@ -1,0 +1,144 @@
+% Compile twice with XeLaTeX in this directory. Figure 1 reads curve.csv.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,pgfplots}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={错误从何时开始，持续了多久？},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0036}
+\fancyhead[R]{\small\color{slate}序列记忆研究\quad ·\quad 协议版本 1}
+\fancyfoot[L]{\footnotesize\color{slate}冻结分类器的配对实验\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 3}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{23}{31}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{错误从何时开始，持续了多久？}
+\lead{\textbf{预设的方向反转未复现。} 把开头的 128 步静默移到末两条消息之间，旧组在第 96 步少错 44 题、第 105 步多错 61 题。新组在两个时点分别多错 70 和 72 题。20 个新种子中，没有一个联合训练模型同时满足预设的两个方向。}
+
+\sub{01\quad 把上次的事后发现变成可检验的预测}
+实验 0035 发现，改变观察截止步会改变两种消息节奏的相对表现。第 96 和 105 步是上次看到结果后挑出的时点。本次在生成新权重前固定这两个时点和比较方向，保留上次的十个种子作回归检查，另用二十个种子独立复测。两组均采用相同训练程序和试卷。
+
+旧题要求判断当前有无任务。输入限于静默、生效、取消三种符号。先训练一个有 16 个隐单元的单向 GRU 判断任务状态，再训练一个分类层判断最后一条消息是否改变了状态。主要判断使用联合训练分支，该分支在第二阶段也保留了旧题损失。评分时固定全部参数。
+
+\sub{02\quad 同一组消息，两种静默位置}
+每题从零隐状态开始，依次读七条有效消息。每条取生效或取消，穷举 $2^7=128$ 种历史。前六条的统一间隔 $S$ 取 0 或 3 步，同一对的两侧使用相同的 $S$ 和消息内容。
+
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+输入 & 开头静默 & 前五个间隔 & 末次间隔 & 收令后观察\\
+\midrule
+左侧 & 137 步 & 各 $S$ 步 & 0 步 & 512 步\\
+右侧 & 9 步 & 各 $S$ 步 & 128 步 & 512 步\\
+\bottomrule
+\end{tabular*}
+\end{center}
+第七条同时到达，记为第 0 步。之后只有静默，正确答案由最后一条消息决定。任一侧当步答错就排除整对，其余题在各窗口保持相同分母。两组联合训练分支均无排除。旧组共 2,560 对，新组共 5,120 对。
+
+\sub{03\quad 事先确定的判断规则}
+令 $N_L(t)$ 和 $N_R(t)$ 表示两侧从第 1 步到第 $t$ 步至少错过一次的题数。主要判断只在新组联合训练分支上进行。
+\[
+  \Delta(t)=N_R(t)-N_L(t),\qquad
+  \Delta(96)<0\quad\text{且}\quad\Delta(105)>0 .
+\]
+两个条件缺一不可。其他窗口和分支用于描述差异。所有窗口共享同一条连续轨迹，同一种子内的题目和分支有关联。这里不把每一道题都计作独立实验。
+
+\newpage
+\titleline{终点相同，出错的时间不同}
+\sub{04\quad 六个固定窗口内的累计错误}
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{旧组，2,560 对} & \multicolumn{3}{c}{新组，5,120 对}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+截止步 & 左侧 & 右侧 & 差值 & 左侧 & 右侧 & 差值\\
+\midrule
+24 & 0 & 0 & 0 & 16 & 67 & $+51$\\
+\textbf{96} & 44 & 0 & $-44$ & 256 & 326 & $\mathbf{+70}$\\
+\textbf{105} & 105 & 166 & $+61$ & 256 & 328 & $\mathbf{+72}$\\
+128 & 245 & 256 & $+11$ & 257 & 352 & $+95$\\
+256 & 256 & 256 & 0 & 485 & 480 & $-5$\\
+512 & 256 & 256 & 0 & 640 & 640 & 0\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 1\quad 联合训练分支。两个主时点上，新组均有 3 个种子的差值为正，17 个为零。旧组 10 个种子中仅 1 个单独满足两个方向。第 256 步的负差值不改变主要判断。}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=.98\linewidth,height=6.9cm,xmin=0,xmax=512,ymin=0,ymax=690,
+axis lines=left,axis line style={slate},tick style={slate},tick label style={font=\small},
+xtick={0,64,128,192,256,320,384,448,512},ytick={0,128,256,384,512,640},
+ymajorgrids=true,grid style={ink!12},xlabel={第七条消息之后的静默步数},ylabel={累计出错题数},
+legend style={at={(.975,.06)},anchor=south east,draw=none,font=\small},legend cell align=left]
+\addplot[sea,very thick,const plot,no marks] table[x=tick,y=new_left,col sep=comma]{curve.csv};
+\addlegendentry{左侧，静默在开头}
+\addplot[warm,very thick,densely dashed,const plot,no marks] table[x=tick,y=new_right,col sep=comma]{curve.csv};
+\addlegendentry{右侧，静默在末两条之间}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{图 1\quad 新组联合训练分支。每侧 5,120 题。曲线按首次错误累积，数据来自逐题记录。}
+
+\sub{05\quad 错误持续到什么时候}
+新组两侧最终出错的是同一批 640 对题。左侧累计错了 220,906 步，右侧累计错了 235,512 步，右侧多 14,606 步。最长连续错误分别为 501 和 499 步。全部 1,280 段延迟错误均持续到观察结束，未观察到恢复或再次出错。结束时刻未知，实际持续时间可能更长。
+
+\newpage
+\titleline{错误集中在五个模型上}
+\sub{06\quad 按最后一条消息分类的事后检查}
+在新组联合训练的 20 个种子中，有 15 个在两侧都没有出错。另外 5 个在第 512 步各自对全部输入给出同一答案。分开统计两个正确类别后，可以看清这 640 对错误来自哪里。
+
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrl@{}}
+\toprule
+种子 & 左侧错误步数 & 右侧错误步数 & 右减左 & 末步统一回答\\
+\midrule
+106306 & 58,885 & 58,381 & $-504$ & 无任务\\
+106312 & 44,063 & 52,556 & $+8,493$ & 无任务\\
+106313 & 33,841 & 39,799 & $+5,958$ & 无任务\\
+106315 & 60,866 & 62,190 & $+1,324$ & 无任务\\
+106319 & 23,251 & 22,586 & $-665$ & 有任务\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 2\quad 每个种子每侧 256 题，有任务与无任务各占一半。表中每个模型在第 512 步每侧都错了 128 题。错误步数累计整个窗口，未将模拟步数折算为秒。}
+
+对新组联合训练的 10,240 条序列另行逐步输入，每次只读一个符号，不补齐序列。每题从第 0 步至第 512 步的判断与批量结果全部一致。末步输出趋同只描述这批输入上的行为，是否由内部状态趋同造成仍需独立验证。
+
+\sub{07\quad 其他分支的结果}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+新组分支 & 排除对数 & $\Delta(96)$ & $\Delta(105)$ & $\Delta(512)$ & 同时满足的种子\\
+\midrule
+学习前 & 0 & $+71$ & $+85$ & $+47$ & 0\\
+只训练新分类层 & 0 & $+71$ & $+85$ & $+47$ & 0\\
+直接微调 & 23 & $-11$ & $+33$ & 0 & 1\\
+联合训练 & 0 & $+70$ & $+72$ & 0 & 0\\
+\bottomrule
+\end{tabular*}
+\end{center}
+直接微调分支出现了预期方向。该分支有 23 对在收令当步出错，延迟比较只包含剩余 5,097 对。协议事先指定联合训练作为主比较，因此保留未复现的结论。
+
+\sub{08\quad 研究边界与证据}
+本次只测离线分类，没有检验闭环飞行。下一轮可比较只在末条消息上不同的两条序列，检查输出相同时，内部状态是否仍有差异。
+旧组种子为 105300 至 105309，新组为 106300 至 106319。两组的 120 份权重均已复核。
+
+\note{研究记录\quad \href{https://github.com/139167/skyweave/commit/7bf0880}{协议 7bf0880}\quad
+\href{https://github.com/139167/skyweave/commit/fa26a0b}{判卷 fa26a0b}\quad
+\href{https://github.com/139167/skyweave/tree/dae2641/docs/research/0036-windows}{数据 dae2641}\quad
+在本目录运行 \texttt{python3 check.py} 可复算。}
+\end{document}
