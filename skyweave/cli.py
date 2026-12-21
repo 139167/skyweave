@@ -56,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
     validate.add_argument("--output", default="runs/validation/0026/heading")
 
+    orders = subparsers.add_parser(
+        "validate-orders", help="Replay delayed, replaced and cancelled flight orders (0030)."
+    )
+    orders.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="kinematic")
+    orders.add_argument("--output", default="runs/validation/0030/orders.json")
+
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
         "--config",
@@ -845,12 +851,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _write_validation_report(report: dict, path: str) -> None:
+    from pathlib import Path
+
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(json.dumps({k: v for k, v in report.items() if k != "trials"}, indent=2))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
     if args.command in {"audit-wvr-rotation", "audit-wvr-observations", "audit-wvr-visual"}:
-        from pathlib import Path
         from .evaluation.rotation import audit_observations, audit_rotation
 
         settings = dict(seed=args.seed, episodes=args.episodes, max_time_s=args.max_time)
@@ -869,10 +883,17 @@ def main(argv: list[str] | None = None) -> int:
                 report["checkpoint"] = args.checkpoint
         except ValueError as error:
             parser.error(str(error))
-        output = Path(args.output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        print(json.dumps({k: v for k, v in report.items() if k != "trials"}, indent=2))
+        _write_validation_report(report, args.output)
+        return 0
+
+    if args.command == "validate-orders":
+        from .evaluation.orders import validate_orders
+
+        try:
+            report = validate_orders(args.backend)
+        except ImportError as error:
+            parser.error(str(error))
+        _write_validation_report(report, args.output)
         return 0
 
     if args.command == "validate-heading":

@@ -30,6 +30,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0029 目视记忆**　可选 v4 在丢失接触后保留本机状态和最后目视方位。
 > 用 `python -m skyweave.cli audit-wvr-visual` 复现[跳帧读取与误差分解](docs/experiments/0029-visual-memory.md)。
+>
+> **0030 连续改令**　用 `python -m skyweave.cli validate-orders --backend both` 复现[改令、取消与双后端评分对照](docs/experiments/0030-flight-orders.md)。
+> 同一段飞行按机上目标和发布方目标评分，航向误差的比较结果可能反转。
 
 ## 快速开始
 
@@ -173,6 +176,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [连续改令与两种评分口径](docs/experiments/0030-flight-orders.md)
 - [WVR 目视记忆与滤波误差](docs/experiments/0029-visual-memory.md)
 - [WVR 观测版本与旋转复测](docs/experiments/0028-wvr-observations.md)
 - [双机 Pilot 接口与 WVR 方向差异](docs/experiments/0027-wvr-pilot.md)
