@@ -54,6 +54,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 > **0037 记忆与分类层**　[末条消息配对诊断](docs/experiments/0037-order-readout.md)发现，答案相同仍可能保留可读信息。5 个末步只答一类的模型中，1 个仅调阈值就能在留出历史上全对。
 > [中文研究报告](docs/research/0037-readout/report.pdf)附精度检查，运行 `python3 docs/research/0037-readout/check.py` 可复算。
 
+> **0038 独立复验**　[20 个新种子的跨时间检查](docs/experiments/0038-order-transfer.md)中，末步只答一类的两个模型均未完整读出末条消息。第 96 步固定的阈值在第 512 步均答对 0 对。
+> [中文研究报告](docs/research/0038-transfer/report.pdf)附逐模型对照，运行 `python3 docs/research/0038-transfer/check.py` 可复算。
+
 ## 快速开始
 
 环境由项目内 `.venv` 管理：
@@ -196,6 +199,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [独立复验与固定阈值](docs/experiments/0038-order-transfer.md)
 - [记忆与分类层诊断](docs/experiments/0037-order-readout.md)
 - [观察窗口与错误持续时间](docs/experiments/0036-order-windows.md)
 - [静默位置与首次错误](docs/experiments/0035-order-timing.md)

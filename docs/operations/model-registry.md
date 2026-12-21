@@ -6,7 +6,9 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 在全新 clone 中需要先运行对应训练/评测/渲染命令生成。
 
-## 0033–0037 指令分类器档案
+## 0033–0038 指令分类器档案
+
+[独立复验与固定阈值](../experiments/0038-order-transfer.md)新增 107300–107319 共 80 份权重，位于 `runs/validation/0038/`。用 `audit-transfer` 评估 20 个联合训练模型，追加 `--check` 复核。[档案摘要和阈值](../research/0038-transfer/manifest.json)及[逐题观测](../research/0038-transfer/observations.csv.xz)随仓库保存。诊断阈值未接入 Pilot。
 
 [记忆与分类层诊断](../experiments/0037-order-readout.md)复用 0036 新组的 20 份联合训练权重，未新增模型。使用 `audit-readout --output runs/validation/0037/diagnosis.json` 生成报告，追加 `--check` 复核。[逐题隐状态、原分数和判断](../research/0037-readout/observations.csv.xz)随仓库保存。
 
