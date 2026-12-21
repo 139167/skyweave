@@ -83,6 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
         "verify-retention", help="Regrade archived order classifiers without training (0033)."
     )
     verify.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
+    audit = subparsers.add_parser(
+        "audit-retention", help="Check unused order histories for receipt-time errors (0033)."
+    )
+    audit.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
+    audit.add_argument("--output", help="Defaults to receipts.json next to the archive.")
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -933,12 +938,20 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command in {"probe-retention", "verify-retention"}:
+    if args.command in {"probe-retention", "verify-retention", "audit-retention"}:
         from pathlib import Path
         from .evaluation.retention import train_archive, verify_archive
 
         try:
-            if args.command == "verify-retention":
+            if args.command == "audit-retention":
+                from .evaluation.retention_audit import audit_receipts
+
+                path = Path(args.report)
+                output = Path(args.output) if args.output else path.with_name("receipts.json")
+                if output.resolve() == path.resolve():
+                    parser.error("Audit output must differ from the input archive")
+                _write_validation_report(audit_receipts(path), str(output))
+            elif args.command == "verify-retention":
                 print(json.dumps(verify_archive(Path(args.report)), indent=2))
             else:
                 report = train_archive(Path(args.output).parent, args.seed, args.runs)

@@ -53,3 +53,26 @@ def test_invalid_retention_cli_does_not_write(tmp_path):
     with pytest.raises(SystemExit) as exc:
         main(["probe-retention", "--runs", "0", "--output", str(path)])
     assert exc.value.code == 2 and not path.exists()
+
+
+def test_receipt_audit_excludes_both_training_and_original_test(tmp_path, monkeypatch):
+    from skyweave.evaluation.retention_audit import _remaining
+    from skyweave.training.order_recall import PREFIX, _prefixes
+
+    monkeypatch.setattr(retention, "EPOCHS", 1)
+    path = tmp_path / "results.json"
+    seed = 103300
+    report = retention.train_archive(tmp_path, seed, 1)
+    path.write_text(json.dumps(report))
+    unused = _remaining(seed)
+    all_rows = torch.cat([*_prefixes(seed), unused])
+    assert len(all_rows.unique(dim=0)) == len(all_rows) == 3**PREFIX
+    assert main(["audit-retention", str(path)]) == 0
+    audit = json.loads((tmp_path / "receipts.json").read_text())
+    assert audit["prefixes_per_run"] == len(unused)
+    assert sum(audit["total_counts"].values()) == 2 * len(unused)
+    assert audit["total_errors"]["before"] == audit["total_errors"]["head_only"]
+    assert audit["total_counts"]["cancel"] == audit["total_counts"]["stay_assigned"]
+    with pytest.raises(SystemExit):
+        main(["audit-retention", str(path), "--output", str(path)])
+    assert report == json.loads(path.read_text())
