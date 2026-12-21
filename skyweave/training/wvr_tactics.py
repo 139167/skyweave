@@ -66,11 +66,27 @@ class WvrPPOConfig:
     observation_mode: str = "sensor"
 
 
+def _check_v2_dimensions(observation_dim: int, n_options: int) -> None:
+    if observation_dim != len(WVR_TACTICS_OBSERVATION_NAMES) or n_options != WVR_N_OPTIONS:
+        raise ValueError("WVR v2 checkpoint dimensions do not match the observation and option schema")
+
+
+def _check_v2_schema(payload: dict[str, Any], label: str) -> None:
+    if payload.get("schema_version", 2) != 2:
+        raise ValueError(f"{label} schema version mismatch.")
+    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
+        raise ValueError(f"{label} observation schema mismatch.")
+    if tuple(payload.get("option_names", ())) != WVR_OPTION_NAMES:
+        raise ValueError(f"{label} option schema mismatch.")
+    _check_v2_dimensions(payload.get("observation_dim"), payload.get("n_options"))
+
+
 def save_wvr_tactics_checkpoint(
     path: str | Path,
     policy: OptionActorCritic,
     metadata: dict[str, Any],
 ) -> None:
+    _check_v2_dimensions(policy.observation_dim, policy.n_options)
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
@@ -96,10 +112,7 @@ def load_wvr_tactics_checkpoint(
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if payload.get("format") != "skyweave-wvr-tactics-v2":
         raise ValueError("Unsupported WVR tactics checkpoint.")
-    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
-        raise ValueError("WVR tactics observation schema mismatch.")
-    if tuple(payload.get("option_names", ())) != WVR_OPTION_NAMES:
-        raise ValueError("WVR tactics option schema mismatch.")
+    _check_v2_schema(payload, "WVR tactics")
     policy = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),
@@ -155,6 +168,7 @@ def save_wvr_moe_checkpoint(
     bfm_expert: ActorCritic,
     metadata: dict[str, Any],
 ) -> None:
+    _check_v2_dimensions(gate.observation_dim, gate.n_options)
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
@@ -183,10 +197,7 @@ def load_wvr_moe_checkpoint(
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if payload.get("format") != "skyweave-wvr-moe-v2":
         raise ValueError("Unsupported WVR MoE checkpoint.")
-    if tuple(payload.get("observation_names", ())) != WVR_TACTICS_OBSERVATION_NAMES:
-        raise ValueError("WVR MoE observation schema mismatch.")
-    if tuple(payload.get("option_names", ())) != WVR_OPTION_NAMES:
-        raise ValueError("WVR MoE option schema mismatch.")
+    _check_v2_schema(payload, "WVR MoE")
     gate = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),

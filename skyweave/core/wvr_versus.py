@@ -23,6 +23,7 @@ class WvrVersusEnv:
         seed: int = 0,
         max_time_s: float = 90.0,
         observation_mode: str = "sensor",
+        observation_schema: str = "v2",
         sensor_config: SensorConfig | None = None,
         curriculum_mix: bool = False,
         start_kind: str | None = None,
@@ -51,8 +52,10 @@ class WvrVersusEnv:
         self.red = AircraftStation(
             self.world, red=True, observation_mode=observation_mode, sensor_config=sensor_config
         )
-        self.wt_blue = WvrTactics(self.blue)
-        self.wt_red = WvrTactics(self.red)
+        self.wt_blue = WvrTactics(self.blue, observation_schema=observation_schema)
+        self.wt_red = WvrTactics(self.red, observation_schema=observation_schema)
+        self.observation_schema = observation_schema
+        self.observation_names = self.wt_blue.observation_names
         self.done = False
         self.termination_reason: str | None = None
         self.time_s = 0.0

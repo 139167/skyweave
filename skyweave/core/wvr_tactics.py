@@ -17,11 +17,12 @@ from .geometry import (
     clamp,
     gun_lead_solution,
     lead_pursuit_heading,
+    sightline_rates,
     unit_vector,
     vector_norm,
     wrap_angle,
 )
-from .gym_env import AirCombatEnv, AircraftStation, OBSERVATION_NAMES
+from .gym_env import AirCombatEnv, AircraftStation, OBSERVATION_INDEX, OBSERVATION_NAMES
 from .sensors import SensorConfig
 from .simulation import SCENARIOS
 from .state import AircraftState
@@ -72,6 +73,36 @@ WVR_TACTICS_OBSERVATION_NAMES: tuple[str, ...] = (
     OBSERVATION_NAMES + WVR_TACTIC_FEATURE_NAMES
 )
 
+# v2 is the public contract for existing checkpoints. v3 keeps the horizontal
+# plane level and expresses position along the observer's heading and right.
+_V3_BASE_NAMES = tuple(name for name in OBSERVATION_NAMES if name not in {"yaw_sin", "yaw_cos"})
+_V3_BASE_INDICES = [OBSERVATION_INDEX[name] for name in _V3_BASE_NAMES]
+_V3_RENAMED = {
+    "relative_north_norm": "relative_forward_horizontal_norm",
+    "relative_east_norm": "relative_right_horizontal_norm",
+    "tactic_los_yaw_rate_norm": "tactic_los_azimuth_rate_norm",
+    "tactic_los_fpa_rate_norm": "tactic_los_elevation_rate_norm",
+    "tactic_track_age_norm": "tactic_continuous_contact_norm",
+}
+WVR_V3_OBSERVATION_NAMES = tuple(
+    _V3_RENAMED.get(name, name)
+    for name in _V3_BASE_NAMES + WVR_TACTIC_FEATURE_NAMES
+)
+WVR_OBSERVATION_SCHEMAS = {
+    "v2": WVR_TACTICS_OBSERVATION_NAMES,
+    "v3": WVR_V3_OBSERVATION_NAMES,
+}
+
+
+def _heading_frame(base: NDArray[np.float32], yaw: float) -> NDArray[np.float32]:
+    n = float(base[OBSERVATION_INDEX["relative_north_norm"]])
+    e = float(base[OBSERVATION_INDEX["relative_east_norm"]])
+    c, s = math.cos(yaw), math.sin(yaw)
+    result = base[_V3_BASE_INDICES]
+    result[_V3_BASE_NAMES.index("relative_north_norm")] = c * n + s * e
+    result[_V3_BASE_NAMES.index("relative_east_norm")] = -s * n + c * e
+    return result
+
 
 @dataclass(frozen=True)
 class WvrTacticRewardConfig:
@@ -94,9 +125,14 @@ class WvrTactics:
     """Per-station observation memory, option rules and reward accounting."""
 
     def __init__(
-        self, base: AircraftStation, reward_config: WvrTacticRewardConfig | None = None
+        self, base: AircraftStation, reward_config: WvrTacticRewardConfig | None = None,
+        *, observation_schema: str = "v2",
     ) -> None:
         super().__init__()
+        if observation_schema not in WVR_OBSERVATION_SCHEMAS:
+            raise ValueError(f"Unknown WVR observation schema {observation_schema!r}")
+        self.observation_schema = observation_schema
+        self.observation_names = WVR_OBSERVATION_SCHEMAS[observation_schema]
         self.base = base
         self.reward_config = reward_config or WvrTacticRewardConfig()
         self._init_tactical_state()
@@ -180,24 +216,29 @@ class WvrTactics:
                 own.position_ned_m,
                 target.position_ned_m,
             )
-            # Legacy 59-feature checkpoints see zero age at normal decision
-            # intervals. Change this threshold only with a new schema (0027).
-            if (
-                self.last_contact_time_s is None
-                or now - self.last_contact_time_s
-                > 0.5 * self._step_interval_s() + 1e-6
-            ):
-                self.track_start_time_s = now
+            if self.observation_schema == "v3":
+                # Sampling drives duration even when the caller skips or repeats reads.
+                self.track_start_time_s = (
+                    self.base.visual_sensor.track_started_s
+                    if self.base.observation_mode == "sensor" else 0.0
+                )
+                start = self.track_start_time_s
+                self.track_age_s = max(0.0, now - start) if start is not None else 0.0
+            else:
+                # Preserve the historical half-step and zero-time behavior for v2.
+                if (
+                    self.last_contact_time_s is None
+                    or now - self.last_contact_time_s > 0.5 * self._step_interval_s() + 1e-6
+                ):
+                    self.track_start_time_s = now
+                self.track_age_s = max(0.0, now - float(self.track_start_time_s or now))
             if self.lost_track:
                 self.lost_track = False
                 self._reacquired_at_time_s = now
             self.last_contact_time_s = now
             self.time_since_contact_s = 0.0
-            self.track_age_s = max(
-                0.0,
-                now - float(self.track_start_time_s or now),
-            )
         else:
+            self.track_start_time_s = None
             self.track_age_s = 0.0
             if self.last_contact_time_s is not None:
                 self.time_since_contact_s = max(
@@ -418,6 +459,8 @@ class WvrTactics:
                 dtype=np.float32,
             )
         own = self.base.own
+        if self.observation_schema == "v3":
+            base = _heading_frame(base, own.yaw_rad)
         if concepts is None or target is None:
             range_norm = 1.0
             closure_norm = 0.0
@@ -469,21 +512,22 @@ class WvrTactics:
             relative_velocity = (
                 target.velocity_ned_mps - own.velocity_ned_mps
             )
-            r2 = max(
-                float(np.dot(relative, relative)),
-                1e-6,
-            )
-            los_rate = np.cross(relative, relative_velocity) / r2
+            if self.observation_schema == "v3":
+                yaw_rate, fpa_rate = sightline_rates(relative, relative_velocity)
+            else:
+                # v2 used signed world components of the angular velocity.
+                r2 = max(float(np.dot(relative, relative)), 1e-6)
+                los_rate = np.cross(relative, relative_velocity) / r2
+                yaw_rate, fpa_rate = -float(los_rate[2]), float(los_rate[0])
             yaw_rate_norm = clamp(
-                -float(los_rate[2])
+                yaw_rate
                 * self.base.scenario.decision_interval_s
                 / self.base.max_heading_delta_rad,
                 -1.0,
                 1.0,
             )
-            # Legacy feature uses the world north component, not elevation rate.
             fpa_rate_norm = clamp(
-                float(los_rate[0])
+                fpa_rate
                 * self.base.scenario.decision_interval_s
                 / self.base.max_flight_path_delta_rad,
                 -1.0,
@@ -551,6 +595,7 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
         seed: int = 0,
         randomize: bool = True,
         observation_mode: str = "sensor",
+        observation_schema: str = "v2",
         sensor_config: SensorConfig | None = None,
         reward_config: WvrTacticRewardConfig | None = None,
         max_time_s: float | None = None,
@@ -577,7 +622,7 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
             observation_mode=observation_mode,
             sensor_config=sensor_config,
         )
-        super().__init__(base, reward_config)
+        super().__init__(base, reward_config, observation_schema=observation_schema)
         if max_time_s is not None:
             self.base._base_scenario = replace(
                 self.base._base_scenario,
@@ -587,7 +632,7 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(len(WVR_TACTICS_OBSERVATION_NAMES),),
+            shape=(len(self.observation_names),),
             dtype=np.float32,
         )
 
@@ -623,7 +668,7 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
             self._reset_curriculum_state(selected_kind)
         self.reset_tactics()
         return self._observation(), {
-            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
+            "observation_names": self.observation_names,
             "option_names": WVR_OPTION_NAMES,
             "observation_mode": self.base.observation_mode,
             "policy_observation_uses_ground_truth_target": bool(
@@ -735,7 +780,7 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
             "tactic_action": action.tolist(),
             "tactic_reward_terms": terms,
             "total_reward": reward,
-            "observation_names": WVR_TACTICS_OBSERVATION_NAMES,
+            "observation_names": self.observation_names,
             "option_names": WVR_OPTION_NAMES,
         }
         return (

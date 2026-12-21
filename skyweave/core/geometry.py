@@ -82,6 +82,20 @@ def bearing_to_points(origin_ned: np.ndarray, destination_ned: np.ndarray) -> fl
     return math.atan2(float(delta[1]), float(delta[0]))
 
 
+def sightline_rates(relative_ned_m: np.ndarray, relative_ned_mps: np.ndarray) -> tuple[float, float]:
+    """Derivatives of azimuth (clockwise) and elevation (up), in rad/s."""
+    north, east, down = relative_ned_m
+    vn, ve, vd = relative_ned_mps
+    horizontal = math.hypot(north, east)
+    if horizontal < 1e-6:
+        # At a vertical or coincident sightline these angles have no unique derivative.
+        return 0.0, 0.0
+    horizontal_rate = (north * vn + east * ve) / horizontal
+    azimuth_rate = (north * ve - east * vn) / horizontal**2
+    elevation_rate = (down * horizontal_rate - horizontal * vd) / (horizontal**2 + down**2)
+    return float(azimuth_rate), float(elevation_rate)
+
+
 def lead_pursuit_heading(
     own_position_ned: np.ndarray,
     own_speed_mps: float,

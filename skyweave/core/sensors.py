@@ -510,6 +510,7 @@ class VisualSensor:
         self.position_ned_m: np.ndarray | None = None
         self.velocity_ned_mps: np.ndarray | None = None
         self.last_seen_s: float | None = None
+        self.track_started_s: float | None = None
         self.position_sigma_m = math.inf
         self.velocity_sigma_mps = math.inf
         self.valid = False
@@ -518,6 +519,7 @@ class VisualSensor:
         self.position_ned_m = None
         self.velocity_ned_mps = None
         self.last_seen_s = None
+        self.track_started_s = None
         self.position_sigma_m = math.inf
         self.velocity_sigma_mps = math.inf
         self.valid = False
@@ -569,12 +571,14 @@ class VisualSensor:
             else:
                 self.position_ned_m = measured_position
                 self.velocity_ned_mps = measured_velocity
+                self.track_started_s = time_s
             self.last_seen_s = time_s
             self.position_sigma_m = pos_sigma
             self.velocity_sigma_mps = vel_sigma
             self.valid = True
         else:
             self.valid = False
+            self.track_started_s = None
 
         if (
             not self.valid

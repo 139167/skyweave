@@ -43,6 +43,10 @@ class WvrDuel:
     def __init__(self, env: WvrVersusEnv, blue: Pilot, red: Pilot) -> None:
         if env.observation_mode != "sensor":
             raise ValueError("Pilot evaluation requires sensor observations")
+        if env.observation_schema != "v2" and any(
+            isinstance(pilot, WvrOptionPilot) for pilot in (blue, red)
+        ):
+            raise ValueError("Legacy WVR option pilots require observation schema v2")
         if blue is red:
             raise ValueError("Each seat needs its own pilot instance")
         self.env = env
