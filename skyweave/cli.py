@@ -73,6 +73,17 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--runs", type=int, default=3)
     probe.add_argument("--output", default="runs/validation/0032/probe.json")
 
+    retention = subparsers.add_parser(
+        "probe-retention", help="Measure forgetting and archive both order exams (0033)."
+    )
+    retention.add_argument("--seed", type=int, default=103300)
+    retention.add_argument("--runs", type=int, default=3)
+    retention.add_argument("--output", default="runs/validation/0033/retention.json")
+    verify = subparsers.add_parser(
+        "verify-retention", help="Regrade archived order classifiers without training (0033)."
+    )
+    verify.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
+
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
         "--config",
@@ -920,6 +931,20 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             parser.error(str(error))
         _write_validation_report(report, args.output)
+        return 0
+
+    if args.command in {"probe-retention", "verify-retention"}:
+        from pathlib import Path
+        from .evaluation.retention import train_archive, verify_archive
+
+        try:
+            if args.command == "verify-retention":
+                print(json.dumps(verify_archive(Path(args.report)), indent=2))
+            else:
+                report = train_archive(Path(args.output).parent, args.seed, args.runs)
+                _write_validation_report(report, args.output)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
         return 0
 
     if args.command == "validate-heading":

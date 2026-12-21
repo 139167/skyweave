@@ -6,13 +6,12 @@ import copy
 from dataclasses import dataclass
 
 import numpy as np
-
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 from .order_recall import (
-    EVENTS, PREFIX, TEST_GAP, TRAIN_GAP, WIDTH, OrderProbe, _carry, _pairs, _prefixes,
+    EVENTS, PREFIX, TEST_GAP, TRAIN_GAP, WIDTH, OrderProbe, _carry, _pairs, _schedule,
 )
 
 METHODS = ("head_only", "fine_tune", "rehearsal")
@@ -92,6 +91,8 @@ class Exams:
     original: torch.Tensor
     followup: torch.Tensor
     arrival: torch.Tensor
+    schedule: torch.Tensor
+    active: torch.Tensor
 
 
 def _exams(prefix: torch.Tensor) -> Exams:
@@ -105,7 +106,7 @@ def _exams(prefix: torch.Tensor) -> Exams:
             rows.append(exam)
     messages = torch.cat(rows)
     arrival = (torch.arange(TEST_GAP + 1) + PREFIX + 1).repeat_interleave(len(prefix) * 4)
-    return Exams(_pairs(prefix, TEST_GAP), messages, arrival)
+    return Exams(_pairs(prefix, TEST_GAP), messages, arrival, *_schedule())
 
 
 def _scores(correct: torch.Tensor) -> dict:
@@ -125,9 +126,19 @@ def _grade(model: RetentionProbe, exam: Exams) -> dict:
     _, new = model.predict_both(exam.followup)
     change = new[rows, exam.arrival].argmax(-1)
     new_key = exam.followup[:, PREFIX] != exam.followup[rows, exam.arrival]
+    # Independent replay of the 0030 schedule. Only grade changes at effective events.
+    state, transition = model.predict_both(exam.schedule)
+    active = exam.active
+    changes = active != F.pad(active[:, :-1], (1, 0))
+    effective = exam.schedule != 0
     return {
         "assigned": _scores((assigned == old_key).T),
         "changed": _scores((change == new_key).view(TEST_GAP + 1, -1)),
+        "schedule": {
+            "assigned_error_ticks": torch.where(state.argmax(-1) != active)[1].tolist(),
+            "changed_error_ticks": torch.where(effective & (transition.argmax(-1) != changes))[1].tolist(),
+            "ticks": active.numel(), "effective_events": int(effective.sum()),
+        },
     }
 
 
