@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import asdict, replace
 from importlib.metadata import version
 
@@ -12,7 +13,7 @@ import numpy as np
 from ..core.decision import FlightTarget
 from ..core.fdm import make_backend
 from ..core.geometry import wrap_angle
-from ..core.orders import FlightOrder, FlightOrders
+from ..core.orders import FlightOrder, FlightOrders, OrderDecision
 from ..core.state import AircraftState
 
 DT = 0.5
@@ -35,8 +36,6 @@ IMMEDIATE = tuple(replace(o, received_s=o.issued_s) for o in DELAYED)
 
 
 def _state(own: AircraftState) -> dict:
-    if not own.alive:
-        raise RuntimeError("Flight ended before the order schedule completed")
     return {
         "position_ned_m": own.position_ned_m.tolist(),
         "velocity_ned_mps": own.velocity_ned_mps.tolist(),
@@ -57,7 +56,10 @@ def _mae(errors: list[dict]) -> dict:
     return {key: sum(abs(e[key]) for e in errors) / len(errors) for key in errors[0]}
 
 
-def _flight(backend: str, schedule: tuple[FlightOrder, ...]) -> dict:
+def order_flight(
+    backend: str, schedule: tuple[FlightOrder, ...]
+) -> Iterator[tuple[OrderDecision, AircraftState, AircraftState]]:
+    """Run one uninterrupted flight. Yield the decision and both ends of each step."""
     model = make_backend(backend)
     own = model.reset(AircraftState(
         entity_id="single", team="solo",
@@ -69,9 +71,18 @@ def _flight(backend: str, schedule: tuple[FlightOrder, ...]) -> dict:
     for delivery in schedule:
         stream.submit(delivery)
 
-    events, steps = [], []
     for tick in range(STEPS):
         decision = stream.advance(tick * DT, own)
+        before = own
+        own = model.step(own, decision.target, DT)
+        if not own.alive:
+            raise RuntimeError("Flight ended before the order schedule completed")
+        yield decision, before, own.copy()
+
+
+def _flight(backend: str, schedule: tuple[FlightOrder, ...]) -> dict:
+    events, steps = [], []
+    for decision, before, own in order_flight(backend, schedule):
         row = asdict(decision)
         for receipt in row.pop("receipts"):
             order = receipt["order"]
@@ -80,8 +91,7 @@ def _flight(backend: str, schedule: tuple[FlightOrder, ...]) -> dict:
                 "transit_s": order["received_s"] - order["issued_s"],
                 "wait_for_tick_s": decision.time_s - order["received_s"],
             })
-        row["before"] = _state(own)
-        own = model.step(own, decision.target, DT)
+        row["before"] = _state(before)
         row["after"] = _state(own)
         row["tracking_error"] = _error(row["target"], row["after"])
         steps.append(row)
