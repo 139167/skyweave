@@ -50,6 +50,9 @@ PD 雷达与 RWR、4v4 共享战场，以及可离线查看的复盘视频/交�
 >
 > **0036 观察窗口与恢复**　[20 个新种子的复测](docs/experiments/0036-order-windows.md)未复现预设的方向反转。
 > [中文研究报告](docs/research/0036-windows/report.pdf)记录了持续到第 512 步的错误。运行 `python3 docs/research/0036-windows/check.py` 可复算。
+>
+> **0037 记忆与分类层**　[末条消息配对诊断](docs/experiments/0037-order-readout.md)发现，答案相同仍可能保留可读信息。5 个末步只答一类的模型中，1 个仅调阈值就能在留出历史上全对。
+> [中文研究报告](docs/research/0037-readout/report.pdf)附精度检查，运行 `python3 docs/research/0037-readout/check.py` 可复算。
 
 ## 快速开始
 
@@ -193,6 +196,7 @@ scripts/                   # 清理等维护脚本
 ## 文档入口
 
 - [战斗机飞行员智能研究纲领](docs/research/roadmap.md)
+- [记忆与分类层诊断](docs/experiments/0037-order-readout.md)
 - [观察窗口与错误持续时间](docs/experiments/0036-order-windows.md)
 - [静默位置与首次错误](docs/experiments/0035-order-timing.md)
 - [收令、恢复与静默期错误](docs/experiments/0034-order-recovery.md)

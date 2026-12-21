@@ -6,7 +6,9 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 在全新 clone 中需要先运行对应训练/评测/渲染命令生成。
 
-## 0033–0036 指令分类器档案
+## 0033–0037 指令分类器档案
+
+[记忆与分类层诊断](../experiments/0037-order-readout.md)复用 0036 新组的 20 份联合训练权重，未新增模型。使用 `audit-readout --output runs/validation/0037/diagnosis.json` 生成报告，追加 `--check` 复核。[逐题隐状态、原分数和判断](../research/0037-readout/observations.csv.xz)随仓库保存。
 
 [观察窗口复测](../experiments/0036-order-windows.md)复用 0035 新组 40 份权重，另训练 106300–106319 共 80 份权重，保存在 `runs/validation/0036/new/`。两组的 `audit-windows` 报告在 `runs/validation/0036/` 下的 old 和 new 目录。仓库保留[权重与档案摘要](../research/0036-windows/sources.csv)。
 

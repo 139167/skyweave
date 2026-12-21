@@ -1,0 +1,124 @@
+% Compile twice with XeLaTeX in this directory. Figure 1 reads curve.csv.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,pgfplots}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={同样的答案，意味着忘记了吗？},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0037}
+\fancyhead[R]{\small\color{slate}序列记忆研究\quad ·\quad 协议版本 1}
+\fancyfoot[L]{\footnotesize\color{slate}末条消息与隐状态\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 3}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{23}{31}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{同样的答案，意味着忘记了吗？}
+\lead{\textbf{只看答案无法判断。} 在静默 512 步后，五个模型各自只输出一类答案。其中一个模型仅需移动分类阈值，就能在留出的历史上答对全部 256 对。另一个模型有 12 对隐状态完全相同，单靠当步的单精度状态无法分辨这 12 对。}
+
+\sub{01\quad 只改最后一条消息}
+实验 0036 发现，20 个联合训练模型中，4 个在末步一律回答“无任务”，1 个一律回答“有任务”，其余 15 个全对。我们保留全部模型和原有试题，重新配对。每对固定前六条消息和所有间隔，只让第七条分别为生效和取消。两题的正确答案相反。
+
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+时序 & 开头静默 & 前五个间隔 & 末次间隔 & 第七条之后\\
+\midrule
+左侧 & 137 步 & 各 $S$ 步 & 0 步 & 512 步静默\\
+右侧 & 9 步 & 各 $S$ 步 & 128 步 & 512 步静默\\
+\bottomrule
+\end{tabular*}
+\end{center}
+每题从零状态开始。前六条穷举生效和取消的 64 种组合，$S$ 取 0 或 3。每个模型共有 $64\times 2\times 2=256$ 对。第七条到达记为第 0 步，所有题都保留到末步。
+
+\sub{02\quad 用同一份记忆回答三次}
+冻结网络参数。每个观察时点取 16 维 GRU 隐状态 $h$ 和原分类层的两个分数。记“有任务”与“无任务”的分数之差为 $s$。三种方法都独立判断单题，平局判无任务。
+
+\textbf{原分类层}\quad 当 $s>0$ 时判有任务。它给出模型实际使用的答案。
+
+\textbf{只调阈值}\quad 取训练折中生效、取消两类 $s$ 均值的中点作为新阈值，方向不变。
+
+\textbf{最近类中心}\quad 计算训练折两类 $h$ 的均值，按欧氏距离把单题判给更近的中心。该方法可以改变分类方向。它是预先指定的主要诊断方法。
+
+\sub{03\quad 哪些题可以参与拟合}
+以前六条中取消次数的奇偶分两折，每折 32 种历史。同一历史的两种间隔、左右两侧和两个末条全部同折。每个模型、每个时点单独用一折拟合，另一折考试，再交换。两题都对才记一对。
+
+\lead{\textbf{预设判据}\quad 对五个已知末步只答一类的模型逐个检查，最近类中心能否在第 512 步达到 256 对全对。其余 15 个模型作为对照。这是对旧样本的诊断，未使用为独立验证预留的新种子。}
+
+\newpage
+\titleline{五个模型中，一个通过完整读出检查}
+\sub{04\quad 第 512 步的逐模型结果}
+五个模型的原分类层都答对一半单题，但每对都有一题错。只有 106312 在两种替代方法下都达到 256 对全对。其余 15 个对照模型在全部七个时点、三种方法下均为 256 对全对。
+
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+种子 & 距离中位数 & 状态相同 & 分数相同 & 生效分高 & 调阈值 & 最近中心\\
+\midrule
+106306 & 0.0829 & 0 & 0 & 250 & 154 & 192\\
+\textbf{106312} & 1.8630 & 0 & 0 & 256 & \textbf{256} & \textbf{256}\\
+106313 & 0.3391 & 0 & 0 & 256 & 252 & 252\\
+106315 & 1.0058 & 0 & 0 & 252 & 221 & 192\\
+106319 & 0.000234 & 12 & 13 & 239 & 101 & 101\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{距离取每对隐状态的欧氏距离。其余各列均为对数。分数指原分类层的 $s$。“生效分高”仅比较同一对内的分数大小。最后两列要求用训练折拟合后独立判断，两题均对。}
+
+\sub{05\quad 哪些时点还能读出末条消息}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+ width=.98\linewidth,height=65mm,ymin=0,ymax=1320,xmin=-.2,xmax=6.2,
+ xtick={0,1,2,3,4,5,6},xticklabels={0,24,96,105,128,256,512},
+ ytick={0,320,640,960,1280},yticklabel style={/pgf/number format/1000 sep={}},
+ ylabel={两题均对的对数},xlabel={第七条消息后的静默步数},
+ axis lines=left,axis line style={slate},ymajorgrids,grid style={slate!17},
+ tick label style={font=\small},label style={font=\small},
+ legend style={at={(0.48,0.14)},anchor=center,draw=none,font=\small,legend columns=3},
+ every axis plot/.append style={line width=1.2pt,mark size=2.3pt}]
+\addplot[ink,mark=square*] table[x expr=\coordindex,y=original,col sep=comma]{curve.csv};
+\addplot[warm,mark=triangle*,dashed] table[x expr=\coordindex,y=threshold,col sep=comma]{curve.csv};
+\addplot[sea,mark=*] table[x expr=\coordindex,y=nearest,col sep=comma]{curve.csv};
+\legend{原分类层,只调阈值,最近类中心}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{图 1\quad 五个模型合计 1,280 对。横轴按观察点等距排列，连线只帮助对照。每个时点重新拟合，曲线不能代表一套固定参数在整段静默中的表现。}
+
+第 96 步，106306 的原分类层已经答不对任何一整对，最近类中心仍能答对 256 对。到末步，后者只剩 192 对。106315 在末步只调阈值能答对 221 对，比最近类中心多 29 对。允许分类方向改变，未必能提高成绩。
+
+\newpage
+\titleline{哪些解释得到支持？}
+\sub{06\quad 对照三个具体案例}
+\textbf{106312\quad 判断相同，分数仍然分开。} 第 512 步，生效题的原分数约为 $-8.73$ 到 $-8.65$，取消题约为 $-13.22$ 到 $-11.56$。原阈值 0 使两类一律判为无任务。训练折估计出的阈值落在两类之间，在留出历史上也能分开。这足以反驳“答案相同就必然忘了末条消息”。
+
+\textbf{106313\quad 每一对都排对了，独立判断仍会出错。} 全部 256 对中，生效分数都高于对应的取消分数。两种读出方法各答对 252 对。事后用整张试卷检查，最低生效分数比最高取消分数高约 0.0236，确实存在一个能分开所有题的阈值。这个间隙用到了考试答案，不能算作留出成绩。
+
+\textbf{106319\quad 一部分状态在单精度下完全相同。} 12 对的 16 个坐标逐一相等。对这 12 对，任何只看当步状态的确定性分类器都会给出同一答案。另有一对状态不同而分数相同。最近类中心只答对 101 对，不能把其余所有失败都归因于状态相等。
+
+\sub{07\quad 事后检查精度的影响}
+用相同的已存权重，从零状态起把整个前向计算改为双精度，重看上述 12 对。末步距离从零变为约 $3.39\times10^{-8}$ 至 $2.04\times10^{-7}$。每对生效分数都略高于取消分数，两者仍都大于零。原分类层继续把两题都判为有任务。
+
+\lead{\textbf{研究决定}\quad 确定的任务状态继续由显式规则维护。暂不更换记忆结构。现有证据同时包含阈值偏移可以解释的错误和受数值精度影响的状态重合。状态不同却读出失败的题，尚不能区分微弱残留、非线性编码和跨历史泛化困难。}
+
+\sub{08\quad 可复查范围与下一步}
+本轮在 CPU 上用单精度前向，双精度统计。独立脚本重算了 71,680 条观测和 140 行汇总，并逐题核对 0036 判断。去掉补齐后逐步回放，隐状态和原分数差均一致。五个模型来自已知结果，不能据此估计新模型的成功率，也没有考核闭环飞行。
+
+下一轮先固定验证协议，再使用预留种子。重点区分逐时点拟合的读出效果和一套固定阈值能否跨时间保持正确。保留全部模型，即使没有模型在末步只答一类也如实报告。
+
+\vfill
+\note{复算入口\quad 仓库目录 \texttt{docs/research/0037-readout/} 下的 \texttt{check.py}。\\
+实验依据\quad 0036 观察窗口复测、0037 预先提交的诊断协议（\texttt{52646ec}）。}
+\end{document}
