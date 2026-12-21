@@ -94,6 +94,12 @@ def build_parser() -> argparse.ArgumentParser:
     recovery.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
     recovery.add_argument("--output", help="Defaults to recovery.json next to the archive.")
     recovery.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
+    timing = subparsers.add_parser(
+        "audit-timing", help="Compare paired silent intervals in frozen probes (0035)."
+    )
+    timing.add_argument("report", nargs="?", default="runs/validation/0033/retention.json")
+    timing.add_argument("--output", help="Defaults to timing.json next to the archive.")
+    timing.add_argument("--check", action="store_true", help="Regrade and compare without writing.")
 
     train = subparsers.add_parser("train", help="Train the WVR guns PPO baseline.")
     train.add_argument(
@@ -944,21 +950,26 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command == "audit-recovery":
+    if args.command in {"audit-recovery", "audit-timing"}:
         from pathlib import Path
-        from .evaluation.recovery import evaluate_recovery
+
+        if args.command == "audit-timing":
+            from .evaluation.timing import evaluate_timing as evaluate
+        else:
+            from .evaluation.recovery import evaluate_recovery as evaluate
 
         path = Path(args.report)
-        output = Path(args.output) if args.output else path.with_name("recovery.json")
+        name = args.command.removeprefix("audit-")
+        output = Path(args.output) if args.output else path.with_name(f"{name}.json")
         try:
             if output.resolve() == path.resolve() or output.suffix != ".json":
-                parser.error("Choose a separate .json file for the recovery report")
+                parser.error(f"Choose a separate .json file for the {name} report")
             if output.exists() and not args.check:
-                parser.error("Recovery output exists. Use --check or choose another --output")
-            report = evaluate_recovery(path)
+                parser.error(f"{name.title()} output exists. Use --check or choose another --output")
+            report = evaluate(path)
             if args.check:
                 if report != json.loads(output.read_text(encoding="utf-8")):
-                    parser.error("Recovery report mismatch")
+                    parser.error(f"{name.title()} report mismatch")
                 print(json.dumps({"scores_verified": True, "runs": report["runs"]}))
             else:
                 _write_validation_report(report, str(output))
