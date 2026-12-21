@@ -1,0 +1,95 @@
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,pgfplots,pgfplotstable}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={一次校准能维持多久？},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0038}
+\fancyhead[R]{\small\color{slate}序列记忆研究\quad ·\quad 协议版本 1}
+\fancyfoot[L]{\footnotesize\color{slate}独立复验与跨时间检查\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 2}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{23}{31}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{一次校准能维持多久？}
+\lead{\textbf{两个模型都没能维持到末步。} 新训练的 20 个模型中，有两个在静默 512 步后只回答“无任务”。固定第 96 步的阈值，两者到第 256 步和第 512 步均答不对任何一整对。即使在末步重新拟合，最近类中心也只答对了 192 对和 252 对，均未达到预设的 256 对。}
+
+\sub{01\quad 要复验的发现}
+上一轮有一个模型在末步只答一类，却能从当步记忆中完整读出最后一条消息。我们在训练前固定判据，用 20 个新种子复验。若末步只答一类的模型中，至少一个能凭最近类中心在留出的历史上答对全部 256 对，就算复现这一观察。
+
+\textbf{本次通过数为 0/2。} 两个模型的末步状态在每一对内都有差别，生效题的原分数也都高于配对的取消题。这个排序需要同时看两题。实际判卷时，模型只能看到一道题，无法借助另一题作比较。
+
+\sub{02\quad 第 512 步的结果}
+\begin{center}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+种子 & 原答案 & 原分类层 & 当步阈值 & 最近类中心 & 固定阈值\\
+\midrule
+107317 & 全无任务 & 0 & 192 & 192 & 0\\
+107318 & 全无任务 & 0 & 252 & 252 & 0\\
+\midrule
+107305 & 两类都有 & 245 & 245 & 247 & 245\\
+其余 17 个 & 两类都有 & 256 & 256 & 256 & 256\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 1\quad 每格为单个模型两题都答对的对数，满分 256。上两行为目标组，下面是对照组。目标组中没有当步阈值全对的模型，因此无法在这一子组内评估跨时间表现。}
+
+\sub{03\quad 每次只改变第七条消息}
+每对题从零状态开始，前六条消息相同，第七条分别为生效和取消。穷举前六条的 64 种组合，前五个间隔均为 0 或均为 3 步，开头和末次间隔的静默步数取 $(137,0)$ 或 $(9,128)$。第七条到达记为第 0 步，之后只有静默。
+
+对每个模型，按前六条中取消次数的奇偶分两折。相同历史的所有时序和末条变体都在同一折。用一折的 32 种历史拟合，在另一折逐题考试，然后交换。每对的两题都答对才计一对，收令时答错也保留。
+
+在第 0 和第 24 步，所有模型用原分类层、当步阈值和最近类中心都能答对全部 256 对。到第 96 步，107317 的原分类层已答不对任何一整对。此时调整阈值可以答对 224 对，最近类中心可以答对 195 对。
+
+\vfill
+\note{训练沿用 0033，每阶段 80 轮，Adam 学习率 0.03，GRU 宽度 16。种子 107300 至 107319，每个种子保留四阶段权重，冻结联合训练分支。独立重复的单位是种子，试卷沿用 0037。}
+
+\newpage
+\titleline{短期全对，仍可能在后续静默中失效}
+\sub{04\quad 第 96 步校准，此后不再调整}
+原分数 $s$ 为“有任务”减“无任务”的 logit。原分类层只在 $s>0$ 时判有任务。校准取训练折两类分数均值的中点，固定阈值只在第 96 步计算一次。当步阈值每次重算。另一个对照用训练折两类隐状态均值作中心，按欧氏距离判给较近的一类。平局都判无任务。
+
+\pgfplotstableread[col sep=comma]{summary.csv}\results
+\newcommand{\panel}[1]{%
+\begin{tikzpicture}
+\begin{axis}[width=.49\linewidth,height=67mm,title={种子 1073#1},title style={font=\small\bfseries},
+ybar=2pt,bar width=13pt,ymin=0,ymax=300,xmin=-.55,xmax=3.55,
+xtick={0,1,2,3},xticklabels={105,128,256,512},ytick={0,64,128,192,256},
+axis lines=left,axis line style={slate},ymajorgrids,grid style={slate!15},
+tick label style={font=\small},nodes near coords,
+every node near coord/.append style={font=\scriptsize,inner sep=2pt},
+restrict x to domain=-0.1:3.1,unbounded coords=discard,filter discard warning=false]
+\addplot[draw=none,fill=sea,text=sea] table[x expr=\coordindex-7*#1-3,y=threshold]{\results};
+\addplot[draw=none,fill=warm,text=warm] table[x expr=\coordindex-7*#1-3,y=fixed]{\results};
+\end{axis}
+\end{tikzpicture}}
+\begin{center}
+{\small\color{sea}\rule{10pt}{7pt}\ 当步阈值\qquad\color{warm}\rule{10pt}{7pt}\ 第 96 步固定阈值}\\[2mm]
+\panel{17}\hfill\panel{18}
+\end{center}
+\note{图 1\quad 横轴为第七条消息后的静默步数，纵轴为答对的对数。四次都达到 256 对才通过跨时间检查。图中仅展示预设的四个考试时点。}
+
+\sub{05\quad 固定阈值为何失效}
+107317 在第 128 步用固定阈值答对 256 对，当步重新校准反而只有 192 对。到末步，两折的最高分均低于各自的固定阈值。以留出偶数折为例，最高分约为 $-10.456$，阈值为 $-9.842$。107318 同一折的最高分约为 $-11.268$，阈值为 $-5.274$。两者最终把生效题也判成无任务。
+
+\textbf{18 个对照模型中，17 个通过了跨时间检查。} 另一个模型 107305 在前三次都全对，末步答对 245 对。它在末步仍能输出两类答案，因此按协议保留在对照组。
+
+\lead{\textbf{研究决定}\quad 本轮只有两个目标模型，失败不能证明记忆已消失，也不能排除其他校准方法。暂缓扩展读出方法，继续用显式规则维护确定的任务状态，下一步检验连续改令后的闭环表现。}
+
+\vfill
+\note{协议提交 \texttt{f24521d}\quad 数据提交 \texttt{3a6a20f}\quad 复算目录 \texttt{docs/research/0038-transfer/}\\
+单精度前向，双精度统计。逐步回放核对了 71,680 条状态和原分数差。结果仅适用于离线分类。}
+\end{document}
