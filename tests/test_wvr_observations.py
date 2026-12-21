@@ -117,7 +117,7 @@ def test_default_gym_contract_and_explicit_v3():
         if env.observation_schema == "v2":
             assert obs[names.index("tactic_track_age_norm")] == 0
     with pytest.raises(ValueError, match="schema"):
-        WvrVersusEnv(observation_schema="v4")
+        WvrVersusEnv(observation_schema="invalid")
 
 
 def test_legacy_pilots_and_checkpoints_reject_wrong_schema(tmp_path):

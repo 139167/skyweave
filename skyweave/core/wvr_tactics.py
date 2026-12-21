@@ -88,9 +88,11 @@ WVR_V3_OBSERVATION_NAMES = tuple(
     _V3_RENAMED.get(name, name)
     for name in _V3_BASE_NAMES + WVR_TACTIC_FEATURE_NAMES
 )
+WVR_V4_OBSERVATION_NAMES = WVR_V3_OBSERVATION_NAMES + ("tactic_memory_only",)
 WVR_OBSERVATION_SCHEMAS = {
     "v2": WVR_TACTICS_OBSERVATION_NAMES,
     "v3": WVR_V3_OBSERVATION_NAMES,
+    "v4": WVR_V4_OBSERVATION_NAMES,
 }
 
 
@@ -131,6 +133,8 @@ class WvrTactics:
         super().__init__()
         if observation_schema not in WVR_OBSERVATION_SCHEMAS:
             raise ValueError(f"Unknown WVR observation schema {observation_schema!r}")
+        if observation_schema == "v4" and base.observation_mode != "sensor":
+            raise ValueError("WVR v4 requires sensor observations")
         self.observation_schema = observation_schema
         self.observation_names = WVR_OBSERVATION_SCHEMAS[observation_schema]
         self.base = base
@@ -210,6 +214,22 @@ class WvrTactics:
     def _update_track(self, concepts: Any | None, target: Any | None) -> None:
         now = float(self.base.world.time_s)
         in_contact = concepts is not None and target is not None
+        self.contact = in_contact
+        self.engagement_active = bool(concepts is not None and concepts.engagement_active)
+        if self.observation_schema == "v4":
+            sensor = self.base.visual_sensor
+            self.last_contact_time_s = sensor.last_seen_s
+            self.last_seen_bearing_rad = sensor.last_seen_bearing_rad
+            self.track_start_time_s = sensor.track_started_s
+            self.lost_track = not in_contact and sensor.last_seen_s is not None
+            self.time_since_contact_s = (
+                now - sensor.last_seen_s if sensor.last_seen_s is not None else 0.0
+            )
+            self.track_age_s = (
+                now - sensor.track_started_s if sensor.track_started_s is not None else 0.0
+            )
+            self._reacquired_at_time_s = sensor.reacquired_s
+            return
         if in_contact:
             own = self.base.own
             self.last_seen_bearing_rad = bearing_to_points(
@@ -248,10 +268,6 @@ class WvrTactics:
                 self.lost_track = True
             else:
                 self.time_since_contact_s = 0.0
-        self.contact = bool(in_contact)
-        self.engagement_active = bool(
-            concepts is not None and concepts.engagement_active
-        )
 
     def _perceived(
         self,
@@ -451,7 +467,11 @@ class WvrTactics:
 
     def _observation(self, previous_option: int | None = None) -> NDArray[np.float32]:
         concepts, target = self._perceived()
-        if concepts is None:
+        if self.observation_schema == "v4" and concepts is None:
+            base = self.base._sensor_observation()
+            # The referee's merge flag depends on an aircraft outside the field of view.
+            base[OBSERVATION_INDEX["engagement_active"]] = 0.0
+        elif concepts is None:
             base = np.zeros(len(OBSERVATION_NAMES), dtype=np.float32)
         else:
             base = np.asarray(
@@ -459,7 +479,7 @@ class WvrTactics:
                 dtype=np.float32,
             )
         own = self.base.own
-        if self.observation_schema == "v3":
+        if self.observation_schema != "v2":
             base = _heading_frame(base, own.yaw_rad)
         if concepts is None or target is None:
             range_norm = 1.0
@@ -512,7 +532,7 @@ class WvrTactics:
             relative_velocity = (
                 target.velocity_ned_mps - own.velocity_ned_mps
             )
-            if self.observation_schema == "v3":
+            if self.observation_schema != "v2":
                 yaw_rate, fpa_rate = sightline_rates(relative, relative_velocity)
             else:
                 # v2 used signed world components of the angular velocity.
@@ -581,7 +601,9 @@ class WvrTactics:
             ],
             dtype=np.float32,
         )
-        return np.concatenate([base, extra]).astype(np.float32)
+        if self.observation_schema == "v4":
+            return np.concatenate((base, extra, np.array([self.lost_track], dtype=np.float32)))
+        return np.concatenate((base, extra))
 
 
 class WvrTacticsEnv(WvrTactics, gym.Env):
