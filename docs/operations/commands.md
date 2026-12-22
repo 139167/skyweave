@@ -1,0 +1,77 @@
+# 模型训练、评估与回放命令
+
+从[项目根目录](../../README.md)运行，先按快速开始安装完整依赖。训练会写入指定目录。保留已有实验时，给新一轮选择独立目录，并同步修改后续命令中的路径。
+
+## 从训练结果生成回放
+
+两组命令可以分别运行。训练结束后，查看输出目录中的 `summary.json`，其中 `best_checkpoint` 指向评估和回放使用的权重。示例直接读取本次训练的 `checkpoints/best.pt`，不需要预先下载模型。生成 MP4 还需要支持 libx264 的 FFmpeg，详见[复盘系统](../replay.md)。
+
+```bash
+# 视距内对抗（WVR）
+.venv/bin/python -m skyweave.cli wvr-tactics-train \
+  --steps 98304 --bc-steps 20000 --output runs/wvr_tactics_expanded
+.venv/bin/python -m skyweave.cli wvr-tactics-eval \
+  --checkpoint runs/wvr_tactics_expanded/checkpoints/best.pt --episodes 100
+.venv/bin/python -m skyweave.cli wvr-tactics-replay \
+  --checkpoint runs/wvr_tactics_expanded/checkpoints/best.pt --seed 730000 \
+  --output runs/wvr_tactics_expanded/replay.mp4
+
+# BVR 选项训练、评估与回放
+.venv/bin/python -m skyweave.cli bvr-duel-train \
+  --steps 102400 --bc-steps 24000 --output runs/bvr_duel_expanded
+.venv/bin/python -m skyweave.cli bvr-duel-eval \
+  --checkpoint runs/bvr_duel_expanded/checkpoints/best.pt --episodes-per-profile 24
+.venv/bin/python -m skyweave.cli bvr-duel-replay \
+  --checkpoint runs/bvr_duel_expanded/checkpoints/best.pt --no-self-play \
+  --opponent-profile ace_crank --seed 30008 \
+  --output runs/bvr_duel_expanded/replay.mp4
+```
+
+## 使用本地归档权重
+
+以下示例需要[模型登记表](model-registry.md)中的指定文件。训练命令从 v2 启动联赛，匹配与回放命令分别读取已归档的 v2 和 v3。运行联赛不会自动替换 `artifacts/` 下的权重。
+
+默认匹配逐局更换种子并交替阵营。复现相同种子换边和整体旋转的结果，请使用 [0026 配对复测](../experiments/0026-validation.md)中的命令。单局回放只展示该次对局。
+
+```bash
+.venv/bin/python -m skyweave.cli wvr-league-train \
+  --initial-king-checkpoint artifacts/ppo_wvr_tactics_v2.pt \
+  --generations 2 --candidates 2 --steps 16384 \
+  --output runs/wvr_league_v3
+.venv/bin/python -m skyweave.cli wvr-tactics-match \
+  --checkpoint-a artifacts/ppo_wvr_league_v3_king.pt \
+  --checkpoint-b artifacts/ppo_wvr_tactics_v2.pt --episodes 64
+.venv/bin/python -m skyweave.cli bvr-duel-league-train \
+  --initial-king-checkpoint artifacts/ppo_bvr_duel_v2.pt \
+  --generations 2 --candidates 2 --iteration-steps 4096 \
+  --output runs/bvr_league_v3
+.venv/bin/python -m skyweave.cli bvr-duel-match \
+  --checkpoint-a artifacts/ppo_bvr_league_v3_king.pt \
+  --checkpoint-b artifacts/ppo_bvr_duel_v2.pt --episodes 64
+.venv/bin/python -m skyweave.cli wvr-tactics-replay \
+  --checkpoint artifacts/ppo_wvr_tactics_v2.pt \
+  --opponent-checkpoint artifacts/ppo_wvr_league_v3_king.pt \
+  --seed 700005 --output artifacts/videos/wvr_league_v3_vs_initial.mp4
+.venv/bin/python -m skyweave.cli bvr-duel-replay \
+  --checkpoint artifacts/ppo_bvr_league_v3_king.pt \
+  --opponent-checkpoint artifacts/ppo_bvr_duel_v2.pt --seed 800022 \
+  --output artifacts/videos/bvr_league_v3_vs_initial.mp4
+```
+
+## 4v4 共享战场
+
+需要本地的八机团队模型。单机训练不会生成这份权重。
+
+```bash
+.venv/bin/python -m skyweave.cli bvr-team-eval \
+  --checkpoint artifacts/ppo_bvr_team4v4.pt --episodes 48
+```
+
+## 旧版演示的本地路径
+
+这两段视频来自 [0025 联赛](../experiments/0025-model-vs-model-king-league.md)，不随仓库分发。0026 修正了 WVR 的回合初始化，同种子重跑可能得到不同结果。
+
+| 场景 | 本地文件 | 种子 | 当时记录的终局 |
+|---|---|---:|---|
+| BVR | `artifacts/videos/demo_bvr_latest.mp4` | 800022 | 131 秒，蓝方 v3 胜红方 v2 |
+| WVR | `artifacts/videos/demo_wvr_latest.mp4` | 700005 | 68.5 秒，红方 v3 胜蓝方 v2 |

@@ -6,14 +6,15 @@
 - [当前进度、下一步与研究交接](../../TODO.md)
 - [战斗机飞行员智能研究纲领](../research/roadmap.md)
 - [架构说明](../architecture.md)
+- [训练、评估与回放命令](commands.md)
 - [训练协议](../training.md)
 - [复盘系统](../replay.md)
 - [工程结构与维护](project-layout.md)
 - [模型与评测登记表](model-registry.md)
 
-## 当前有效结论
+## 实验记录与适用范围
 
-按时间从新到旧：
+按时间从新到旧排列。传感器或初始化规则变更后，早期结果只适用于当时的实验条件。当前权重兼容性见[模型登记表](model-registry.md)。
 
 1. [0038 独立复验与固定阈值](../experiments/0038-order-transfer.md) · [中文研究报告](../research/0038-transfer/report.pdf)
    新训练 20 个种子，复核末步读出和固定阈值在四个后续时点的表现。
