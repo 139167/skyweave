@@ -1,0 +1,175 @@
+% Compile with XeLaTeX from this directory.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+\renewcommand{\reportcode}{0041}
+\renewcommand{\reportpages}{3}
+\renewcommand{\reportsubtitle}{留出日程独立复核}
+\renewcommand{\reportfooter}{未参与调参的新目标、新投递时刻与 JSBSim v2}
+\begin{document}
+\color{ink}
+\titleband{0041 · HELD-OUT GENERALIZATION}{换一组指令，修复还成立吗？}{新机动、新组合、新时刻；保留通过项与失败项}
+
+\leadbox[warm]{独立复核未全部通过}{运动学 3DoF 七项新机动全部持续稳定。JSBSim \texttt{v2} 七项都达到首次稳定，但下降加加速的 \texttt{descent\_accel} 在稳定后又越出容差 23 个采样点，因此持续跟踪主判据为 \textbf{6/7}。两次取消保持 \textbf{2/2} 通过，清理与重置一致；延迟日程三条稳定，最后一条版本 7 到 120 秒仍未稳定。}
+
+\noindent
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{sea}{7 / 7}{3DoF 持续在容差内}{新目标全部通过}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{warm}{6 / 7}{JSBSim v2 持续稳定}{下降加加速失败}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{rose}{3 / 4}{JSBSim 延迟指令稳定}{版本 7 到末步未稳定}
+\end{minipage}
+
+\sectionhead{01}{没有用过的目标与投递时刻}
+
+初始状态、0.5 秒步长、120 秒试飞和 2° / 50 m / 5 m/s 容差与 0039 相同。只改变测试目标与时刻；\texttt{v2} 参数未因本组结果调整。判定仍按命令改变的维度，连续四个采样点在容差内为首次稳定，并继续检查之后是否离开。
+
+\begin{figurecard}
+\begin{center}
+\begin{tikzpicture}[x=1.06cm,y=1cm]
+  \draw[line width=4pt,linegray,line cap=round] (0,0) -- (12,0);
+  \foreach \x/\t in {0/0,2.85/28.5,5.45/54.5,6.45/64.5,8.45/84.5,9.45/94.5,12/120}{
+    \draw[slate!45,line width=.6pt] (\x,-.30) -- (\x,.30);
+    \node[below=2pt,font=\scriptsize,text=slate] at (\x,-.28) {\t};
+  }
+  \foreach \x/\lab/\c in {0/v1/sea,2.85/v3/sea,5.45/取消/warm,6.45/v5/sea,8.45/取消/warm,9.45/v7/rose}{
+    \fill[\c] (\x,0) circle (2.2pt);
+    \node[above=5pt,font=\scriptsize\bfseries,text=\c] at (\x,0) {\lab};
+  }
+  \draw[sea!45,line width=2pt] (5.45,-.72) -- (6.45,-.72);
+  \draw[sea!45,line width=2pt] (8.45,-.72) -- (9.45,-.72);
+  \node[font=\scriptsize,text=slate] at (5.95,-.98) {10 s};
+  \node[font=\scriptsize,text=slate] at (8.95,-.98) {10 s};
+  \node[above=12pt,font=\scriptsize,text=slate] at (10.4,0) {时钟 / s};
+\end{tikzpicture}
+\end{center}
+\figurecaption{图 1}{0041 延迟日程。版本 2 于 58 s 过期；版本 5 在 74.2 s 重发作为重复消息；版本 7 从 94.5 s 执行到 120 s。}
+\end{figurecard}
+
+\small
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}llll@{}}
+\toprule
+\textbf{新机动} & \textbf{判定维度} & \textbf{目标航向 / 高度 / 速度} & \textbf{与 0039 的区别}\\
+\midrule
+heading\_left & 航向 & 270° / 4000 m / 220 m/s & 左转 90°\\
+climb\_only & 高度 & 0° / 4600 m / 220 m/s & 未用过的爬升量\\
+decel\_only & 速度 & 0° / 4000 m / 205 m/s & 未用过的减速目标\\
+heading\_altitude\_climb & 航向、高度 & 90° / 4400 m / 220 m/s & 右转同时爬升\\
+heading\_speed\_left & 航向、速度 & 270° / 4000 m / 210 m/s & 左转同时减速\\
+descent\_accel & 高度、速度 & 0° / 3600 m / 235 m/s & 下降同时加速\\
+heading\_climb\_decel & 航向、高度、速度 & 90° / 4400 m / 205 m/s & 三项新方向组合\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 1}{新目标与 0039 调参组合无重合；自然语言说明是后加解释，判据只取左两列与表中数值。}
+
+\newpage
+\sectionhead{02}{新机动：首次稳定很快，但一项随后越界}
+\small
+\noindent
+\begin{minipage}[t]{0.492\linewidth}\vspace{0pt}
+\begin{figurecard}
+\begin{tikzpicture}
+\begin{axis}[
+  width=.93\linewidth,height=61mm,ybar,bar width=10pt,
+  symbolic x coords={heading_left,climb_only,decel_only,heading_altitude_climb,heading_speed_left,descent_accel,heading_climb_decel},
+  xtick=data,xticklabels={左转,爬升,减速,转向+爬升,转向+减速,下降+加速,三项组合},
+  x tick label style={rotate=26,anchor=east,font=\scriptsize},
+  ymin=0,ymax=22,ylabel={首次稳定 s},ylabel style={font=\small},
+  tick label style={font=\scriptsize},axis lines=left,axis line style={slate},
+  ymajorgrids,grid style={linegray!65},enlarge x limits=.09,
+  nodes near coords,nodes near coords style={font=\scriptsize,text=deepsea,/pgf/number format/.cd,fixed,precision=1}]
+\addplot[draw=none,fill=sea!80] table[x=maneuver,y=seconds,col sep=comma]{plot_first.csv};
+\end{axis}
+\end{tikzpicture}
+\figurecaption{图 2}{v2 首次稳定时间。七项都在 10.5 至 17.5 秒首次进入容差。}
+\end{figurecard}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.492\linewidth}\vspace{0pt}
+\begin{figurecard}
+\begin{tikzpicture}
+\begin{axis}[
+  width=.93\linewidth,height=61mm,ybar,bar width=10pt,
+  symbolic x coords={heading_left,climb_only,decel_only,heading_altitude_climb,heading_speed_left,descent_accel,heading_climb_decel},
+  xtick=data,xticklabels={左转,爬升,减速,转向+爬升,转向+减速,下降+加速,三项组合},
+  x tick label style={rotate=26,anchor=east,font=\scriptsize},
+  ymin=0,ymax=27,ylabel={稳定后离开容差点数},ylabel style={font=\small},
+  tick label style={font=\scriptsize},axis lines=left,axis line style={slate},
+  ymajorgrids,grid style={linegray!65},enlarge x limits=.09,
+  nodes near coords,nodes near coords style={font=\scriptsize,text=warm,/pgf/number format/.cd,fixed,precision=0}]
+\addplot[draw=none,fill=warm!80] table[x=maneuver,y=exits,col sep=comma]{plot_exits.csv};
+\end{axis}
+\end{tikzpicture}
+\figurecaption{图 3}{首次稳定后离开容差的采样点数。仅 \texttt{descent\_accel} 失败，共 23 点。}
+\end{figurecard}
+\end{minipage}
+
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}lrrrr@{}}
+\toprule
+\textbf{机动} & \textbf{v2 首次 s} & \textbf{稳定后离开点} & \textbf{v2 末误差 ° / m / m/s} & \textbf{结论}\\
+\midrule
+heading\_left & 15.0 & 0 & 0.00 / 1.5 / $-0.18$ & \badge{sea}{持续通过}\\
+climb\_only & 16.0 & 0 & 0.00 / 33.0 / $-1.45$ & \badge{sea}{持续通过}\\
+decel\_only & 11.0 & 0 & 0.00 / 8.5 / $-0.49$ & \badge{sea}{持续通过}\\
+heading\_altitude\_climb & 17.0 & 0 & 0.00 / 39.6 / $-2.14$ & \badge{sea}{持续通过}\\
+heading\_speed\_left & 14.5 & 0 & 0.00 / 5.9 / $-0.02$ & \badge{sea}{持续通过}\\
+\textbf{descent\_accel} & 10.5 & \textbf{23} & 0.01 / 3.7 / $-0.05$ & \badge{rose}{主判据失败}\\
+heading\_climb\_decel & 17.5 & 0 & 0.00 / 11.4 / $-0.51$ & \badge{sea}{持续通过}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 2}{JSBSim v2 在七项新机动上的结果。3DoF 七项稳定后离开点均为 0。}
+
+\leadbox[rose]{失败发生在哪里}{下降加加速目标为 3600 m / 235 m/s。v2 在 10.5 s 首次稳定；从 19.5 s 到 30.5 s 共 23 个采样点，高度误差在 50.19 至 54.15 m 之间，刚越过 50 m 上限。之后回到容差，末误差 3.71 m。失败幅度不大，但跨过的是事前固定阈值，不能改判通过。}
+
+\newpage
+\small
+\setlength{\parskip}{2.5pt}
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{1.08}
+\sectionhead{03}{连续改令：三条稳定，最后一条到末步仍未稳定}
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}lrrrrl@{}}
+\toprule
+\textbf{版本} & \textbf{发布 s} & \textbf{收到 s} & \textbf{生效 s} & \textbf{v2 首次稳定 s} & \textbf{结果}\\
+\midrule
+1 & 0 & 0 & 0.0 & 20.5 & \badge{sea}{稳定}\\
+3 & 28 & 28.20 & 28.5 & 54.0 & \badge{sea}{稳定}\\
+5 & 64 & 64.20 & 64.5 & 78.0 & \badge{sea}{稳定}\\
+7 & 94 & 94.20 & 94.5 & --- & \badge{rose}{未稳定}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 3}{延迟日程四条实际执行的指令。3DoF 为 16.5、41.0、78.0、110.0 s 全部稳定；JSBSim v2 为 3/4。}
+
+版本 7 到 120 秒末步的误差为航向 0.00°、高度 67.35 m、速度 0.26 m/s，只有高度仍在 50 m 容差外，因此从未出现四点同时通过。它在 25.5 秒内完成了 90° 转向、400 m 下降和 10 m/s 减速中的前两者与速度，高度仍有 67 m 偏差。两次取消保持均通过：版本 4 最大漂移 0.96° / 26.0 m / 3.88 m/s，版本 6 为 0.08° / 26.1 m / 1.09 m/s。
+
+\sectionhead{04}{两套后端与两种评分}
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}llllr@{}}
+\toprule
+\textbf{后端} & \textbf{机上全部步 MAE} & \textbf{同 200 步机上} & \textbf{同 200 步发布方} & \textbf{版本不同步}\\
+\midrule
+3DoF 延迟 & 12.29 / 71.14 / 2.41 & 14.75 / 85.29 / 2.89 & 45.35 / 225.13 / 4.59 & 37\\
+JSBSim 延迟 & 32.24 / 90.24 / 3.82 & 38.65 / 105.49 / 4.32 & 69.11 / 243.82 / 4.87 & 37\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 4}{三元组为航向 °、高度 m、速度 m/s。版本 2 在延迟组 58 s 过期，版本 5 重发在 74.2 s 为重复；清理组只保留六条有效消息。}
+
+\leadbox[sea]{独立复核的结论}{0041 的持续跟踪主判据为 6/7，失败来自下降加加速的 23 点越界；连续改令最后一条到 120 秒高度仍差 67.35 m，独立复核未全部通过。两次保持、清理与重置通过。3DoF 全部通过说明日程本身可执行；JSBSim \texttt{v2} 在快速下降叠加加速与低速末段保持上仍有耦合误差。}
+
+\begin{tcolorbox}[enhanced,colback=ink,colframe=ink,arc=2mm,left=4mm,right=4mm,top=2.8mm,bottom=2.8mm]
+{\sffamily\bfseries\large\color{white}下一步}\par\vspace{1mm}
+{\color{white!84}保留 0041 失败记录，不修改判据。下一轮先用下降加速度、低速高度保持和俯仰/油门耦合分析定位偏差，再发布新的控制器版本；必须使用另一组新目标独立复核后才接入连续架次。}\par\vspace{1mm}
+{\scriptsize\color{white!58}独立复算 4,800 条状态、58 条事件、40 次评估和 4 个保持窗口；双后端重放与留档逐项一致。}
+\end{tcolorbox}
+\end{document}

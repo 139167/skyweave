@@ -1,0 +1,8 @@
+maneuver,exits
+heading_left,0
+climb_only,0
+decel_only,0
+heading_altitude_climb,0
+heading_speed_left,0
+descent_accel,23
+heading_climb_decel,0

@@ -1,0 +1,8 @@
+maneuver,seconds
+heading_left,15.0
+climb_only,16.0
+decel_only,11.0
+heading_altitude_climb,17.0
+heading_speed_left,14.5
+descent_accel,10.5
+heading_climb_decel,17.5
