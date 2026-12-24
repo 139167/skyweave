@@ -69,10 +69,11 @@
 
 ## 连续改令闭环基线
 
-重跑七项机动、即时与延迟改令、取消保持和重置检查。只使用现有 FDM，不加载学习权重；结果分别列出 3DoF 与 JSBSim。省略控制器参数时 JSBSim 使用 `legacy`，与 0039 归档逐项一致；`v2` 是 0040 的持续跟踪修复并已设为 `JSBSimF16FDM` 默认。
+重跑七项机动、即时与延迟改令、取消保持和重置检查。只使用现有 FDM，不加载学习权重；结果分别列出 3DoF 与 JSBSim。控制器可选 `legacy`、`v2`、`v3`：`legacy` 重现 0039，`v2` 是 0040 修复，`v3` 修正有效垂直速度反馈并已成为 `JSBSimF16FDM` 默认。`validate-order-generalization` 运行 0041 留出日程。
 
 ```bash
-.venv/bin/python -m skyweave.cli validate-order-tracking --backend both --jsbsim-controller v2
+.venv/bin/python -m skyweave.cli validate-order-generalization --backend both --jsbsim-controller v3
+.venv/bin/python -m skyweave.cli validate-order-tracking --backend both --jsbsim-controller v3
 ```
 
 ## 旧版演示的本地路径

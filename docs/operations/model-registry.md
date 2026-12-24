@@ -6,9 +6,13 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 首次使用请参阅[训练、评估与回放命令](commands.md)。
 
+## 0042 JSBSim v3 内环
+
+[垂直速度反馈修复](../experiments/0042-altitude-feedback.md)把 `JSBSimF16FDM` 默认控制器改为 `v3`。`v3` 与 `v2` 使用相同增益和积分，但读取有效的 `velocities/h-dot-fps` 向上速度；旧 `legacy`、`v2` 保留用于归档复现。CLI 的 `--jsbsim-controller` 可选三者。两套 0042 档案位于 [heldout](../research/0042-feedback/heldout/manifest.json) 与 [regression](../research/0042-feedback/regression/manifest.json)，独立复算与重放一致。`v3` 尚未用新的独立日程确认，收敛速度仍偏慢。
+
 ## 0040 JSBSim 内环版本
 
-[持续跟踪修复](../experiments/0040-controller-repair.md)没有改变任何学习权重。`JSBSimF16FDM` 默认内环为 `v2`，新增 `controller="legacy"` 可重现 0039。用 `validate-order-tracking --backend both --jsbsim-controller v2` 生成 0040 报告；`validate-order-tracking` 默认仍选择 `legacy` 以保持旧归档复现。[精简清单](../research/0040-controller/manifest.json)和[逐步观测](../research/0040-controller/observations.csv.xz)随仓库保存。`v2` 参数在公开 0039 日程上调过，新日程独立验证仍是 0041。
+[持续跟踪修复](../experiments/0040-controller-repair.md)没有改变任何学习权重。`JSBSimF16FDM` 当时将 `v2` 设为默认，0042 已改为 `v3`；`controller="legacy"` 可重现 0039。用 `validate-order-tracking --backend both --jsbsim-controller v2` 生成 0040 报告；`validate-order-tracking` 默认仍选择 `legacy` 以保持旧归档复现。[精简清单](../research/0040-controller/manifest.json)和[逐步观测](../research/0040-controller/observations.csv.xz)随仓库保存。`v2` 参数在公开 0039 日程上调过，新日程独立验证见 0041 与 0042。
 
 ## 0039 闭环指令跟踪基线
 
