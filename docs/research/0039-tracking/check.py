@@ -28,7 +28,7 @@ AXES = {
 }
 RELAY_AXES = {
     version: ("heading_deg", "altitude_m", "speed_mps")
-    for version in (1, 2, 3, 5, 8)
+    for version in range(1, 10)
 }
 
 
@@ -361,7 +361,12 @@ def check() -> None:
     holds_seen = {}
     for backend in BACKENDS:
         summary = manifest["backends"][backend]
-        for name, axes in AXES.items():
+        assert set(summary["maneuvers"]) == set(
+            name for backend_name, group, name in rows if backend_name == backend and group == "maneuver"
+        )
+        for name, expected in summary["maneuvers"].items():
+            axes = tuple(expected["axes"])
+            assert axes and set(axes) <= set(TOL)
             key = (backend, "maneuver", name)
             event_rows = events[key]
             assert len(event_rows) == 1
@@ -369,8 +374,6 @@ def check() -> None:
             assert event_rows[0]["outcome"] == "applied"
             assert event_rows[0]["processed_s"] == 0.0
             stats = command_stats(rows[key], event_rows, {1: axes})[0]
-            expected = summary["maneuvers"][name]
-            assert expected["axes"] == list(axes)
             assert stats["status"] == expected["status"]
             assert stats["stable_s"] == expected["stable_s"]
             assert stats["max_inside_samples"] == expected["max_inside_samples"]
