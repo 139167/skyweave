@@ -66,6 +66,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "recall":
             validation.add_argument("--seed", type=int, default=103100)
 
+    tracking = subparsers.add_parser(
+        "validate-order-tracking",
+        help="Measure closed-loop settling after single and continuous order changes (0039).",
+    )
+    tracking.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
+    tracking.add_argument("--output", default="runs/validation/0039/tracking.json")
+
     probe = subparsers.add_parser(
         "probe-orders", help="Train and compare order-state memory classifiers (0032)."
     )
@@ -943,12 +950,16 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command in {"validate-orders", "validate-recall"}:
+    if args.command in {"validate-orders", "validate-order-tracking", "validate-recall"}:
         try:
             if args.command == "validate-recall":
                 from .evaluation.recall import validate_recall
 
                 report = validate_recall(args.backend, args.seed)
+            elif args.command == "validate-order-tracking":
+                from .evaluation.tracking import validate_tracking
+
+                report = validate_tracking(args.backend)
             else:
                 from .evaluation.orders import validate_orders
 
