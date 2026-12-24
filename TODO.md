@@ -42,6 +42,14 @@
 - 集成草稿：`skyweave/core/airman.py`、`skyweave/core/sortie.py`、`skyweave/replay/sortie.py` 与 `sortie.html` 已把 BVR/WVR 专家、指令和连续架次串起来；目前尚未提交，是下一阶段首先整理的主线代码。
 - 历史控制研究：0042 的 `v3` 已设为 `JSBSimF16FDM` 默认，`legacy/v2/v3` 均可复现；这些只作飞行执行层支持。
 
+## 主线里程碑：已落地
+
+- [x] `633646f` 把连续 Pilot、Sortie、`flight.json` 记录和自包含回放并入主线；`sortie.py` 默认动态飞行、WVR/BVR 可归档复现、BVR→WVR 保持飞机状态。回放包改为按需加载，轻量规则飞行员不再被 Torch 阻塞。
+- [x] `0cb0f9a` / `cad39d7` 增加 `pilot-lessons`：基本操纵课、WVR 狗斗、BVR 交战和 BVR→WVR 全架次。规则基线四项全部完成：控制课 22.5 s 稳定；WVR 52 s 互毁；BVR 166 s 蓝胜；交接在 170 s 发生、208 s 终局蓝胜。
+- [x] 真实 PPO 王者 `ppo_bvr_league_v3_king.pt` + `ppo_wvr_league_v3_king.pt` 已用同一 Python 实际加载并完成四项课程：控制课 22.5 s 稳定；对规则对手与 PPO 对 PPO 的 WVR/BVR/交接均能进入终局并记录，但当前基线分别为 WVR timeout、BVR blue_loss、交接后 timeout。这是待改进的真实模型表现。
+- [x] 真实 WVR PPO 训练闭环已验证并产出 `runs/pilot/wvr_ace_v4`（8192 步）；独立 64 种子对脚本对手与 v2 相同，不晋升。WVR 微型循环赛后候选 `runs/pilot/wvr_league_next/king.pt` 在 4 局循环赛 2:1 原王，但 64 局换边复测仅 10 胜 13 负、41 超时，判定不晋级。BVR 最小训练闭环 `runs/pilot/bvr_smoke` 也能保存权重，但样本不足会退化为 PRESS_DRY，仅证明管线可用。
+- [x] 临时恢复了可用 CPU Torch 2.7.1（放在 `/private/tmp/skyweave-torch271`，使用 `python -S` 隔离 `.venv` 云端占位文件）；本机无可用 MPS/CUDA。训练/评估脚本可真实读写权重，长期训练仍需恢复正式 GPU/完整环境。
+
 ## 每轮交接
 
 在仓库根目录先运行 `git status -sb`。工作区里已有未提交的 Pilot/Sortie 草稿，属于主线，不要清理；其他历史研究会继续保持小步提交和推送。

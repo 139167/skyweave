@@ -22,6 +22,16 @@ conda create -p ./.venv python=3.12 pip -y
 .venv/bin/python -m skyweave.cli demo --scenario wvr --steps 8
 ```
 
+### 跑飞行课、WVR/BVR 与连续架次
+
+规则飞行员不依赖学习权重，会依次完成基本飞行控制、WVR 狗斗、BVR 交战和 BVR→WVR 连续架次，并为每一项写出 `flight.json` 与可离线打开的 `replay.html`。传入 `--policy ppo` 可让真实 WVR/BVR 权重进入相同课程；需要完整 PyTorch 环境。
+
+```bash
+.venv/bin/python -m skyweave.cli pilot-lessons --policy rules --opponent rules --output runs/pilot/lessons
+.venv/bin/python -m skyweave.cli pilot-lessons --policy ppo --opponent rules --output runs/pilot/ppo_vs_rules
+.venv/bin/python -m skyweave.cli pilot --policy ppo --opponent rules --seed 42 --start visual --output runs/pilot/live_demo
+```
+
 ### 检查连续改令
 
 在运动学和 JSBSim 两个后端执行留出日程的七项新机动、即时与延迟改令、取消保持、迟到旧令和重置检查。`JSBSimF16FDM` 默认使用 `v3`，修正了 `v2` 读错垂直速度属性造成的持续越界；代价是收敛较慢。[0042 实验记录](docs/experiments/0042-altitude-feedback.md)列出根因、持续稳定与连续改令权衡。

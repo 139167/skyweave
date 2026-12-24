@@ -76,6 +76,25 @@
 .venv/bin/python -m skyweave.cli validate-order-tracking --backend both --jsbsim-controller v3
 ```
 
+## 空战 AI Pilot、飞行课与记录
+
+`pilot` 在同一架次中连续运行 BVR 与 WVR，`--orders` 可接入定时向量/保持/恢复命令，`--live` 提供本地回路实时控制台。`pilot-lessons` 依次执行基本飞行控制、WVR 狗斗、BVR 交战和 BVR→WVR 交接，每一项都写出 `flight.json` 与自包含的 `replay.html`。
+
+```bash
+# 无需权重的规则基线
+.venv/bin/python -m skyweave.cli pilot-lessons --policy rules --opponent rules --output runs/pilot/lessons
+
+# 用当前配对的 PPO 模型对规则对手或模型对模型
+.venv/bin/python -m skyweave.cli pilot-lessons --policy ppo --opponent rules --output runs/pilot/ppo_vs_rules
+.venv/bin/python -m skyweave.cli pilot-lessons --policy ppo --opponent ppo --output runs/pilot/ppo_vs_ppo
+
+# 单架次与实时命令
+.venv/bin/python -m skyweave.cli pilot --policy ppo --opponent rules --seed 42 --start visual --output runs/pilot/live_demo
+.venv/bin/python -m skyweave.cli pilot --policy rules --opponent rules --orders configs/pilot_orders.json --output runs/pilot/orders_demo
+```
+
+模型训练、评估和 WVR/BVR 联赛仍使用上文的 `wvr-tactics-train/eval`、`bvr-duel-train/eval` 与 `*-league-train`。新训练权重先放 `runs/`，必须经过独立种子与换边评测才进入 `artifacts/`。
+
 ## 旧版演示的本地路径
 
 这两段视频来自 [0025 联赛](../experiments/0025-model-vs-model-king-league.md)，不随仓库分发。0026 修正了 WVR 的回合初始化，同种子重跑可能得到不同结果。
