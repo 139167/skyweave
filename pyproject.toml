@@ -51,3 +51,6 @@ include = ["skyweave*"]
 testpaths = ["tests"]
 addopts = "-q"
 
+
+[tool.setuptools.package-data]
+"skyweave.replay" = ["sortie.html"]

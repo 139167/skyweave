@@ -1,0 +1,5 @@
+[
+  {"version": 1, "issued_s": 0, "received_s": 0, "mode": "vector", "heading_deg": 3, "altitude_m": 7900, "speed_mps": 270},
+  {"version": 2, "issued_s": 5, "received_s": 6, "mode": "hold"},
+  {"version": 3, "issued_s": 11, "received_s": 12, "mode": "auto"}
+]

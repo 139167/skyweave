@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyweave · 飞行员控制台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080f17;color:#e7f1f9;font:14px system-ui,sans-serif}
+main{max-width:1450px;margin:auto;padding:24px 3vw}
+header,nav,.line,.controls,.stats,.status{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;margin-bottom:22px}h1{font-size:20px;letter-spacing:1px;margin:0}
+h1 b{color:#6de1da;font-size:14px;letter-spacing:3px;margin-right:18px}
+small,label,.hint{font-size:12px;color:#99afc2}section,aside,nav{background:#0f1c2a;border:1px solid #223448;border-radius:15px;overflow:hidden}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 328px;gap:16px}
+section{display:flex;flex-direction:column}.line{justify-content:space-between;padding:16px 20px}
+.status{color:#7becd6;background:#123130;padding:7px 12px;border-radius:9px;font-size:12px;font-weight:600}
+#map{width:100%;height:100%;position:absolute;inset:0}.viewport{position:relative;flex:1;min-height:400px;background:#0a1622}
+.legend{display:flex;justify-content:space-between;padding:13px 20px;font-size:12px;color:#96b0c4}
+.blue{color:#61d8ff}.red{color:#ff927f}aside{padding:20px}h2{font-size:15px;margin:0 0 15px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+strong{display:block;font:600 21px ui-monospace,monospace;margin-top:5px}
+hr{border:0;border-top:1px solid #243648;margin:20px 0}
+.row{display:flex;justify-content:space-between;margin:11px 0;gap:8px;font-size:13px}
+.row span{color:#98afc3}.row b{text-align:right;font-weight:500}
+button,select,input{font:inherit;border:1px solid #334b61;background:#16293b;color:#e6f2fa;border-radius:8px;padding:9px 13px}
+button,select{cursor:pointer}button:hover{border-color:#63dad0}button:disabled{opacity:.42;cursor:default}
+.primary{background:#62dbcb;color:#062327;border-color:transparent;font-weight:650}
+label input{display:block;width:100%;padding:9px 5px;margin-top:6px;text-align:center;background:#0b1621}
+.controls{gap:8px;margin:14px 0 10px}.controls button{flex:1;padding:10px 3px;font-size:13px}
+nav{margin-top:16px;padding:15px 20px}nav input{min-width:40px;flex:1;accent-color:#6eddd3;padding:0}
+#clock{font:600 18px ui-monospace,monospace;min-width:72px}#events{line-height:1.95;font-size:13px;margin-top:10px}
+#events div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+time{font:12px ui-monospace,monospace;margin-right:12px;color:#74b9d0}
+.hint{line-height:1.6}#error{color:#ff927f}#action{color:#71dfd4}#toggle{min-width:78px}
+[hidden]{display:none!important}
+@media(max-width:860px){.layout{grid-template-columns:1fr}nav{flex-wrap:wrap}nav input{order:5;flex-basis:100%}.viewport{min-height:340px}h1 b{display:block}main{padding:14px}}
+</style>
+<main>
+<header><h1><b>◢ SKYWEAVE</b>飞行员控制台</h1><div class="status" id="status"></div></header>
+<div class="layout">
+<section>
+<div class="line"><b id="phase"></b><small id="scenario"></small></div>
+<div class="viewport"><canvas id="map"></canvas></div>
+<div class="legend"><span class="blue" id="blue"></span><span id="distance"></span><span class="red" id="red"></span></div>
+</section>
+<aside>
+<h2>蓝方飞行员</h2>
+<div class="stats"><div><small>航向 °</small><strong id="hdg"></strong></div><div><small>高度 m</small><strong id="alt"></strong></div><div><small>速度 m/s</small><strong id="spd"></strong></div></div>
+<hr>
+<div class="row"><span>任务</span><b id="mode"></b></div>
+<div class="row"><span>本机观测</span><b id="sensor"></b></div>
+<div class="row"><span>请求动作</span><b id="request"></b></div>
+<div class="row"><span>执行动作</span><b id="action"></b></div>
+<div id="orders">
+<hr><h2>下达飞行指令</h2>
+<form id="vector">
+<div class="stats">
+<label>航向 °<input required id="heading" type="number" min="0" max="360"></label>
+<label>高度 m<input required id="altitude" type="number" min="800" max="15000"></label>
+<label>速度 m/s<input required id="speed" type="number" min="100" max="380"></label>
+</div>
+<div class="controls"><button class="primary">按指令飞行</button><button type="button" id="hold">取消并保持</button><button type="button" id="auto">恢复自主</button></div>
+</form>
+<div class="hint">暂停时下令会推进一步。按指令飞行及保持期间，蓝方停止自动开火。</div>
+</div>
+<hr><h2>架次记录</h2><div id="events"></div>
+<div class="hint" id="error" role="alert"></div>
+</aside>
+</div>
+<nav><button id="toggle" class="primary">开始</button><button id="step">单步</button>
+<span id="clock"></span><input id="seek" type="range" min="0" value="0" aria-label="回放进度">
+<select id="rate" aria-label="播放速度"><option>1×</option><option selected>4×</option><option>8×</option><option>16×</option></select>
+<button id="reset">重新开始</button></nav>
+<p class="hint">仿真演练 · 上北下南 · 地图采用裁判视角。红方位置仅供观察，模型按各自机载观测决策。空格暂停或继续。</p>
+</main>
+<script>
+const data=/*REPORT*/;
+const $=id=>document.getElementById(id), set=(id,v)=>$(id).textContent=v;
+const modes={auto:'自主飞行',hold:'保持当前状态',vector:'按指令飞行'};
+const titles={PRESS_DRY:'接近',LAUNCH_INTERCEPT:'拦截',CRANK_SUPPORT_L:'左转支援',CRANK_SUPPORT_R:'右转支援',BEAM_L:'左转',BEAM_R:'右转',NOTCH_L:'左侧规避',NOTCH_R:'右侧规避',DRAG_EXTEND:'脱离',LEAD_PURSUIT:'提前追踪',PURE_PURSUIT:'直接追踪',LAG_PURSUIT:'滞后追踪',HIGH_YOYO:'上升转弯',EXTEND_ACCELERATE:'加速拉开',BREAK_LEFT:'左急转',BREAK_RIGHT:'右急转',ENERGY_CLIMB:'爬升',SEARCH:'搜索',...modes};
+const outcomes={blue_win:'蓝方胜',blue_loss:'红方胜',mutual:'双方损失',timeout:'超时'};
+const names={ppo_v3:'PPO v3',rules:'规则飞行员'};
+const receipts={applied:'已执行',cancelled:'已取消',resumed:'已恢复',stale:'过期',duplicate:'重复',superseded:'已替代'};
+let {frames,summary,live}=data, i=live?frames.length-1:0, busy=false, playing=false, timer;
+$('orders').hidden=!live;
+const canvas=$('map'), ctx=canvas.getContext('2d');
+function draw(){
+ const f=frames[i],w=canvas.clientWidth,h=canvas.clientHeight,r=window.devicePixelRatio||1;
+ canvas.width=w*r;canvas.height=h*r;ctx.scale(r,r);
+ const a=f.blue.ned_m,b=f.red.ned_m, span=Math.max(3500,Math.hypot(a[0]-b[0],a[1]-b[1])*1.4);
+ const scale=Math.min(w,h)/span, x=p=>w/2+(p[1]-(a[1]+b[1])/2)*scale, y=p=>h/2-(p[0]-(a[0]+b[0])/2)*scale;
+ const grid=[100,250,500,1000,2000,5000,10000,20000,50000,100000].find(g=>g*scale>44)||100000;
+ const dx=grid*scale;ctx.strokeStyle='#1b3041';ctx.beginPath();
+ for(let j=x([0,0])%dx;j<w;j+=dx){ctx.moveTo(j,0);ctx.lineTo(j,h)}
+ for(let j=y([0,0])%dx;j<h;j+=dx){ctx.moveTo(0,j);ctx.lineTo(w,j)}
+ ctx.stroke();ctx.fillStyle='#8baabe';ctx.font='12px monospace';ctx.fillText('↑ N',16,25);ctx.fillText(grid/1000+' km / 格',16,h-16);
+ ctx.strokeStyle='#365165';ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(x(a),y(a));ctx.lineTo(x(b),y(b));ctx.stroke();ctx.setLineDash([]);
+ for(const [team,color,id] of [['blue','#61d8ff','01'],['red','#ff927f','02']]){
+  ctx.save();ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=2;ctx.beginPath();
+  for(let j=Math.max(0,i-120);j<=i;j++){let p=frames[j][team].ned_m;ctx.lineTo(x(p),y(p))}
+  ctx.globalAlpha=.65;ctx.stroke();ctx.globalAlpha=1;
+  const obj=f[team],p=obj.ned_m;ctx.translate(x(p),y(p));ctx.fillText(id,17,team==='blue'?-13:21);
+  ctx.rotate(obj.heading_deg*Math.PI/180);
+  ctx.beginPath();for(let [u,v] of [[0,-17],[3,-3],[13,6],[3,4],[4,11],[7,14],[0,12],[-7,14],[-4,11],[-3,4],[-13,6],[-3,-3]])ctx.lineTo(u,v);
+  ctx.closePath();ctx.fill();ctx.restore();
+ }
+}
+function log(){
+ let lines=[];
+ const add=(t,s)=>lines.push([t.toFixed(1)+'s',s]);
+ add(0,'模拟架次开始');
+ for(let j=1;j<=i;j++){
+  let f=frames[j],d=f.decision;
+  for(let r of d.receipts)add(d.time_s,'V'+r.version+' · '+modes[r.mode]+' / '+receipts[r.outcome]);
+  if(d.phase!==f.phase)add(f.time_s,'转入近距对抗');
+  for(let event of d.events)add(f.time_s,event);
+ }
+ if(i===frames.length-1&&summary.result)add(summary.time_s,outcomes[summary.result]);
+ $('events').replaceChildren(...lines.slice(-5).reverse().map(([t,s])=>{
+   let row=document.createElement('div'),stamp=document.createElement('time');stamp.textContent=t;row.append(stamp,s);return row
+ }));
+}
+function render(){
+ const f=frames[i], d=f.decision, done=summary.result&&i===frames.length-1;
+ set('clock',f.time_s.toFixed(1)+' s');
+ set('status',(live?'实时模拟':'离线回放')+'  /  '+(done?outcomes[summary.result]:playing?'飞行中':'已暂停'));
+ set('scenario',summary.start+'  ·  SEED '+summary.seed);
+ set('phase',f.phase==='bvr'?'超视距对抗  /  BVR':'近距对抗  /  WVR');
+ set('blue','01 蓝方 · '+names[summary.blue]);set('red','02 红方 · '+names[summary.red]);
+ set('distance','间距 '+f.range_km.toFixed(2)+' km');
+ set('hdg',Math.round(f.blue.heading_deg)%360);set('alt',Math.round(f.blue.altitude_m));set('spd',Math.round(f.blue.speed_mps));
+ set('mode',modes[d?.mode||'auto']+' · V'+(d?.version||0));
+ set('sensor',!d?'等待采样':(d.contact?'已接触':'无接触')+(d.warning?' · 告警':''));
+ set('request',titles[d?.requested]||'—');set('action',titles[d?.executed]||'—');
+ set('toggle',playing?'暂停':i?'继续':'开始');$('seek').max=frames.length-1;$('seek').value=i;
+ $('toggle').disabled=$('step').disabled=!!done;
+ document.querySelectorAll('#orders button').forEach(b=>b.disabled=!!done);
+ log();draw();
+}
+function pause(){playing=false;clearTimeout(timer)}
+async function tick(action={}){
+ if(busy)return;
+ busy=true;set('error','');
+ try{
+  if(live&&(action.reset||action.command||i===frames.length-1)){
+   const response=await fetch('/tick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({step:frames.length-1,...action})});
+   if(!response.ok)throw Error(await response.text());
+   const result=await response.json();summary=result.summary;
+   if(action.reset)frames=[];frames.push(result.frame);i=frames.length-1;
+  }else i=action.reset?0:Math.min(i+1,frames.length-1);
+  if(i===frames.length-1&&summary.result)pause();
+ }catch(e){pause();set('error',e.message)}
+ finally{busy=false;render();if(playing)timer=setTimeout(()=>tick(),500/parseInt($('rate').value))}
+}
+$('toggle').onclick=()=>{if(playing){pause();render()}else{playing=true;tick()}};
+$('seek').oninput=()=>{pause();i=Number($('seek').value);render()};
+$('step').onclick=()=>{pause();tick()};
+$('reset').onclick=()=>{pause();tick({reset:true})};
+function command(order){
+ if(busy){set('error','正在更新，请稍后重试');return}
+ if(i!==frames.length-1){set('error','请拖到最新时刻后再下令');return}
+ clearTimeout(timer);tick({command:order})
+}
+$('hold').onclick=()=>command({mode:'hold'});
+$('auto').onclick=()=>command({mode:'auto'});
+$('vector').onsubmit=e=>{e.preventDefault();command({mode:'vector',heading_deg:+$('heading').value,altitude_m:+$('altitude').value,speed_mps:+$('speed').value})};
+$('heading').value=Math.round(frames[i].blue.heading_deg)%360;
+$('altitude').value=Math.round(frames[i].blue.altitude_m);
+$('speed').value=Math.round(frames[i].blue.speed_mps);
+window.onkeydown=e=>{if(e.code==='Space'&&e.target===document.body){e.preventDefault();$('toggle').click()}};
+window.onresize=draw;render();
+</script>
+</html>

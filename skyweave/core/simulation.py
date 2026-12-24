@@ -128,6 +128,7 @@ class AirCombatWorld:
         target_target: FlightTarget | None = None,
         *,
         dt: float | None = None,
+        blue_gun_enabled: bool = True,
     ) -> WorldStep:
         if not self._reset_called:
             self.reset()
@@ -157,7 +158,7 @@ class AirCombatWorld:
 
         # Gun bursts are resolved at the start of the decision interval so
         # bullet lead geometry matches the aircraft's current aim and position.
-        gun_event = self._resolve_gunfire(self.concepts())
+        gun_event = self._resolve_gunfire(self.concepts(), blue_gun_enabled=blue_gun_enabled)
 
         self.own = self.own_fdm.step(self.own, own_target.normalized(), step_dt)
         self.target = self.target_fdm.step(self.target, target_target.normalized(), step_dt)
@@ -183,6 +184,7 @@ class AirCombatWorld:
     def _resolve_gunfire(
         self,
         concepts: TacticalConcepts,
+        *, blue_gun_enabled: bool = True,
     ) -> dict[str, Any] | None:
         if (
             self.scenario.objective != "wvr_guns"
@@ -192,7 +194,7 @@ class AirCombatWorld:
             return None
         blue_outcome = None
         red_outcome = None
-        if concepts.gun_solution_ready and self.own.ammo_fraction > 0.0:
+        if blue_gun_enabled and concepts.gun_solution_ready and self.own.ammo_fraction > 0.0:
             blue_outcome = fire_burst(
                 self.own,
                 self.target,

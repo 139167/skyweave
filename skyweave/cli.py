@@ -29,6 +29,17 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--steps", type=int, default=8, help="Maximum decision steps.")
     demo.add_argument("--trace", type=str, default=None, help="Optional JSONL trace path.")
 
+    pilot = subparsers.add_parser("pilot", help="Fly a continuous simulated 1v1 sortie.")
+    pilot.add_argument("--seed", type=int, default=42)
+    pilot.add_argument("--start", default="standard", help="BVR start kind or visual for WVR.")
+    pilot.add_argument("--policy", choices=("auto", "ppo", "rules"), default="auto")
+    pilot.add_argument("--opponent", choices=("auto", "ppo", "rules"), default="auto")
+    pilot.add_argument("--weights", default="artifacts")
+    pilot.add_argument("--orders", help="JSON array of timed blue commands")
+    pilot.add_argument("--output", default="runs/pilot", help="Folder for flight.json and replay.html")
+    pilot.add_argument("--live", action="store_true", help="Open a loopback-only command console")
+    pilot.add_argument("--port", type=int, default=8765)
+
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
     rotation = subparsers.add_parser(
@@ -942,6 +953,32 @@ def _write_validation_report(report: dict, path: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "pilot":
+        from pathlib import Path
+
+        from .core.airman import Command, make_airman
+        from .core.sortie import Sortie
+        from .replay.sortie import Console, export, serve
+
+        try:
+            data = json.loads(Path(args.orders).read_text()) if args.orders else []
+            if not isinstance(data, list):
+                parser.error("Expected a JSON array of orders")
+            orders = [Command(**row) for row in data]
+            pilots = [make_airman(kind, Path(args.weights)) for kind in (args.policy, args.opponent)]
+            flight = Sortie(*pilots, seed=args.seed, start=args.start)
+            output = Path(args.output)
+            console = Console(flight, orders, output)
+            if args.live:
+                serve(console, args.port)
+            else:
+                flight.run()
+                export(flight, output)
+                print(json.dumps({**flight.summary(), "replay": str(output / "replay.html")}, indent=2))
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            parser.error(str(error))
+        return 0
 
     if args.command in {"audit-wvr-rotation", "audit-wvr-observations", "audit-wvr-visual"}:
         from .evaluation.rotation import audit_observations, audit_rotation

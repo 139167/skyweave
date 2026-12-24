@@ -8,7 +8,10 @@ from typing import Any
 
 import numpy as np
 
+from .decision import FlightTarget
+from .geometry import unit_vector, wrap_angle
 from .gym_env import AircraftStation
+from .state import AircraftState
 from .sensors import SensorConfig
 from .simulation import SCENARIOS, AirCombatWorld, sample_wvr_scenario
 from .wvr_tactics import WVR_N_OPTIONS, WVR_OPTION_NAMES, WvrTactics
@@ -89,6 +92,22 @@ class WvrVersusEnv:
             )
         if selected_kind not in {None, "standard"}:
             self._apply_start_kind(selected_kind)
+        return self._start_stations()
+
+    def reset_from_state(self, own: AircraftState, target: AircraftState, *, seed: int) -> dict:
+        """Carry both aircraft across the simulator boundary without sampling a new start."""
+        self.seed = seed
+        direction = unit_vector(target.position_ned_m - own.position_ned_m)
+        closure = -float(np.dot(target.velocity_ned_mps - own.velocity_ned_mps, direction))
+        scenario = replace(
+            SCENARIOS["wvr"], name="wvr_handoff", own=own.copy(), target=target.copy(),
+            max_time_s=self.max_time_s, require_merge=closure > 150.0,
+        )
+        self.world = AirCombatWorld(scenario)
+        self.world.reset(seed=seed)
+        return self._start_stations()
+
+    def _start_stations(self) -> dict:
         # Both stations see the final geometry before their first sensor sample.
         for station, tactics, sensor_seed in (
             (self.blue, self.wt_blue, self.seed),
@@ -188,7 +207,8 @@ class WvrVersusEnv:
         return float(self._tactics(side)._potential())
 
     def _advance(
-        self, blue_action: np.ndarray, red_action: np.ndarray, *, include_targets: bool = False
+        self, blue_action: np.ndarray, red_action: np.ndarray, *, include_targets: bool = False,
+        blue_gun_enabled: bool = True,
     ) -> dict[str, Any]:
         """Commit simultaneous controls and sample each station exactly once."""
         if self.done:
@@ -203,7 +223,8 @@ class WvrVersusEnv:
             for station, action in zip(stations, actions, strict=True)
         ]
         result = self.world.step(
-            targets[0], target_target=targets[1], dt=self.world.scenario.decision_interval_s
+            targets[0], target_target=targets[1], dt=self.world.scenario.decision_interval_s,
+            blue_gun_enabled=blue_gun_enabled,
         )
         self.done = result.terminal
         self.termination_reason = result.termination_reason
@@ -232,6 +253,30 @@ class WvrVersusEnv:
     ) -> tuple[np.ndarray, np.ndarray, bool, dict[str, Any]]:
         info = self._advance(blue_action, red_action)
         return self.base_observation(0), self.base_observation(1), self.done, info
+
+    def navigation_step(self, target: FlightTarget, red_option: int) -> dict:
+        """Fly a blue setpoint without automatic fire. Keep both sensor histories live."""
+        if not 0 <= red_option < WVR_N_OPTIONS:
+            raise ValueError("Invalid red option")
+        own = self.blue.own
+        angle = target.flight_path_angle_rad
+        if angle is None:
+            angle = math.asin(np.clip((target.altitude_m - own.altitude_m)
+                                      / (15 * target.speed_mps), -0.45, 0.45))
+        action = np.array([
+            wrap_angle(target.heading_rad - own.yaw_rad) / self.blue.max_heading_delta_rad,
+            (angle - own.pitch_rad) / self.blue.max_flight_path_delta_rad,
+            (target.speed_mps - own.speed_mps) / self.blue.max_speed_delta_mps,
+        ])
+        red = self.wt_red._canonical_option(red_option)
+        info = self._advance(action, self.tactic_action(1, red), include_targets=True,
+                             blue_gun_enabled=False)
+        self.wt_red.finish_option(red, self.done, bool((info["gun_event"] or {}).get("red_fired")))
+        self.wt_blue._perceived()
+        # Navigation is outside the legacy option vocabulary. Release the hold on resume.
+        self.wt_blue.option_hold_steps = self.wt_blue.reward_config.min_option_hold_steps
+        info["red_option_name"] = WVR_OPTION_NAMES[red]
+        return info
 
     def _terminal_score(self, tactics: WvrTactics, side: int) -> float:
         if not self.done:
