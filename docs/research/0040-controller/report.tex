@@ -1,0 +1,125 @@
+% Compile twice with XeLaTeX in this directory.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,array,xcolor}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={把短暂收敛变成持续跟踪},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0040}
+\fancyhead[R]{\small\color{slate}JSBSim 内环修复\quad ·\quad 协议版本 1}
+\fancyfoot[L]{\footnotesize\color{slate}持续跟踪与取消保持\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 3}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{22}{30}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{把短暂收敛变成持续跟踪}
+\lead{\textbf{JSBSim 新内环通过主要验收。} 候选 \texttt{v2} 的七项单项和组合机动全部首次稳定，并且稳定后直到 120 秒不再离开容差；两次取消后的 10 秒保持全部通过；延迟与清理对照和重置复现一致。延迟日程四条生效指令中三条在下一改令前稳定，版本 3 的 120° 转向在固定取消时刻只差连续确认，仍按协议记为“被打断”。}
+
+\sub{01\quad 同一日程上的工程修复}
+沿用 0039 的初始状态、0.5 秒决策步、120 秒试飞、七项机动和连续日程。容差仍为航向 2°、高度 50 m、速度 5 m/s，四采样点首次稳定和 10 秒取消保持判据完全不变。只替换 $\mathrm{FlightTarget}$ 到 F-16 操纵面的内环计算，物理模型、飞机、目标和日程均未改变。
+
+旧内环保留为 \texttt{legacy}，0039 可逐项复现。候选 \texttt{v2} 用相邻物理子步估计航向率、速度和加速度，给滚转率、俯仰率加入阻尼；高度采用航迹角回授与坡度升力补偿；速度采用带限幅积分的油门控制。参数在已知 0039 日程的工程调试后固定，因此本轮证明的是缺陷修复，不能当作新日程上的独立泛化验证。
+
+\sub{02\quad 七项机动从瞬时收敛变为持续保持}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+机动 & legacy 结果 & v2 首次稳定 s & v2 稳定后离开点 & v2 末误差 ° / m / m/s\\
+\midrule
+航向 & 9.0 s，随后漂出 & 9.0 & 0 & $0.00$ / $1.2$ / $-0.04$\\
+高度 & 36.0 s，随后漂出 & 14.5 & 0 & $0.01$ / $38.5$ / $-2.00$\\
+速度 & 6.5 s，随后漂出 & 9.0 & 0 & $-0.01$ / $1.4$ / $-0.05$\\
+航向 + 高度 & 68.5 s，随后漂出 & 16.0 & 0 & $0.01$ / $39.4$ / $-2.06$\\
+航向 + 速度 & 28.0 s，随后漂出 & 11.5 & 0 & $0.01$ / $1.0$ / $-0.13$\\
+高度 + 速度 & 120 s 未稳定 & 17.0 & 0 & $0.01$ / $21.6$ / $-0.53$\\
+航向 + 高度 + 速度 & 120 s 未稳定 & 14.5 & 0 & $-0.00$ / $23.7$ / $-0.44$\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 1\quad 末误差依次为航向 °、高度 m、速度 m/s，均按改变维度判定。legacy 五项虽曾达到首次稳定，但都在 0.5 至 2 秒后重新越出容差；v2 七项在首次稳定后直到 120 秒均无一个采样点离开容差。}
+
+\textbf{修复改变了哪些失败。} \texttt{v2} 把高度单项首次稳定从 36 秒缩短到 14.5 秒，把航向加高度从 68.5 秒缩短到 16 秒；高度加速度与三维组合由从未稳定变为 17 和 14.5 秒。速度单项的首次稳定从 6.5 秒变为 9 秒，因为旧值是被随后越出容差推翻的假性稳定；新值之后一直保持到末步。三项机动末误差均在容差内，且稳定后离开点为零。
+
+\vfill
+\note{训练前协议 \texttt{1bc22eb}\quad 实现提交 \texttt{8c26467}\quad 留档提交 \texttt{e7a0c25}。\texttt{legacy} 回放仍与 0039 清单一致。}
+
+\newpage
+\titleline{保持、延迟与评分口径}
+\sub{03\quad 取消后的 10 秒保持}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lllrrr@{}}
+\toprule
+控制器 / 取消版本 & 全在容差内 & 窗口 s & 最大航向 ° & 最大高度 m & 最大速度 m/s\\
+\midrule
+legacy / 4 & 否 & 10 & 7.82 & 274.0 & 6.19\\
+legacy / 7 & 否 & 10 & 8.10 & 246.8 & 11.33\\
+v2 / 4 & 是 & 10 & 1.08 & 39.8 & 2.81\\
+v2 / 7 & 是 & 10 & 0.06 & 26.4 & 0.73\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 2\quad 每次取消冻结当时航向、高度和速度，连续检查 20 个状态。v2 两次均在整个 10 秒窗口内保持。}
+
+\sub{04\quad 连续改令：三条稳定，一条到固定取消时刻仍未完成确认}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrl@{}}
+\toprule
+版本 & 发布 s & 收到 s & 生效 s & v2 首次稳定 s & v2 状态\\
+\midrule
+1 & 0.00 & 0.00 & 0.0 & 18.5 & 稳定\\
+3 & 24.00 & 24.35 & 24.5 & --- & 被打断\\
+5 & 52.00 & 52.30 & 52.5 & 62.5 & 稳定\\
+8 & 78.00 & 78.45 & 78.5 & 87.5 & 稳定\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 3\quad 延迟组四条实际执行的指令。版本 5 与版本 8 从生效到稳定分别为 10 和 9 秒；版本 1 从生效到稳定 18.5 秒，都早于下一有效命令。}
+
+版本 3 从约 $60^\circ$ 转向 $-60^\circ$，同时改变高度和速度，在 42.5 秒收到取消。按 0039 固定日程，这个区间只有 18 秒。v2 在取消时误差已进入容差（航向约 $-1.2^\circ$、高度余量 36.3 m、速度余量 1.07 m/s），但只有 1 个连续采样点，没有达到预注册的 4 点，因此保留 \texttt{interrupted}。这既说明内环接近该回路的物理时间边界，也说明没有事后移动时点或放宽判据。
+
+\textbf{漂移从哪里消失。} 旧速度回路在首次穿过目标后缺少加速度阻尼，超调后靠低油门拉回，因而会多次越过容差；旧高度回路缺少俯仰与航迹角的阻尼配合，转向时也未补偿坡度造成的升力损失；旧航向回路只按误差给坡度，没有提前滚转回正。v2 分别用速度微分阻尼和限幅积分抑制超调，用航迹角回授、俯仰率阻尼和坡度补偿保持高度，用航向变化率阻尼提前减小坡度。这些改动不需要改变物理模型或目标，但它们是手调控制结构，仍有参数依赖和适用包线。
+
+\newpage
+\titleline{评分代价与下一步}
+\sub{05\quad 评分改善与代价}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+延迟组 MAE（° / m / m/s） & 控制器 & 航向 & 高度 & 速度\\
+\midrule
+机上全部 240 步 & legacy & 16.42 & 222.08 & 11.60\\
+ & v2 & 14.81 & 65.44 & 3.88\\
+相同 200 步机上目标 & legacy & 18.91 & 235.19 & 12.79\\
+ & v2 & 17.74 & 74.39 & 4.45\\
+相同 200 步发布方目标 & legacy & 31.73 & 251.21 & 12.25\\
+ & v2 & 31.37 & 93.31 & 4.52\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 4\quad 延迟组 33 步与零延迟发布方版本不同，与 0039 相同。v2 明显改善高度和速度误差，发布方航向误差仍有 $31.37^\circ$，主要来自固定的 120° 转向时段未完成。}
+
+\lead{\textbf{结论}\quad 0040 的主要验收已通过：七项机动持续在容差内，两个取消窗口通过，清理与重置一致。下一步先在未参与调参的新航向、高度、速度组合日程上复核 v2，再把 \texttt{JSBSimF16FDM} 默认 v2 接入连续架次与学习策略的已知指令基线。版本 3 的固定时限失稳和发布方航向误差继续保留为待解缺陷。}
+
+\textbf{适用范围。} 本结果只覆盖同一初始巡航状态、单个 F-16 模型、固定日程和已知结构化指令。候选参数使用公开的 0039 日程调过，不是留出测试；也没有加入风、湍流、故障或武器负载。\texttt{JSBSimF16FDM} 默认改用 v2，而 \texttt{validate-order-tracking} 默认仍为 \texttt{legacy} 以保留 0039 复现能力，传入 \texttt{--jsbsim-controller v2} 才运行本轮修复。
+
+\vfill
+\note{复查命令\quad \texttt{python3 docs/research/0040-controller/check.py}\\
+\phantom{复查命令\quad} \texttt{.venv/bin/python -m skyweave.cli validate-order-tracking}\\
+\phantom{复查命令\quad} \texttt{--backend both --jsbsim-controller v2}\\
+\texttt{replay.py} 重跑 20 段飞行，4,800 条状态与留档逐项一致。}
+\end{document}
