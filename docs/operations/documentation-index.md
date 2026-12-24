@@ -16,6 +16,8 @@
 
 按时间从新到旧排列。传感器或初始化规则变更后，早期结果只适用于当时的实验条件。当前权重兼容性见[模型登记表](model-registry.md)。
 
+> **当前首要目标是可实战空战 AI。** 以下编号实验是支撑性技术档案，优先级与下一步见 [TODO](../../TODO.md)，主线模型与连续 Pilot 的进展见 [README](../../README.md)。
+
 1. [0042 垂直速度反馈修复](../experiments/0042-altitude-feedback.md) · [中文研究报告](../research/0042-feedback/report.pdf)
    JSBSim v3 接通有效垂直速度；0041 开发复核与 0039 回归均持续稳定和保持通过，但收敛变慢。
 2. [0041 留出日程独立复核](../experiments/0041-generalization.md) · [中文研究报告](../research/0041-generalization/report.pdf)

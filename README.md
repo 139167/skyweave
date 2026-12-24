@@ -1,6 +1,6 @@
 # Skyweave
 
-Skyweave 是一个研究模拟飞行员的 Python 平台。它把飞行动力学、机上传感器、战术决策和回放记录放在同一套仿真中，用于研究飞行员如何执行连续指令、参与空中对抗和团队协作。
+Skyweave 的核心目标是训练并交付一个真正能打的空战 AI 飞行员：完成 WVR 近距狗斗、BVR 远距交战、从 BVR 连续进入 WVR，并在验证合法接口后接入《战争雷霆》与真人对抗。仿真、传感器、控制和实验报告都服务于这个目标。
 
 [当前进度与待办](TODO.md) · [研究纲领](docs/research/roadmap.md) · [实验索引](docs/operations/documentation-index.md) · [模型登记](docs/operations/model-registry.md)
 
@@ -45,14 +45,15 @@ python3 docs/research/0042-feedback/check.py
 .venv/bin/python -m pytest --tb=short --show-capture=no
 ```
 
-## 当前进展
+## 空战 AI 主线进展
 
 | 研究方向 | 已验证的结果 | 仍需验证 |
 |---|---|---|
-| 连续改令 | [0041](docs/experiments/0041-generalization.md) 发现 `v2` 留出失败；[0042](docs/experiments/0042-altitude-feedback.md) 根因修复 `v3` 在两套日程均持续稳定及保持通过，但收敛变慢。 | [0043 计划](TODO.md)用全新独立日程确认 `v3`，必要时另立参数版本恢复收敛速度；之后才接入完整架次。 |
-| 指令记忆 | [0038 独立复验](docs/research/0038-transfer/report.pdf)中，20 个新模型里有 2 个在末步只答“无任务”。这 2 个都未通过完整读出和跨时间检查。 | 离线分类无法证明闭环能力。确定的任务状态继续由显式规则维护。 |
-| 视距内对抗（WVR） | [换边与旋转复测](docs/experiments/0026-validation.md)发现获胜阵营受开局朝向影响。[双机 Pilot](docs/experiments/0027-wvr-pilot.md) 已用于冻结策略的评估和回放。 | [v4 目视记忆](docs/experiments/0029-visual-memory.md)的闭环表现待测。旧联赛成绩仅供历史参考。 |
-| 超视距对抗（BVR）与团队 | 已有双机对抗、[跨阶段交接原型](docs/experiments/0012-bvr-wvr-handoff.md)和 [4v4 共享战场](docs/experiments/0018-rwr-tiers-and-team-bvr.md)。 | 跨阶段连续性与团队局部观测仍需独立复测。 |
+| 视距内狗斗（WVR） | 已有 PPO 选项模型、前向 60° 视觉和模型对模型联赛；当前权重 `ppo_wvr_tactics_v2.pt` 采用 59 维/9 选项。 | 在最新契约下重跑闭环基线，并持续 self-play 提升直接击杀与交换比；旧 360° 成绩和部分旧联赛排名只作历史记录。 |
+| 超视距交战（BVR） | 已有 82 维/9 选项 `ppo_bvr_duel_v2.pt`、PD 雷达、RWR、SARH 与双机对抗。 | 用当前模型对模型对抗和跨阶段场景重评/重训，提升对抗真实对手的击杀率与存活率。 |
+| 统一飞行 Pilot | `airman.py`、`sortie.py` 与回放草稿已串起 BVR→WVR、连续状态和人工指令。 | 先审查并提交这份主线草稿，补测试，在同一架次跑通当前 WVR/BVR 权重并记录端到端胜率。 |
+| 战争雷霆部署 | 尚未接入；需要合法的外部接口、观测与控制适配、延迟和反作弊边界确认。 | 先做接口可行性验证，再离线对齐、联机测试和真人对抗；当前不宣称已部署。 |
+| 支撑研究：控制与指令 | 0039–0042 建立并修复连续改令闭环；0030–0038 研究了指令状态与记忆。 | 这些是支持层，0043 纯控制器研究与更多分类器暂停，只有阻塞 AI 训练/部署时再做。 |
 
 **视场限制**　默认视觉要求目标在可见距离内，且目标方向与机头的夹角不超过 60°。目标转出视场后停止更新视觉测量。早期 360° 视觉下的胜率不适用于当前规则。详见[前向视场修正](docs/experiments/0023-forward-cone-non-omniscience.md)。
 
