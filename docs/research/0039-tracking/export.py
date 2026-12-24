@@ -25,7 +25,7 @@ def _degrees(radians: float) -> float:
 def export(report_path: Path, out: Path) -> None:
     report = json.loads(report_path.read_bytes())
     if (
-        report["protocol"] != "order_tracking_v1"
+        report["protocol"] not in {"order_tracking_v1", "order_generalization_v1"}
         or report["dt_s"] != 0.5
         or report["steps_per_flight"] != 240
         or tuple(report["backends"]) != ("kinematic", "jsbsim")

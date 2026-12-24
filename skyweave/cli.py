@@ -74,6 +74,16 @@ def build_parser() -> argparse.ArgumentParser:
     tracking.add_argument("--jsbsim-controller", choices=("legacy", "v2"), default="legacy")
     tracking.add_argument("--output", default="runs/validation/0039/tracking.json")
 
+    generalization = subparsers.add_parser(
+        "validate-order-generalization",
+        help="Test sustained tracking on the held-out 0041 order schedule.",
+    )
+    generalization.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
+    generalization.add_argument("--jsbsim-controller", choices=("legacy", "v2"), default="v2")
+    generalization.add_argument(
+        "--output", default="runs/validation/0041/generalization.json"
+    )
+
     probe = subparsers.add_parser(
         "probe-orders", help="Train and compare order-state memory classifiers (0032)."
     )
@@ -951,7 +961,12 @@ def main(argv: list[str] | None = None) -> int:
         _write_validation_report(report, args.output)
         return 0
 
-    if args.command in {"validate-orders", "validate-order-tracking", "validate-recall"}:
+    if args.command in {
+        "validate-orders",
+        "validate-order-tracking",
+        "validate-order-generalization",
+        "validate-recall",
+    }:
         try:
             if args.command == "validate-recall":
                 from .evaluation.recall import validate_recall
@@ -961,6 +976,12 @@ def main(argv: list[str] | None = None) -> int:
                 from .evaluation.tracking import validate_tracking
 
                 report = validate_tracking(
+                    args.backend, jsbsim_controller=args.jsbsim_controller
+                )
+            elif args.command == "validate-order-generalization":
+                from .evaluation.generalization import validate_generalization
+
+                report = validate_generalization(
                     args.backend, jsbsim_controller=args.jsbsim_controller
                 )
             else:

@@ -137,6 +137,8 @@ def parse_events() -> dict[tuple[str, str, str], list[dict]]:
             assert close(delivery, received - issued)
             assert close(wait, processed - received)
             assert issued <= received <= processed
+            expected_processed = math.ceil((received - 1e-9) / DT) * DT
+            assert close(processed, expected_processed)
             target = None
             if raw["target_heading_deg"]:
                 target = tuple(
@@ -347,7 +349,7 @@ def check_csvs(manifest: dict) -> None:
 
 def check() -> None:
     manifest = json.loads((HERE / "manifest.json").read_text())
-    assert manifest["protocol"] == "order_tracking_v1"
+    assert manifest["protocol"] in {"order_tracking_v1", "order_generalization_v1"}
     assert manifest["dt_s"] == DT and manifest["steps_per_flight"] == 240
     assert manifest["tolerances"] == TOL and manifest["dwell_samples"] == DWELL
     assert tuple(manifest["backends"]) == BACKENDS
@@ -454,18 +456,16 @@ def check() -> None:
             if event["outcome"] == "stale"
         ]
         assert len(stale) == 1 and stale[0]["version"] == 2
-        assert stale[0]["processed_s"] == 58.0
         duplicate = [
             event
             for event in events[backend, "delayed", "relay"]
             if event["outcome"] == "duplicate"
         ]
         assert len(duplicate) == 1 and duplicate[0]["version"] == 5
-        assert duplicate[0]["processed_s"] == 60.5
     check_csvs(manifest)
     print(
         "Verified 4,800 step observations, 58 events, 40 command evaluations "
-        "and 8 hold windows."
+        "and 4 hold windows."
     )
     for backend in BACKENDS:
         print(
