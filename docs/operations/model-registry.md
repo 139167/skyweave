@@ -6,6 +6,15 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 首次使用请参阅[训练、评估与回放命令](commands.md)。
 
+## 连续 WVR BFM 候选（2026-12）
+
+| 产物 | 结构 | 独立验证 | 状态 |
+|---|---|---|---|
+| `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 31 维局部传感器观测 / 3 维连续动作 | 对混合 ACE/纯追踪/提前量/Yo-Yo：32 局 8 胜、0 负、4 互毁、20 超时；对 ACE：7 胜、1 负、4 互毁、20 超时 | 新连续 BFM 候选；尚未接入 Sortie 连续动作适配层 |
+| `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |
+
+两者由 `wvr-bfm-train` 训练，使用非镜像脚本对手、BC 预热和 PPO。验证种子 `1200000–1200031`，对手风格与种子固定；不是《战争雷霆》真人评测。
+
 ## 0042 JSBSim v3 内环
 
 [垂直速度反馈修复](../experiments/0042-altitude-feedback.md)把 `JSBSimF16FDM` 默认控制器改为 `v3`。`v3` 与 `v2` 使用相同增益和积分，但读取有效的 `velocities/h-dot-fps` 向上速度；旧 `legacy`、`v2` 保留用于归档复现。CLI 的 `--jsbsim-controller` 可选三者。两套 0042 档案位于 [heldout](../research/0042-feedback/heldout/manifest.json) 与 [regression](../research/0042-feedback/regression/manifest.json)，独立复算与重放一致。`v3` 尚未用新的独立日程确认，收敛速度仍偏慢。

@@ -99,6 +99,14 @@
 
 模型训练、评估和 WVR/BVR 联赛仍使用上文的 `wvr-tactics-train/eval`、`bvr-duel-train/eval` 与 `*-league-train`。新训练权重先放 `runs/`，必须经过独立种子与换边评测才进入 `artifacts/`。
 
+连续 BFM 可选局部观测、ACE/纯追踪/提前量/高 Yo-Yo/混合对手，并从已有连续检查点继续课程：
+
+```bash
+.venv/bin/python -m skyweave.cli wvr-bfm-train --opponent-style pure --bc-steps 8192 --bc-epochs 20 --steps 8192 --output runs/pilot/wvr_bfm_stage1
+.venv/bin/python -m skyweave.cli wvr-bfm-train --opponent-style mixed --init-checkpoint runs/pilot/wvr_bfm_stage1/checkpoints/best.pt --steps 8192 --output runs/pilot/wvr_bfm_stage2
+.venv/bin/python -m skyweave.cli wvr-bfm-eval --checkpoint artifacts/ppo_wvr_bfm_sensor_v1.pt --episodes 32
+```
+
 ## 旧版演示的本地路径
 
 这两段视频来自 [0025 联赛](../experiments/0025-model-vs-model-king-league.md)，不随仓库分发。0026 修正了 WVR 的回合初始化，同种子重跑可能得到不同结果。
