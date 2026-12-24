@@ -24,16 +24,24 @@ def test_pilot_lessons_record_control_dogfight_bvr_and_handoff(tmp_path):
     ) == 0
     report = json.loads((output / "lessons.json").read_text())
     assert report["protocol"] == "pilot_lessons_v1"
-    assert report["passed"] is True
+    assert report["all_completed"] is True
+    assert report["control_passed"] is True
+    assert report["handoff_observed"] is True
+    assert report["results"] == {
+        "wvr_dogfight": "mutual",
+        "bvr_engagement": "blue_win",
+        "bvr_to_wvr_sortie": "blue_win",
+    }
     assert [lesson["name"] for lesson in report["lessons"]] == [
         "flight_controls",
         "wvr_dogfight",
         "bvr_engagement",
         "bvr_to_wvr_sortie",
     ]
-    assert all(lesson["status"] == "passed" for lesson in report["lessons"])
+    assert all(lesson["completed"] for lesson in report["lessons"])
 
     control = report["lessons"][0]
+    assert control["status"] == "stable"
     assert control["stable_s"] is not None
     assert control["stable_s"] >= 2.0
     assert control["steps"] >= 4
@@ -46,6 +54,7 @@ def test_pilot_lessons_record_control_dogfight_bvr_and_handoff(tmp_path):
     assert bvr["phase"] == "bvr" and bvr["result"] == "blue_win"
     assert bvr["reason"] == "blue_win" and bvr["handoff_s"] is None
     assert handoff["handoff_s"] == 170.0 and handoff["phase"] == "wvr"
+    assert handoff["handoff_observed"] is True
     assert handoff["result"] == "blue_win" and handoff["reason"] == "gun_hit"
 
     for lesson in report["lessons"]:

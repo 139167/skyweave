@@ -81,7 +81,8 @@ def _control_lesson(output: Path, policy: str, weights: Path, seed: int) -> dict
     directory = output / "01_flight_controls"
     return {
         "name": "flight_controls",
-        "status": "passed" if stable_s is not None else "failed",
+        "status": "stable" if stable_s is not None else "unstable",
+        "completed": stable_s is not None,
         "stable_s": stable_s,
         "time_s": flight.time_s,
         "steps": len(flight.frames) - 1,
@@ -115,16 +116,12 @@ def _combat_lesson(
     )
     flight.run()
     summary = flight.summary()
-    if summary["result"] is None:
-        status = "incomplete"
-    elif require_handoff and summary["handoff_s"] is None:
-        status = "terminal_without_handoff"
-    else:
-        status = "passed"
     return {
         "name": name,
         **summary,
-        "status": status,
+        "completed": summary["result"] is not None,
+        "handoff_observed": summary["handoff_s"] is not None,
+        "handoff_required": require_handoff,
         "record": _record(flight, directory),
     }
 
@@ -181,7 +178,13 @@ def run_pilot_lessons(
         "opponent": opponent,
         "weights": str(weights),
         "seed": seed,
-        "passed": all(lesson["status"] == "passed" for lesson in lessons),
+        "all_completed": all(lesson["completed"] for lesson in lessons),
+        "control_passed": control["completed"],
+        "handoff_observed": handoff["handoff_observed"],
+        "results": {
+            lesson["name"]: lesson.get("result")
+            for lesson in lessons[1:]
+        },
         "lessons": lessons,
     }
     (output / "lessons.json").write_text(
