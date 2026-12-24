@@ -152,9 +152,19 @@ class Sortie:
             observations = []
             for side, pilot in ((0, self.blue), (1, self.red)):
                 if getattr(pilot.experts["wvr"], "continuous", False):
-                    from .wvr_bfm import local_observation
+                    from .wvr_bfm import continuous_observation
 
-                    observations.append(local_observation(self.wvr, side))
+                    observations.append(
+                        continuous_observation(
+                            self.wvr,
+                            side,
+                            schema=getattr(
+                                pilot.experts["wvr"],
+                                "observation_schema",
+                                "continuous_local_v1",
+                            ),
+                        )
+                    )
                 else:
                     observations.append(self.wvr.tactic_observation(side))
             obs = tuple(observations)

@@ -449,11 +449,16 @@ def _behavior_clone_actor(
     device: torch.device,
     *,
     epochs: int | None = None,
+    target_clip: float = 0.98,
 ) -> float:
     observation_tensor = torch.as_tensor(observations, dtype=torch.float32, device=device)
     # Invert tanh first so saturated expert actions still provide a useful gradient.
+    if not 0.0 < target_clip < 1.0:
+        raise ValueError("target_clip must lie strictly between zero and one")
     target_raw = torch.atanh(
-        torch.as_tensor(actions, dtype=torch.float32, device=device).clamp(-0.98, 0.98)
+        torch.as_tensor(actions, dtype=torch.float32, device=device).clamp(
+            -target_clip, target_clip
+        )
     )
     optimizer = torch.optim.Adam(
         policy.actor.parameters(),

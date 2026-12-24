@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,7 +13,13 @@ import numpy as np
 import torch
 from gymnasium import spaces
 
-from ..core.wvr_bfm import LOCAL_OBSERVATION_NAMES, local_observation
+from ..core.wvr_bfm import (
+    CONTINUOUS_OBSERVATION_SCHEMAS,
+    LOCAL_OBSERVATION_NAMES,
+    LOCAL_OBSERVATION_NAMES_V2,
+    continuous_observation,
+)
+from ..core.geometry import bearing_to_points, clamp, gun_lead_solution, wrap_angle
 from ..core.wvr_tactics import (
     OPTION_HIGH_YOYO,
     OPTION_LEAD,
@@ -21,7 +28,12 @@ from ..core.wvr_tactics import (
     wvr_ace_option_for_versus,
 )
 from ..core.wvr_versus import WvrVersusEnv
-from .policy import ActorCritic, load_policy_checkpoint, save_policy_checkpoint
+from .policy import (
+    ActorCritic,
+    load_policy_checkpoint,
+    save_policy_checkpoint,
+    transfer_policy_checkpoint,
+)
 from .ppo import (
     PPOConfig,
     _behavior_clone_actor,
@@ -29,6 +41,79 @@ from .ppo import (
     _ppo_update,
     set_global_seed,
 )
+
+MIXED_OPPONENT_STYLES: tuple[str, ...] = ("ace", "ace", "pure", "lead", "yoyo")
+
+
+def lead_offset_expert_action(
+    env: WvrVersusEnv,
+    side: int,
+    *,
+    lead_offset_deg: float = 15.0,
+    speed_mps: float = 120.0,
+    fpa_gain: float = 1.0,
+) -> np.ndarray:
+    """Scripted continuous BFM teacher with an offset lead pursuit.
+
+    Pure lead pursuit in this kinematic envelope tends to alternate between
+    maximum-rate turns and overshoot.  Aiming a few degrees to the turn side
+    of the firing solution until the solution becomes valid keeps angular
+    velocity loaded through the pass.  The firing solution itself always wins
+    once it is actually available; the offset only shapes the approach.
+    """
+    tactics = env._tactics(side)
+    concepts, target = tactics._perceived()
+    station = tactics.base
+    own = station.own
+    if concepts is None or target is None:
+        return np.asarray(
+            [
+                0.5,
+                0.0,
+                clamp((speed_mps - own.speed_mps) / station.max_speed_delta_mps, -1.0, 1.0),
+            ],
+            dtype=np.float32,
+        )
+
+    relative = target.position_ned_m - own.position_ned_m
+    horizontal = max(math.hypot(float(relative[0]), float(relative[1])), 1.0)
+    bearing = bearing_to_points(own.position_ned_m, target.position_ned_m)
+    lead_heading, _, _, lead_fpa = gun_lead_solution(
+        own.position_ned_m,
+        own.velocity_ned_mps,
+        target.position_ned_m,
+        target.velocity_ned_mps,
+        station.scenario.tactical.gun_muzzle_speed_mps,
+    )
+    if concepts.gun_solution_ready:
+        desired_heading = lead_heading
+        desired_fpa = lead_fpa
+    elif concepts.enemy_gun_threat:
+        left = wrap_angle(bearing - math.pi / 2.0)
+        right = wrap_angle(bearing + math.pi / 2.0)
+        desired_heading = (
+            left
+            if abs(wrap_angle(left - own.yaw_rad))
+            <= abs(wrap_angle(right - own.yaw_rad))
+            else right
+        )
+        desired_fpa = -0.15 if own.altitude_m > 2500.0 else 0.0
+    else:
+        desired_heading = wrap_angle(lead_heading + math.radians(lead_offset_deg))
+        desired_fpa = lead_fpa * fpa_gain
+    return np.clip(
+        np.asarray(
+            [
+                wrap_angle(desired_heading - own.yaw_rad) / station.max_heading_delta_rad,
+                (desired_fpa - own.pitch_rad) / station.max_flight_path_delta_rad,
+                (speed_mps - own.speed_mps) / station.max_speed_delta_mps,
+            ],
+            dtype=np.float32,
+        ),
+        -1.0,
+        1.0,
+    )
+
 
 class WvrBfmEnv:
     """A symmetric sensor duel where blue flies continuous controls vs ACE red."""
@@ -45,15 +130,27 @@ class WvrBfmEnv:
         curriculum_mix: bool = True,
         reward_config: WvrTacticRewardConfig | None = None,
         opponent_style: str = "mixed",
+        reward_scale: float = 1.0,
+        observation_schema: str = "continuous_local_v1",
     ) -> None:
         self.seed_value = int(seed)
         self._episode_seed = int(seed)
         if opponent_style not in {"ace", "pure", "lead", "yoyo", "mixed"}:
             raise ValueError(f"Unknown BFM opponent style {opponent_style!r}")
+        if reward_scale <= 0.0:
+            raise ValueError("Expected a positive reward scale")
+        if observation_schema not in CONTINUOUS_OBSERVATION_SCHEMAS:
+            raise ValueError(f"Unknown continuous BFM observation schema {observation_schema!r}")
         self.opponent_style = opponent_style
+        self._episode_opponent_style = (
+            "ace" if opponent_style == "mixed" else opponent_style
+        )
         self._opponent_rng = np.random.default_rng(self.seed_value + 700_001)
         self.soft_timeout_s = float(soft_timeout_s)
         self.soft_timeout_penalty = float(soft_timeout_penalty)
+        self.reward_scale = float(reward_scale)
+        self.observation_schema = observation_schema
+        self.observation_names = CONTINUOUS_OBSERVATION_SCHEMAS[observation_schema]
         if self.soft_timeout_s <= 0.0 or self.soft_timeout_penalty < 0.0:
             raise ValueError("Expected positive soft timeout and nonnegative penalty")
         self.env = WvrVersusEnv(
@@ -66,20 +163,29 @@ class WvrBfmEnv:
         )
         self.action_space = spaces.Box(-1.0, 1.0, shape=(3,), dtype=np.float32)
         self.observation_space = spaces.Box(
-            -np.inf, np.inf, shape=(len(LOCAL_OBSERVATION_NAMES),), dtype=np.float32
+            -np.inf, np.inf, shape=(len(self.observation_names),), dtype=np.float32
         )
         self._previous_phi = 0.0
         self._next_soft_timeout = self.soft_timeout_s
         self.soft_timeout_count = 0
 
     def _observation(self) -> np.ndarray:
-        return local_observation(self.env, 0)
+        return continuous_observation(self.env, 0, schema=self.observation_schema)
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         if seed is not None:
             self._episode_seed = int(seed)
         else:
             self._episode_seed += 1
+        if self.opponent_style == "mixed":
+            # Commit one opponent style for the whole engagement. Switching
+            # teachers every half-second creates a policy that no coherent
+            # opponent would ever fly and makes credit assignment unstable.
+            self._episode_opponent_style = MIXED_OPPONENT_STYLES[
+                int(self._opponent_rng.integers(0, len(MIXED_OPPONENT_STYLES)))
+            ]
+        else:
+            self._episode_opponent_style = self.opponent_style
         self.env.reset(seed=self._episode_seed)
         self._previous_phi = self.env.wt_blue._potential()
         self._next_soft_timeout = self.soft_timeout_s
@@ -90,11 +196,7 @@ class WvrBfmEnv:
         if self.env.done:
             raise RuntimeError("Reset WvrBfmEnv before stepping")
         continuous = np.clip(np.asarray(action, dtype=np.float32).reshape(3), -1.0, 1.0)
-        style = self.opponent_style
-        if style == "mixed":
-            style = ("ace", "ace", "pure", "lead", "yoyo")[
-                int(self._opponent_rng.integers(0, 5))
-            ]
+        style = self._episode_opponent_style
         if style == "ace":
             requested_option = wvr_ace_option_for_versus(self.env, 1)
         elif style == "pure":
@@ -140,7 +242,15 @@ class WvrBfmEnv:
         }
         info["soft_timeout_penalty"] = soft_penalty
         info["soft_timeout_count"] = self.soft_timeout_count
-        return self._observation(), float(reward), bool(self.env.done), False, info
+        info["opponent_style"] = style
+        info["blue_reward_unscaled"] = float(reward)
+        return (
+            self._observation(),
+            float(reward * self.reward_scale),
+            bool(self.env.done),
+            False,
+            info,
+        )
 
 
 @dataclass(frozen=True)
@@ -149,46 +259,72 @@ class WvrBfmConfig:
     num_envs: int = 4
     rollout_steps: int = 64
     epochs: int = 3
-    gamma: float = 0.995
+    gamma: float = 0.997
     gae_lambda: float = 0.95
     clip_ratio: float = 0.2
-    learning_rate: float = 8e-5
-    entropy_coef: float = 0.004
+    learning_rate: float = 1.5e-4
+    entropy_coef: float = 0.01
     value_coef: float = 0.5
     max_grad_norm: float = 0.5
     minibatch_size: int = 256
     hidden_sizes: tuple[int, ...] = (128, 128)
     seed: int = 2501
+    init_log_std: float = -0.8
+    widen_exploration_on_resume: bool = False
     max_time_s: float = 300.0
     soft_timeout_s: float = 90.0
     soft_timeout_penalty: float = 5.0
     eval_interval: int = 2048
-    eval_episodes: int = 8
+    eval_episodes: int = 16
     curriculum_mix: bool = True
-    potential_coef: float = 0.75
-    win_bonus: float = 160.0
-    death_penalty: float = -160.0
+    potential_coef: float = 1.2
+    win_bonus: float = 250.0
+    death_penalty: float = -250.0
+    mutual_penalty: float = -30.0
     timeout_penalty: float = -20.0
-    gun_solution_bonus_per_step: float = 0.05
+    gun_solution_bonus_per_step: float = 0.25
+    reward_scale: float = 0.02
     opponent_style: str = "mixed"
+    observation_schema: str = "continuous_local_v1"
+    bc_teacher: str = "lead_offset"
+    expert_lead_offset_deg: float = 15.0
+    expert_speed_mps: float = 120.0
+    expert_fpa_gain: float = 1.0
     bc_steps: int = 2048
     bc_epochs: int = 8
     bc_batch_size: int = 256
     bc_learning_rate: float = 1e-3
+    bc_action_clip: float = 0.95
 
 
 class WvrBfmPilot:
     """Pilot adapter exposing a continuous local-observation WVR actor."""
 
     continuous = True
-    observation_names = LOCAL_OBSERVATION_NAMES
-
-    def __init__(self, policy: ActorCritic) -> None:
-        if policy.observation_dim != len(LOCAL_OBSERVATION_NAMES) or policy.action_dim != 3:
+    def __init__(
+        self,
+        policy: ActorCritic,
+        *,
+        observation_schema: str | None = None,
+    ) -> None:
+        if observation_schema is None:
+            observation_schema = next(
+                (
+                    name
+                    for name, names in CONTINUOUS_OBSERVATION_SCHEMAS.items()
+                    if policy.observation_dim == len(names)
+                ),
+                None,
+            )
+        if observation_schema not in CONTINUOUS_OBSERVATION_SCHEMAS:
+            raise ValueError("Unknown or incompatible continuous WVR BFM observation schema")
+        self.observation_schema = observation_schema
+        self.observation_names = CONTINUOUS_OBSERVATION_SCHEMAS[observation_schema]
+        if policy.observation_dim != len(self.observation_names) or policy.action_dim != 3:
             raise ValueError("Incompatible continuous WVR BFM policy dimensions")
         self.policy = policy.eval()
         self.device = next(policy.parameters()).device
-        self.size = len(LOCAL_OBSERVATION_NAMES)
+        self.size = len(self.observation_names)
 
     def reset(self) -> None:
         pass
@@ -223,6 +359,9 @@ def evaluate_wvr_bfm(
     soft_timeout_penalty: float = 5.0,
     curriculum_mix: bool = True,
     opponent_style: str = "mixed",
+    reward_config: WvrTacticRewardConfig | None = None,
+    reward_scale: float = 1.0,
+    observation_schema: str = "continuous_local_v1",
 ) -> dict[str, Any]:
     env = WvrBfmEnv(
         seed=seed,
@@ -231,6 +370,9 @@ def evaluate_wvr_bfm(
         soft_timeout_penalty=soft_timeout_penalty,
         curriculum_mix=curriculum_mix,
         opponent_style=opponent_style,
+        reward_config=reward_config,
+        reward_scale=reward_scale,
+        observation_schema=observation_schema,
     )
     outcomes, returns, lengths = [], [], []
     soft_crossings = []
@@ -272,6 +414,24 @@ def evaluate_wvr_bfm(
     }
 
 
+def _checkpoint_score(evaluation: dict[str, Any]) -> float:
+    """Rank candidates by combat value instead of raw discounted return.
+
+    Wins are dominant, deaths are strongly negative, mutual destruction and
+    timeouts are only small penalties, and resolving inside the first soft
+    budget earns a small bonus.  Keeping this separate from ``mean_return``
+    avoids letting the chosen reward scale change model selection.
+    """
+    episodes = max(int(evaluation["episodes"]), 1)
+    return float(
+        evaluation["win_rate"]
+        - 0.5 * evaluation["loss_rate"]
+        - 0.10 * evaluation["mutual_rate"]
+        - 0.05 * evaluation["timeout_rate"]
+        + 0.02 * evaluation["resolved_within_soft_budget"] / episodes
+    )
+
+
 def train_wvr_bfm(
     config: WvrBfmConfig,
     output_dir: str | Path,
@@ -289,9 +449,13 @@ def train_wvr_bfm(
         potential_coef=config.potential_coef,
         win_bonus=config.win_bonus,
         death_penalty=config.death_penalty,
+        mutual_penalty=config.mutual_penalty,
         timeout_penalty=config.timeout_penalty,
         gun_solution_bonus_per_step=config.gun_solution_bonus_per_step,
     )
+    if config.observation_schema not in CONTINUOUS_OBSERVATION_SCHEMAS:
+        raise ValueError(f"Unknown continuous BFM observation schema {config.observation_schema!r}")
+    observation_names = CONTINUOUS_OBSERVATION_SCHEMAS[config.observation_schema]
     envs = [
         WvrBfmEnv(
             seed=config.seed + index,
@@ -301,6 +465,8 @@ def train_wvr_bfm(
             curriculum_mix=config.curriculum_mix,
             opponent_style=config.opponent_style,
             reward_config=reward,
+            reward_scale=config.reward_scale,
+            observation_schema=config.observation_schema,
         )
         for index in range(config.num_envs)
     ]
@@ -308,19 +474,28 @@ def train_wvr_bfm(
         [env.reset(seed=config.seed + index)[0] for index, env in enumerate(envs)]
     ).astype(np.float32)
     policy = ActorCritic(
-        len(LOCAL_OBSERVATION_NAMES),
+        len(observation_names),
         3,
         hidden_sizes=tuple(config.hidden_sizes),
+        init_log_std=config.init_log_std,
     )
     if init_checkpoint is not None:
         loaded, loaded_metadata = load_policy_checkpoint(init_checkpoint)
-        if (
-            loaded.observation_dim != len(LOCAL_OBSERVATION_NAMES)
-            or loaded.action_dim != 3
-            or loaded_metadata.get("observation_schema") != "continuous_local_v1"
-        ):
+        source_schema = loaded_metadata.get("observation_schema")
+        if loaded.action_dim != 3 or source_schema not in CONTINUOUS_OBSERVATION_SCHEMAS:
             raise ValueError("Incompatible continuous WVR BFM init checkpoint")
-        policy.load_state_dict(loaded.state_dict())
+        source_names = CONTINUOUS_OBSERVATION_SCHEMAS[source_schema]
+        if loaded.observation_dim != len(source_names) or loaded.hidden_sizes != policy.hidden_sizes:
+            raise ValueError("Incompatible continuous WVR BFM init checkpoint dimensions")
+        if source_schema == config.observation_schema:
+            policy.load_state_dict(loaded.state_dict())
+        elif len(source_names) < len(observation_names):
+            transfer_policy_checkpoint(policy, init_checkpoint)
+        else:
+            raise ValueError("Cannot narrow or reorder continuous BFM observations on resume")
+        if config.widen_exploration_on_resume:
+            with torch.no_grad():
+                policy.log_std.fill_(config.init_log_std)
     optimizer = torch.optim.Adam(policy.parameters(), lr=config.learning_rate, eps=1e-5)
     ppo_config = PPOConfig(
         total_steps=config.total_steps,
@@ -344,10 +519,11 @@ def train_wvr_bfm(
     )
     metadata = {
         "stage": "wvr_bfm_continuous",
-        "observation_names": list(LOCAL_OBSERVATION_NAMES),
+        "observation_names": list(observation_names),
         "observation_mode": "sensor",
-        "observation_schema": "continuous_local_v1",
+        "observation_schema": config.observation_schema,
         "opponent": "scripted_ace_teacher",
+        "bc_teacher": config.bc_teacher,
         "config": asdict(config),
     }
     batch_size = config.num_envs * config.rollout_steps
@@ -366,15 +542,28 @@ def train_wvr_bfm(
             soft_timeout_penalty=config.soft_timeout_penalty,
             curriculum_mix=config.curriculum_mix,
             reward_config=reward,
+            reward_scale=config.reward_scale,
             opponent_style=config.opponent_style,
+            observation_schema=config.observation_schema,
         )
         bc_observations, bc_actions = [], []
         obs, _ = teacher_env.reset(seed=config.seed + 20_000)
         for _ in range(config.bc_steps):
-            option = wvr_ace_option_for_versus(teacher_env.env, 0)
-            teacher_action = np.asarray(
-                teacher_env.env.tactic_action(0, option), dtype=np.float32
-            )
+            if config.bc_teacher == "lead_offset":
+                teacher_action = lead_offset_expert_action(
+                    teacher_env.env,
+                    0,
+                    lead_offset_deg=config.expert_lead_offset_deg,
+                    speed_mps=config.expert_speed_mps,
+                    fpa_gain=config.expert_fpa_gain,
+                )
+            elif config.bc_teacher == "ace":
+                option = wvr_ace_option_for_versus(teacher_env.env, 0)
+                teacher_action = np.asarray(
+                    teacher_env.env.tactic_action(0, option), dtype=np.float32
+                )
+            else:
+                raise ValueError(f"Unknown BFM BC teacher {config.bc_teacher!r}")
             bc_observations.append(obs.copy())
             bc_actions.append(teacher_action)
             obs, _reward, done, _truncated, _info = teacher_env.step(teacher_action)
@@ -387,6 +576,7 @@ def train_wvr_bfm(
             ppo_config,
             torch.device("cpu"),
             epochs=config.bc_epochs,
+            target_clip=config.bc_action_clip,
         )
         post_bc_eval = evaluate_wvr_bfm(
             policy,
@@ -397,15 +587,19 @@ def train_wvr_bfm(
             soft_timeout_penalty=config.soft_timeout_penalty,
             curriculum_mix=config.curriculum_mix,
             opponent_style=config.opponent_style,
+            reward_config=reward,
+            reward_scale=config.reward_scale,
+            observation_schema=config.observation_schema,
         )
-        best_score = (
-            post_bc_eval["win_rate"]
-            - post_bc_eval["loss_rate"]
-            - 0.05 * post_bc_eval["timeout_rate"]
-        )
+        best_score = _checkpoint_score(post_bc_eval)
         best_eval = post_bc_eval
         save_policy_checkpoint(
             checkpoints / "best.pt",
+            policy,
+            {**metadata, "stage": "wvr_bfm_post_bc", "bc_loss": bc_loss, "evaluation": post_bc_eval},
+        )
+        save_policy_checkpoint(
+            checkpoints / "post_bc.pt",
             policy,
             {**metadata, "stage": "wvr_bfm_post_bc", "bc_loss": bc_loss, "evaluation": post_bc_eval},
         )
@@ -430,8 +624,11 @@ def train_wvr_bfm(
                 soft_timeout_penalty=config.soft_timeout_penalty,
                 curriculum_mix=config.curriculum_mix,
                 opponent_style=config.opponent_style,
+                reward_config=reward,
+                reward_scale=config.reward_scale,
+                observation_schema=config.observation_schema,
             )
-            score = evaluation["win_rate"] - evaluation["loss_rate"] - 0.05 * evaluation["timeout_rate"]
+            score = _checkpoint_score(evaluation)
             record["eval"] = evaluation
             if score > best_score:
                 best_score = score
@@ -453,6 +650,11 @@ def train_wvr_bfm(
         "config": asdict(config),
         "checkpoint": str(checkpoints / "latest.pt"),
         "best_checkpoint": str(checkpoints / "best.pt"),
+        "post_bc_checkpoint": (
+            str(checkpoints / "post_bc.pt")
+            if (checkpoints / "post_bc.pt").is_file()
+            else None
+        ),
         "best_eval": best_eval,
         "post_bc_eval": post_bc_eval,
         "bc_loss": bc_loss,

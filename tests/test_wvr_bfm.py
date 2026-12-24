@@ -9,9 +9,12 @@ import numpy as np
 from skyweave.training.policy import load_policy_checkpoint
 from skyweave.training.wvr_bfm import (
     LOCAL_OBSERVATION_NAMES,
+    LOCAL_OBSERVATION_NAMES_V2,
     WvrBfmConfig,
     WvrBfmEnv,
+    WvrBfmPilot,
     evaluate_wvr_bfm,
+    lead_offset_expert_action,
     train_wvr_bfm,
 )
 
@@ -33,6 +36,32 @@ def test_continuous_local_bfm_env_observation_and_step():
     assert math.isfinite(reward) and isinstance(done, bool) and truncated is False
     assert "termination_reason" in result
     assert "blue_reward_terms" in result
+
+
+def test_continuous_local_v2_tactical_cues_are_finite_and_scaled():
+    env = WvrBfmEnv(
+        seed=5,
+        max_time_s=2.0,
+        curriculum_mix=False,
+        observation_schema="continuous_local_v2",
+    )
+    observation, _ = env.reset(seed=5)
+    assert len(LOCAL_OBSERVATION_NAMES_V2) == 46
+    assert observation.shape == (46,) and observation.dtype == np.float32
+    assert np.isfinite(observation).all()
+    cues = observation[len(LOCAL_OBSERVATION_NAMES) :]
+    # The appended action-aligned cues are bounded normalized controls.
+    assert np.all(cues >= -1.0) and np.all(cues <= 1.0)
+    assert np.max(np.abs(cues)) > 0.05
+    action = lead_offset_expert_action(
+        env.env,
+        0,
+        lead_offset_deg=12.5,
+        speed_mps=180.0,
+        fpa_gain=1.5,
+    )
+    assert action.shape == (3,) and np.isfinite(action).all()
+    assert np.all(action >= -1.0) and np.all(action <= 1.0)
 
 
 def test_soft_timeout_penalizes_lightly_without_terminating():
@@ -60,6 +89,42 @@ def test_soft_timeout_penalizes_lightly_without_terminating():
     assert config.soft_timeout_penalty == 5.0 and config.timeout_penalty == -20.0
 
 
+def test_mixed_opponent_commits_style_per_episode_and_reward_scale_is_linear():
+    env = WvrBfmEnv(
+        seed=11,
+        max_time_s=4.0,
+        soft_timeout_s=2.0,
+        soft_timeout_penalty=0.5,
+        opponent_style="mixed",
+        reward_scale=0.25,
+    )
+    unscaled = WvrBfmEnv(
+        seed=11,
+        max_time_s=4.0,
+        soft_timeout_s=2.0,
+        soft_timeout_penalty=0.5,
+        opponent_style="mixed",
+        reward_scale=1.0,
+    )
+    seen = set()
+    for episode in range(12):
+        env.reset(seed=200 + episode)
+        unscaled.reset(seed=200 + episode)
+        styles = set()
+        for _ in range(3):
+            action = np.zeros(3, dtype=np.float32)
+            _obs, reward, done, _truncated, info = env.step(action)
+            _obs2, unscaled_reward, done2, _truncated2, _info2 = unscaled.step(action)
+            assert done == done2
+            assert math.isclose(reward, 0.25 * unscaled_reward, abs_tol=1e-7)
+            styles.add(info["opponent_style"])
+            if done:
+                break
+        assert len(styles) == 1
+        seen.update(styles)
+    assert len(seen) > 1
+
+
 def test_train_and_evaluate_continuous_wvr_bfm(tmp_path):
     config = WvrBfmConfig(
         total_steps=128,
@@ -83,6 +148,11 @@ def test_train_and_evaluate_continuous_wvr_bfm(tmp_path):
     assert policy.observation_dim == 31 and policy.action_dim == 3
     assert metadata["observation_schema"] == "continuous_local_v1"
     assert metadata["opponent"] == "scripted_ace_teacher"
+    assert summary["config"]["reward_scale"] == 0.02
+    assert summary["config"]["mutual_penalty"] == -30.0
+    assert summary["config"]["bc_teacher"] == "lead_offset"
+    pilot = WvrBfmPilot(policy, observation_schema=metadata["observation_schema"])
+    assert pilot.observation_names == LOCAL_OBSERVATION_NAMES
     report = evaluate_wvr_bfm(policy, episodes=1, seed=8, max_time_s=2.0)
     assert report["episodes"] == 1
     assert report["win"] + report["loss"] + report["mutual"] + report["timeout"] == 1

@@ -794,6 +794,11 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_train.add_argument("--num-envs", type=int, default=4)
     wvr_bfm_train.add_argument("--rollout-steps", type=int, default=64)
     wvr_bfm_train.add_argument("--epochs", type=int, default=3)
+    wvr_bfm_train.add_argument("--learning-rate", type=float, default=1.5e-4)
+    wvr_bfm_train.add_argument("--entropy-coef", type=float, default=0.01)
+    wvr_bfm_train.add_argument("--gamma", type=float, default=0.997)
+    wvr_bfm_train.add_argument("--init-log-std", type=float, default=-0.8)
+    wvr_bfm_train.add_argument("--widen-exploration-on-resume", action="store_true")
     wvr_bfm_train.add_argument("--seed", type=int, default=2501)
     wvr_bfm_train.add_argument("--max-time", type=float, default=300.0)
     wvr_bfm_train.add_argument("--soft-timeout", type=float, default=90.0)
@@ -802,6 +807,23 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_train.add_argument("--eval-episodes", type=int, default=8)
     wvr_bfm_train.add_argument("--bc-steps", type=int, default=2048)
     wvr_bfm_train.add_argument("--bc-epochs", type=int, default=8)
+    wvr_bfm_train.add_argument("--bc-action-clip", type=float, default=0.95)
+    wvr_bfm_train.add_argument("--bc-teacher", choices=("ace", "lead_offset"), default="lead_offset")
+    wvr_bfm_train.add_argument("--expert-lead-offset-deg", type=float, default=15.0)
+    wvr_bfm_train.add_argument("--expert-speed", type=float, default=120.0)
+    wvr_bfm_train.add_argument("--expert-fpa-gain", type=float, default=1.0)
+    wvr_bfm_train.add_argument("--potential-coef", type=float, default=1.2)
+    wvr_bfm_train.add_argument("--win-bonus", type=float, default=250.0)
+    wvr_bfm_train.add_argument("--death-penalty", type=float, default=-250.0)
+    wvr_bfm_train.add_argument("--mutual-penalty", type=float, default=-30.0)
+    wvr_bfm_train.add_argument("--timeout-penalty", type=float, default=-20.0)
+    wvr_bfm_train.add_argument("--gun-solution-bonus", type=float, default=0.25)
+    wvr_bfm_train.add_argument("--reward-scale", type=float, default=0.02)
+    wvr_bfm_train.add_argument(
+        "--observation-schema",
+        choices=("continuous_local_v1", "continuous_local_v2"),
+        default="continuous_local_v1",
+    )
     wvr_bfm_train.add_argument(
         "--opponent-style", choices=("ace", "pure", "lead", "yoyo", "mixed"), default="mixed"
     )
@@ -818,6 +840,9 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_eval.add_argument("--max-time", type=float, default=300.0)
     wvr_bfm_eval.add_argument("--soft-timeout", type=float, default=90.0)
     wvr_bfm_eval.add_argument("--soft-timeout-penalty", type=float, default=5.0)
+    wvr_bfm_eval.add_argument(
+        "--opponent-style", choices=("ace", "pure", "lead", "yoyo", "mixed"), default="mixed"
+    )
     wvr_bfm_eval.add_argument("--output")
 
     wvr_eval = subparsers.add_parser(
@@ -1996,6 +2021,11 @@ def main(argv: list[str] | None = None) -> int:
             num_envs=args.num_envs,
             rollout_steps=args.rollout_steps,
             epochs=args.epochs,
+            learning_rate=args.learning_rate,
+            entropy_coef=args.entropy_coef,
+            gamma=args.gamma,
+            init_log_std=args.init_log_std,
+            widen_exploration_on_resume=args.widen_exploration_on_resume,
             seed=args.seed,
             max_time_s=args.max_time,
             soft_timeout_s=args.soft_timeout,
@@ -2004,7 +2034,20 @@ def main(argv: list[str] | None = None) -> int:
             eval_episodes=args.eval_episodes,
             bc_steps=args.bc_steps,
             bc_epochs=args.bc_epochs,
+            bc_action_clip=args.bc_action_clip,
+            bc_teacher=args.bc_teacher,
+            expert_lead_offset_deg=args.expert_lead_offset_deg,
+            expert_speed_mps=args.expert_speed,
+            expert_fpa_gain=args.expert_fpa_gain,
+            potential_coef=args.potential_coef,
+            win_bonus=args.win_bonus,
+            death_penalty=args.death_penalty,
+            mutual_penalty=args.mutual_penalty,
+            timeout_penalty=args.timeout_penalty,
+            gun_solution_bonus_per_step=args.gun_solution_bonus,
+            reward_scale=args.reward_scale,
             opponent_style=args.opponent_style,
+            observation_schema=args.observation_schema,
         )
         summary = train_wvr_bfm(
             config,
@@ -2022,7 +2065,8 @@ def main(argv: list[str] | None = None) -> int:
         from .training.wvr_bfm import evaluate_wvr_bfm
 
         policy, metadata = load_policy_checkpoint(args.checkpoint)
-        if metadata.get("observation_schema") != "continuous_local_v1":
+        schema = metadata.get("observation_schema")
+        if schema not in {"continuous_local_v1", "continuous_local_v2"}:
             parser.error("Checkpoint is not a continuous WVR BFM policy")
         report = evaluate_wvr_bfm(
             policy,
@@ -2031,6 +2075,8 @@ def main(argv: list[str] | None = None) -> int:
             max_time_s=args.max_time,
             soft_timeout_s=args.soft_timeout,
             soft_timeout_penalty=args.soft_timeout_penalty,
+            opponent_style=args.opponent_style,
+            observation_schema=schema,
         )
         if args.output:
             output = Path(args.output)
