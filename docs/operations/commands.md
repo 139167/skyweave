@@ -106,6 +106,16 @@
 .venv/bin/python -m skyweave.cli wvr-bfm-train --opponent-style mixed --init-checkpoint runs/pilot/wvr_bfm_stage1/checkpoints/best.pt --steps 8192 --output runs/pilot/wvr_bfm_stage2
 .venv/bin/python -m skyweave.cli wvr-bfm-eval --checkpoint artifacts/ppo_wvr_bfm_sensor_v2.pt --episodes 32 --max-time 300 --soft-timeout 90 --soft-timeout-penalty 5
 
+# 当前 v3：连续偏置提前量教师示范（2 Hz、300 s 硬上限、90 s 软预算只轻罚）
+.venv/bin/python -m skyweave.cli wvr-bfm-train \
+  --observation-schema continuous_local_v2 --steps 256 --seed 4401 \
+  --bc-steps 131072 --bc-epochs 40 --bc-action-clip 0.99 \
+  --expert-lead-offset-deg 15 --expert-speed 120 \
+  --eval-episodes 64 --output runs/pilot/wvr_bfm_stage15_offset_bc131k
+.venv/bin/python -m skyweave.cli wvr-bfm-eval \
+  --checkpoint artifacts/ppo_wvr_bfm_sensor_v3.pt --episodes 64 \
+  --opponent-style mixed --max-time 300 --soft-timeout 90 --soft-timeout-penalty 5
+
 # 把连续 WVR BFM 与 BVR 王者组合为完整 Pilot
 .venv/bin/python -m skyweave.cli pilot-lessons --policy bfm --opponent rules --weights artifacts --output runs/pilot/bfm_vs_rules
 .venv/bin/python -m skyweave.cli pilot-video --policy bfm --opponent rules --weights artifacts --seed 0 --output runs/pilot/videos/bfm_sortie.mp4

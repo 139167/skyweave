@@ -174,17 +174,17 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         from ..training.wvr_bfm import WvrBfmPilot
 
         bvr_path = selected[0]
-        for filename in (
-            "ppo_wvr_bfm_sensor_v2.pt",
-            "ppo_wvr_bfm_sensor_v1.pt",
-            "ppo_wvr_bfm_pure_v1.pt",
-            "ppo_wvr_bfm.pt",
+        for filename, version in (
+            ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
+            ("ppo_wvr_bfm_sensor_v2.pt", "v2"),
+            ("ppo_wvr_bfm_sensor_v1.pt", "v1"),
+            ("ppo_wvr_bfm_pure_v1.pt", "v1"),
+            ("ppo_wvr_bfm.pt", "v1"),
         ):
             wvr_path = directory / filename
             if wvr_path.is_file():
                 bvr, _ = load_option_checkpoint(bvr_path)
                 wvr, wvr_metadata = load_policy_checkpoint(wvr_path)
-                version = "v2" if "_sensor_v2" in filename else "v1"
                 return Airman(
                     _BvrPolicy(bvr),
                     WvrBfmPilot(

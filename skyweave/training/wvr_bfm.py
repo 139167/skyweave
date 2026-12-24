@@ -605,6 +605,35 @@ def train_wvr_bfm(
         )
     else:
         post_bc_eval = None
+        if init_checkpoint is not None:
+            # A warm-started run must beat the policy it was handed, not merely
+            # the first PPO update.  Otherwise ``best.pt`` can silently replace
+            # a strong checkpoint with a degraded early iteration.
+            initial_eval = evaluate_wvr_bfm(
+                policy,
+                episodes=config.eval_episodes,
+                seed=config.seed + 15_000,
+                max_time_s=config.max_time_s,
+                soft_timeout_s=config.soft_timeout_s,
+                soft_timeout_penalty=config.soft_timeout_penalty,
+                curriculum_mix=config.curriculum_mix,
+                opponent_style=config.opponent_style,
+                reward_config=reward,
+                reward_scale=config.reward_scale,
+                observation_schema=config.observation_schema,
+            )
+            best_score = _checkpoint_score(initial_eval)
+            best_eval = initial_eval
+            save_policy_checkpoint(
+                checkpoints / "best.pt",
+                policy,
+                {
+                    **metadata,
+                    "stage": "wvr_bfm_resume",
+                    "env_steps": 0,
+                    "evaluation": initial_eval,
+                },
+            )
     for iteration in range(1, iterations + 1):
         batch, observations, stats = _collect_rollout(
             envs, observations, policy, ppo_config, torch.device("cpu")

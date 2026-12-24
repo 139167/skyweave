@@ -176,3 +176,8 @@ def test_train_and_evaluate_continuous_wvr_bfm(tmp_path):
     )
     assert (tmp_path / "resume/checkpoints/latest.pt").is_file()
     assert resumed["config"]["opponent_style"] == "mixed"
+    _resumed_policy, resumed_metadata = load_policy_checkpoint(
+        resumed["best_checkpoint"]
+    )
+    assert resumed_metadata["stage"] in {"wvr_bfm_resume", "wvr_bfm_continuous"}
+    assert resumed["best_eval"] is not None
