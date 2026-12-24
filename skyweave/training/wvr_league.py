@@ -64,7 +64,7 @@ class WvrLeagueConfig:
     potential_coef: float = 0.75
     win_bonus: float = 160.0
     death_penalty: float = -160.0
-    timeout_penalty: float = -160.0
+    timeout_penalty: float = -20.0
     gun_solution_bonus_per_step: float = 0.05
 
 

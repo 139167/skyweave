@@ -39,7 +39,9 @@ class WvrBfmEnv:
         self,
         *,
         seed: int = 0,
-        max_time_s: float = 90.0,
+        max_time_s: float = 300.0,
+        soft_timeout_s: float = 90.0,
+        soft_timeout_penalty: float = 5.0,
         curriculum_mix: bool = True,
         reward_config: WvrTacticRewardConfig | None = None,
         opponent_style: str = "mixed",
@@ -50,6 +52,10 @@ class WvrBfmEnv:
             raise ValueError(f"Unknown BFM opponent style {opponent_style!r}")
         self.opponent_style = opponent_style
         self._opponent_rng = np.random.default_rng(self.seed_value + 700_001)
+        self.soft_timeout_s = float(soft_timeout_s)
+        self.soft_timeout_penalty = float(soft_timeout_penalty)
+        if self.soft_timeout_s <= 0.0 or self.soft_timeout_penalty < 0.0:
+            raise ValueError("Expected positive soft timeout and nonnegative penalty")
         self.env = WvrVersusEnv(
             seed=seed,
             max_time_s=max_time_s,
@@ -63,6 +69,8 @@ class WvrBfmEnv:
             -np.inf, np.inf, shape=(len(LOCAL_OBSERVATION_NAMES),), dtype=np.float32
         )
         self._previous_phi = 0.0
+        self._next_soft_timeout = self.soft_timeout_s
+        self.soft_timeout_count = 0
 
     def _observation(self) -> np.ndarray:
         return local_observation(self.env, 0)
@@ -74,6 +82,8 @@ class WvrBfmEnv:
             self._episode_seed += 1
         self.env.reset(seed=self._episode_seed)
         self._previous_phi = self.env.wt_blue._potential()
+        self._next_soft_timeout = self.soft_timeout_s
+        self.soft_timeout_count = 0
         return self._observation(), {}
 
     def step(self, action: np.ndarray):
@@ -117,11 +127,19 @@ class WvrBfmEnv:
             reward += cfg.gun_solution_bonus_per_step
         if self.env.done:
             reward += self.env._terminal_score(self.env.wt_blue, 0)
+        soft_penalty = 0.0
+        if self.env.time_s + 1e-9 >= self._next_soft_timeout:
+            soft_penalty = self.soft_timeout_penalty
+            reward -= soft_penalty
+            self.soft_timeout_count += 1
+            self._next_soft_timeout += self.soft_timeout_s
         info["blue_reward_terms"] = {
-            "potential": float(reward),
+            "potential": float(reward + soft_penalty),
             "terminal": float(self.env._terminal_score(self.env.wt_blue, 0))
             if self.env.done else 0.0,
         }
+        info["soft_timeout_penalty"] = soft_penalty
+        info["soft_timeout_count"] = self.soft_timeout_count
         return self._observation(), float(reward), bool(self.env.done), False, info
 
 
@@ -141,14 +159,16 @@ class WvrBfmConfig:
     minibatch_size: int = 256
     hidden_sizes: tuple[int, ...] = (128, 128)
     seed: int = 2501
-    max_time_s: float = 90.0
+    max_time_s: float = 300.0
+    soft_timeout_s: float = 90.0
+    soft_timeout_penalty: float = 5.0
     eval_interval: int = 2048
     eval_episodes: int = 8
     curriculum_mix: bool = True
     potential_coef: float = 0.75
     win_bonus: float = 160.0
     death_penalty: float = -160.0
-    timeout_penalty: float = -160.0
+    timeout_penalty: float = -20.0
     gun_solution_bonus_per_step: float = 0.05
     opponent_style: str = "mixed"
     bc_steps: int = 2048
@@ -198,17 +218,22 @@ def evaluate_wvr_bfm(
     *,
     episodes: int = 32,
     seed: int = 1_000_000,
-    max_time_s: float = 90.0,
+    max_time_s: float = 300.0,
+    soft_timeout_s: float = 90.0,
+    soft_timeout_penalty: float = 5.0,
     curriculum_mix: bool = True,
     opponent_style: str = "mixed",
 ) -> dict[str, Any]:
     env = WvrBfmEnv(
         seed=seed,
         max_time_s=max_time_s,
+        soft_timeout_s=soft_timeout_s,
+        soft_timeout_penalty=soft_timeout_penalty,
         curriculum_mix=curriculum_mix,
         opponent_style=opponent_style,
     )
     outcomes, returns, lengths = [], [], []
+    soft_crossings = []
     for episode in range(episodes):
         observation, _ = env.reset(seed=seed + episode)
         total = 0.0
@@ -228,6 +253,7 @@ def evaluate_wvr_bfm(
                 break
         returns.append(total)
         lengths.append(steps)
+        soft_crossings.append(env.soft_timeout_count)
     counts = {name: outcomes.count(name) for name in ("win", "loss", "mutual", "timeout")}
     return {
         "episodes": episodes,
@@ -238,6 +264,11 @@ def evaluate_wvr_bfm(
         "timeout_rate": counts["timeout"] / max(episodes, 1),
         "mean_return": float(np.mean(returns)),
         "mean_length": float(np.mean(lengths)),
+        "soft_timeout_crossings": int(sum(soft_crossings)),
+        "resolved_within_soft_budget": sum(
+            outcome != "timeout" and crossings == 0
+            for outcome, crossings in zip(outcomes, soft_crossings, strict=True)
+        ),
     }
 
 
@@ -265,6 +296,8 @@ def train_wvr_bfm(
         WvrBfmEnv(
             seed=config.seed + index,
             max_time_s=config.max_time_s,
+            soft_timeout_s=config.soft_timeout_s,
+            soft_timeout_penalty=config.soft_timeout_penalty,
             curriculum_mix=config.curriculum_mix,
             opponent_style=config.opponent_style,
             reward_config=reward,
@@ -329,6 +362,8 @@ def train_wvr_bfm(
         teacher_env = WvrBfmEnv(
             seed=config.seed + 20_000,
             max_time_s=config.max_time_s,
+            soft_timeout_s=config.soft_timeout_s,
+            soft_timeout_penalty=config.soft_timeout_penalty,
             curriculum_mix=config.curriculum_mix,
             reward_config=reward,
             opponent_style=config.opponent_style,
@@ -358,12 +393,15 @@ def train_wvr_bfm(
             episodes=config.eval_episodes,
             seed=config.seed + 15_000,
             max_time_s=config.max_time_s,
+            soft_timeout_s=config.soft_timeout_s,
+            soft_timeout_penalty=config.soft_timeout_penalty,
             curriculum_mix=config.curriculum_mix,
+            opponent_style=config.opponent_style,
         )
         best_score = (
             post_bc_eval["win_rate"]
             - post_bc_eval["loss_rate"]
-            - 0.25 * post_bc_eval["timeout_rate"]
+            - 0.05 * post_bc_eval["timeout_rate"]
         )
         best_eval = post_bc_eval
         save_policy_checkpoint(
@@ -388,10 +426,12 @@ def train_wvr_bfm(
                 episodes=config.eval_episodes,
                 seed=config.seed + 10_000,
                 max_time_s=config.max_time_s,
+                soft_timeout_s=config.soft_timeout_s,
+                soft_timeout_penalty=config.soft_timeout_penalty,
                 curriculum_mix=config.curriculum_mix,
                 opponent_style=config.opponent_style,
             )
-            score = evaluation["win_rate"] - evaluation["loss_rate"] - 0.25 * evaluation["timeout_rate"]
+            score = evaluation["win_rate"] - evaluation["loss_rate"] - 0.05 * evaluation["timeout_rate"]
             record["eval"] = evaluation
             if score > best_score:
                 best_score = score

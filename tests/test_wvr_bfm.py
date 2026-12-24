@@ -35,6 +35,31 @@ def test_continuous_local_bfm_env_observation_and_step():
     assert "blue_reward_terms" in result
 
 
+def test_soft_timeout_penalizes_lightly_without_terminating():
+    env = WvrBfmEnv(
+        seed=3,
+        max_time_s=4.0,
+        soft_timeout_s=2.0,
+        soft_timeout_penalty=0.5,
+        curriculum_mix=False,
+        opponent_style="yoyo",
+    )
+    env.reset(seed=3)
+    penalties = []
+    for _ in range(6):
+        _obs, reward, done, _truncated, info = env.step(np.zeros(3, dtype=np.float32))
+        assert math.isfinite(reward)
+        penalties.append(info["soft_timeout_penalty"])
+        if env.env.time_s >= 2.0:
+            assert not done, "Soft budget must not terminate the bout"
+            break
+    assert env.soft_timeout_count == 1
+    assert 0.5 in penalties
+    config = WvrBfmConfig()
+    assert config.max_time_s == 300.0 and config.soft_timeout_s == 90.0
+    assert config.soft_timeout_penalty == 5.0 and config.timeout_penalty == -20.0
+
+
 def test_train_and_evaluate_continuous_wvr_bfm(tmp_path):
     config = WvrBfmConfig(
         total_steps=128,

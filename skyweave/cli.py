@@ -954,7 +954,7 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_league.add_argument("--potential-coef", type=float, default=0.75)
     wvr_league.add_argument("--win-bonus", type=float, default=160.0)
     wvr_league.add_argument("--death-penalty", type=float, default=-160.0)
-    wvr_league.add_argument("--timeout-penalty", type=float, default=-160.0)
+    wvr_league.add_argument("--timeout-penalty", type=float, default=-20.0)
     wvr_league.add_argument("--gun-solution-bonus", type=float, default=0.05)
     wvr_league.add_argument(
         "--randomize-rotation",

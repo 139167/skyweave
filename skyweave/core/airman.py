@@ -175,6 +175,7 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
 
         bvr_path = selected[0]
         for filename in (
+            "ppo_wvr_bfm_sensor_v2.pt",
             "ppo_wvr_bfm_sensor_v1.pt",
             "ppo_wvr_bfm_pure_v1.pt",
             "ppo_wvr_bfm.pt",
@@ -183,7 +184,8 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
             if wvr_path.is_file():
                 bvr, _ = load_option_checkpoint(bvr_path)
                 wvr, _ = load_policy_checkpoint(wvr_path)
-                return Airman(_BvrPolicy(bvr), WvrBfmPilot(wvr), "bfm_sensor_v1")
+                version = "v2" if "_sensor_v2" in filename else "v1"
+                return Airman(_BvrPolicy(bvr), WvrBfmPilot(wvr), f"bfm_sensor_{version}")
         raise FileNotFoundError("No continuous WVR BFM checkpoint found")
     if selected is None:
         raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
