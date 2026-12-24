@@ -783,6 +783,7 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_train.add_argument("--bc-steps", type=int, default=12_000)
     wvr_train.add_argument("--bc-epochs", type=int, default=45)
     wvr_train.add_argument("--seed", type=int, default=501)
+    wvr_train.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_train.add_argument("--output", type=str, default="runs/wvr_tactics")
 
     wvr_eval = subparsers.add_parser(
@@ -792,6 +793,7 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_eval.add_argument("--checkpoint", type=str, required=True)
     wvr_eval.add_argument("--episodes", type=int, default=100)
     wvr_eval.add_argument("--seed", type=int, default=730_000)
+    wvr_eval.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_eval.add_argument(
         "--start-kind",
         choices=("standard", "defensive", "offensive", "merge", "low_energy"),
@@ -864,6 +866,7 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_match.add_argument("--checkpoint-b", type=str, required=True)
     wvr_match.add_argument("--episodes", type=int, default=64)
     wvr_match.add_argument("--seed", type=int, default=950_000)
+    wvr_match.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_match.add_argument("--max-time", type=float, default=90.0)
     wvr_match.add_argument(
         "--start-kind",
@@ -911,6 +914,7 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_league.add_argument("--eval-episodes", type=int, default=8)
     wvr_league.add_argument("--max-time", type=float, default=90.0)
     wvr_league.add_argument("--seed", type=int, default=1201)
+    wvr_league.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_league.add_argument(
         "--randomize-rotation",
         action=argparse.BooleanOptionalAction,
@@ -1947,6 +1951,7 @@ def main(argv: list[str] | None = None) -> int:
             bc_steps=args.bc_steps,
             bc_epochs=args.bc_epochs,
             seed=args.seed,
+            observation_schema=args.observation_schema,
         )
 
         def wvr_report(row: dict) -> None:
@@ -1987,6 +1992,7 @@ def main(argv: list[str] | None = None) -> int:
             policy,
             episodes=args.episodes,
             seed=args.seed,
+            observation_schema=args.observation_schema,
             start_kind=start_kind,
         )
         if args.output:
@@ -2064,6 +2070,7 @@ def main(argv: list[str] | None = None) -> int:
                 None if args.start_kind == "standard" else args.start_kind
             ),
             curriculum_mix=args.curriculum_mix,
+            observation_schema=args.observation_schema,
         )
         report = {
             "checkpoint_a": args.checkpoint_a,
@@ -2106,6 +2113,7 @@ def main(argv: list[str] | None = None) -> int:
             max_time_s=args.max_time,
             seed=args.seed,
             randomize_rotation=args.randomize_rotation,
+            observation_schema=args.observation_schema,
         )
 
         def wvr_league_report(row: dict) -> None:

@@ -8,7 +8,11 @@ import numpy as np
 import torch
 
 from ..core.pilot import Pilot
-from ..core.wvr_tactics import WVR_N_OPTIONS, WVR_TACTICS_OBSERVATION_NAMES
+from ..core.wvr_tactics import (
+    WVR_N_OPTIONS,
+    WVR_OBSERVATION_SCHEMAS,
+    WVR_TACTICS_OBSERVATION_NAMES,
+)
 from ..core.wvr_versus import WvrVersusEnv
 
 if TYPE_CHECKING:
@@ -16,12 +20,20 @@ if TYPE_CHECKING:
 
 
 class WvrOptionPilot:
-    """Deterministic adapter for the existing 59-feature option checkpoints."""
+    """Deterministic adapter for a WVR option checkpoint and its observation schema."""
 
-    def __init__(self, policy: OptionActorCritic | WvrMoEPolicy) -> None:
-        self.size = len(WVR_TACTICS_OBSERVATION_NAMES)
+    def __init__(
+        self,
+        policy: OptionActorCritic | WvrMoEPolicy,
+        observation_schema: str = "v2",
+    ) -> None:
+        if observation_schema not in WVR_OBSERVATION_SCHEMAS:
+            raise ValueError(f"Unknown WVR observation schema {observation_schema!r}")
+        self.observation_schema = observation_schema
+        self.observation_names = tuple(WVR_OBSERVATION_SCHEMAS[observation_schema])
+        self.size = len(self.observation_names)
         if policy.observation_dim != self.size or policy.n_options != WVR_N_OPTIONS:
-            raise ValueError("Incompatible WVR option policy dimensions")
+            raise ValueError("Incompatible WVR option policy dimensions or observation schema")
         self.policy = policy.eval()
         self.device = next(policy.parameters()).device
 
@@ -43,10 +55,14 @@ class WvrDuel:
     def __init__(self, env: WvrVersusEnv, blue: Pilot, red: Pilot) -> None:
         if env.observation_mode != "sensor":
             raise ValueError("Pilot evaluation requires sensor observations")
-        if env.observation_schema != "v2" and any(
-            isinstance(pilot, WvrOptionPilot) for pilot in (blue, red)
-        ):
-            raise ValueError("Legacy WVR option pilots require observation schema v2")
+        for pilot in (blue, red):
+            if (
+                isinstance(pilot, WvrOptionPilot)
+                and pilot.observation_schema != env.observation_schema
+            ):
+                raise ValueError(
+                    "WVR option pilot observation schema must match the environment"
+                )
         if blue is red:
             raise ValueError("Each seat needs its own pilot instance")
         self.env = env

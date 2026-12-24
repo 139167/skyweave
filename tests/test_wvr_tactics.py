@@ -585,3 +585,38 @@ def test_wvr_league_refuses_a_single_side_champion(tmp_path, monkeypatch) -> Non
     assert champion == "initial_king"
     assert table["standings"]["biased"]["balanced_wins"] == 0
     assert wvr_league.WvrLeagueConfig().randomize_rotation is True
+
+
+def test_wvr_v3_local_observation_checkpoint_and_adapter(tmp_path) -> None:
+    from skyweave.core.wvr_tactics import WVR_V3_OBSERVATION_NAMES
+    from skyweave.core.wvr_versus import WvrVersusEnv
+    from skyweave.evaluation.wvr import WvrDuel, WvrOptionPilot
+    from skyweave.training.wvr_tactics import (
+        OptionActorCritic,
+        load_wvr_tactics_checkpoint,
+        save_wvr_tactics_checkpoint,
+    )
+
+    policy = OptionActorCritic(
+        observation_dim=len(WVR_V3_OBSERVATION_NAMES),
+        n_options=WVR_N_OPTIONS,
+        hidden_sizes=(16, 16),
+        exploration_mix=0.0,
+    )
+    path = tmp_path / "v3.pt"
+    save_wvr_tactics_checkpoint(
+        path, policy, {"stage": "test", "observation_schema": "v3"}
+    )
+    loaded, metadata = load_wvr_tactics_checkpoint(path)
+    assert loaded.observation_dim == len(WVR_V3_OBSERVATION_NAMES) == 57
+    assert metadata["observation_schema"] == "v3"
+    assert tuple(metadata["observation_names"]) == WVR_V3_OBSERVATION_NAMES
+
+    pilot = WvrOptionPilot(loaded, observation_schema="v3")
+    assert pilot.size == 57 and pilot.observation_schema == "v3"
+    env = WvrVersusEnv(observation_schema="v3", max_time_s=2.0)
+    duel = WvrDuel(env, pilot, WvrOptionPilot(loaded, observation_schema="v3"))
+    duel.reset(seed=1)
+    assert duel.step()[0].shape == (57,)
+    with pytest.raises(ValueError, match="schema"):
+        WvrDuel(env, WvrOptionPilot(loaded, observation_schema="v2"), pilot)

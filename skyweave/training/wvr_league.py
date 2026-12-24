@@ -13,8 +13,8 @@ import torch
 
 from ..core.wvr_tactics import (
     WVR_N_OPTIONS,
+    WVR_OBSERVATION_SCHEMAS,
     WVR_OPTION_NAMES,
-    WVR_TACTICS_OBSERVATION_NAMES,
 )
 from ..core.wvr_versus import WvrVersusEnv
 from .bvr_duel import (
@@ -57,6 +57,7 @@ class WvrLeagueConfig:
     max_time_s: float = 90.0
     seed: int = 1201
     randomize_rotation: bool = True
+    observation_schema: str = "v2"
 
 
 def _side_observation(env: WvrVersusEnv, side: int) -> np.ndarray:
@@ -103,20 +104,25 @@ def train_wvr_versus_challenger(
 ) -> dict[str, Any]:
     """Fine-tune a challenger with symmetric self-play against a frozen king."""
     set_seed(config.seed)
+    if config.observation_schema not in WVR_OBSERVATION_SCHEMAS:
+        raise ValueError(f"Unknown WVR observation schema {config.observation_schema!r}")
+    observation_names = tuple(WVR_OBSERVATION_SCHEMAS[config.observation_schema])
     device = torch.device("cpu")
     output_path = Path(output_dir)
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     if king_checkpoint is not None:
-        source, _source_metadata = load_wvr_tactics_checkpoint(
+        source, source_metadata = load_wvr_tactics_checkpoint(
             king_checkpoint
         )
-        if source.observation_dim != len(WVR_TACTICS_OBSERVATION_NAMES):
+        if source_metadata.get("observation_schema", "v2") != config.observation_schema:
+            raise ValueError("WVR king observation schema mismatch.")
+        if source.observation_dim != len(observation_names):
             raise ValueError("WVR king observation dimension mismatch.")
         if source.n_options != WVR_N_OPTIONS:
             raise ValueError("WVR king option count mismatch.")
         policy = OptionActorCritic(
-            observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
+            observation_dim=len(observation_names),
             n_options=WVR_N_OPTIONS,
             hidden_sizes=source.hidden_sizes,
             exploration_mix=source.exploration_mix,
@@ -125,7 +131,7 @@ def train_wvr_versus_challenger(
         king = copy.deepcopy(source).to(device)
     else:
         policy = OptionActorCritic(
-            observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
+            observation_dim=len(observation_names),
             n_options=WVR_N_OPTIONS,
             hidden_sizes=config.hidden_sizes,
             exploration_mix=0.04,
@@ -137,7 +143,8 @@ def train_wvr_versus_challenger(
     metadata = {
         "stage": "wvr_versus_challenger",
         "training_mode": "model_vs_model_selfplay_king_league",
-        "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+        "observation_names": list(observation_names),
+        "observation_schema": config.observation_schema,
         "option_names": list(WVR_OPTION_NAMES),
         "observation_mode": "sensor",
         "policy_observation_uses_ground_truth_target": False,
@@ -151,13 +158,14 @@ def train_wvr_versus_challenger(
             seed=config.seed + index,
             max_time_s=config.max_time_s,
             observation_mode="sensor",
+            observation_schema=config.observation_schema,
             curriculum_mix=(not config.randomize_rotation or index % 2 == 1),
         )
         for index in range(config.num_envs)
     ]
     learner_sides = [index % 2 for index in range(config.num_envs)]
     observations_now = np.zeros(
-        (config.num_envs, len(WVR_TACTICS_OBSERVATION_NAMES)),
+        (config.num_envs, len(observation_names)),
         dtype=np.float32,
     )
     for index, env in enumerate(envs):
@@ -344,6 +352,7 @@ def train_wvr_versus_challenger(
                 episodes=config.eval_episodes,
                 seed=config.seed + completed,
                 max_time_s=config.max_time_s,
+                observation_schema=config.observation_schema,
             )
             score = _match_score(evaluation)
             record.update(
@@ -376,6 +385,7 @@ def train_wvr_versus_challenger(
         episodes=max(config.eval_episodes, config.tournament_episodes),
         seed=config.seed + 800_000,
         max_time_s=config.max_time_s,
+        observation_schema=config.observation_schema,
     )
     latest_path = checkpoint_dir / "latest.pt"
     save_wvr_tactics_checkpoint(
@@ -412,6 +422,7 @@ def _run_wvr_round_robin(
     episodes: int,
     seed: int,
     max_time_s: float,
+    observation_schema: str = "v2",
 ) -> tuple[str, dict[str, Any]]:
     loaded = {
         name: load_wvr_tactics_checkpoint(path)[0]
@@ -439,6 +450,7 @@ def _run_wvr_round_robin(
                 paired=episodes >= 2 and episodes % 2 == 0,
                 seed=seed + left_index * 10_000 + right_index * 1_000,
                 max_time_s=max_time_s,
+                observation_schema=observation_schema,
             )
             by_side = result.get("pairing", {}).get("by_candidate_a_side", {})
             standings[left]["wins"] += result["candidate_a_direct_wins"]
@@ -573,6 +585,7 @@ def train_wvr_selfplay_league(
             episodes=config.tournament_episodes,
             seed=config.seed + generation * 20_000,
             max_time_s=config.max_time_s,
+            observation_schema=config.observation_schema,
         )
         king_name = champion
         king_path = contenders[champion]
@@ -608,6 +621,7 @@ def train_wvr_selfplay_league(
             episodes=config.final_eval_episodes,
             seed=config.seed + 900_000,
             max_time_s=config.max_time_s,
+            observation_schema=config.observation_schema,
         )
     self_play_eval = evaluate_wvr_option_match(
         champion_policy,
@@ -615,6 +629,7 @@ def train_wvr_selfplay_league(
         episodes=config.final_eval_episodes,
         seed=config.seed + 950_000,
         max_time_s=config.max_time_s,
+        observation_schema=config.observation_schema,
     )
     champion_copy = output_path / "king.pt"
     save_wvr_tactics_checkpoint(
@@ -623,6 +638,8 @@ def train_wvr_selfplay_league(
         {
             "stage": "wvr_league_king",
             "training_mode": "model_vs_model_selfplay_king_league",
+            "observation_schema": config.observation_schema,
+            "observation_names": list(WVR_OBSERVATION_SCHEMAS[config.observation_schema]),
             "source_checkpoint": str(king_path),
             "initial_king_checkpoint": (
                 str(original_king_path)

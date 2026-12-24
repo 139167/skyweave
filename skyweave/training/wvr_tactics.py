@@ -21,6 +21,7 @@ from ..core.wvr_tactics import (
     OPTION_LEAD,
     OPTION_PURE,
     WVR_N_OPTIONS,
+    WVR_OBSERVATION_SCHEMAS,
     WVR_OPTION_NAMES,
     WVR_TACTICS_OBSERVATION_NAMES,
     WvrTacticsEnv,
@@ -64,6 +65,13 @@ class WvrPPOConfig:
     eval_episodes: int = 24
     max_time_s: float = 90.0
     observation_mode: str = "sensor"
+    observation_schema: str = "v2"
+
+
+def _wvr_observation_names(schema: str) -> tuple[str, ...]:
+    if schema not in WVR_OBSERVATION_SCHEMAS:
+        raise ValueError(f"Unknown WVR observation schema {schema!r}")
+    return tuple(WVR_OBSERVATION_SCHEMAS[schema])
 
 
 def _check_v2_dimensions(observation_dim: int, n_options: int) -> None:
@@ -86,17 +94,20 @@ def save_wvr_tactics_checkpoint(
     policy: OptionActorCritic,
     metadata: dict[str, Any],
 ) -> None:
-    _check_v2_dimensions(policy.observation_dim, policy.n_options)
+    schema = str(metadata.get("observation_schema", "v2"))
+    names = _wvr_observation_names(schema)
+    if policy.observation_dim != len(names) or policy.n_options != WVR_N_OPTIONS:
+        raise ValueError("WVR checkpoint dimensions do not match its observation schema")
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "format": "skyweave-wvr-tactics-v2",
-            "schema_version": 2,
+            "format": f"skyweave-wvr-tactics-{schema}",
+            "schema_version": int(schema[1:]),
             "observation_dim": policy.observation_dim,
             "n_options": policy.n_options,
             "hidden_sizes": list(policy.hidden_sizes),
-            "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+            "observation_names": list(names),
             "option_names": list(WVR_OPTION_NAMES),
             "exploration_mix": policy.exploration_mix,
             "model_state_dict": policy.state_dict(),
@@ -110,9 +121,19 @@ def load_wvr_tactics_checkpoint(
     path: str | Path,
 ) -> tuple[OptionActorCritic, dict[str, Any]]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload.get("format") != "skyweave-wvr-tactics-v2":
+    prefix = "skyweave-wvr-tactics-"
+    fmt = str(payload.get("format", ""))
+    if not fmt.startswith(prefix):
         raise ValueError("Unsupported WVR tactics checkpoint.")
-    _check_v2_schema(payload, "WVR tactics")
+    schema = fmt.removeprefix(prefix)
+    names = _wvr_observation_names(schema)
+    if (
+        payload.get("schema_version") != int(schema[1:])
+        or tuple(payload.get("observation_names", ())) != names
+        or payload.get("observation_dim") != len(names)
+        or payload.get("n_options") != WVR_N_OPTIONS
+    ):
+        raise ValueError("WVR observation schema mismatch")
     policy = OptionActorCritic(
         observation_dim=int(payload["observation_dim"]),
         n_options=int(payload["n_options"]),
@@ -120,7 +141,10 @@ def load_wvr_tactics_checkpoint(
         exploration_mix=float(payload.get("exploration_mix", 0.04)),
     )
     policy.load_state_dict(payload["model_state_dict"])
-    return policy, dict(payload.get("metadata", {}))
+    metadata = dict(payload.get("metadata", {}))
+    metadata["observation_schema"] = schema
+    metadata["observation_names"] = list(names)
+    return policy, metadata
 
 
 class WvrMoEPolicy(nn.Module):
@@ -221,12 +245,14 @@ def _collect_wvr_bc(
     seed: int,
     max_time_s: float,
     observation_mode: str,
+    observation_schema: str = "v2",
 ) -> tuple[np.ndarray, np.ndarray]:
     env = WvrTacticsEnv(
         seed=seed,
         randomize=True,
         max_time_s=max_time_s,
         observation_mode=observation_mode,
+        observation_schema=observation_schema,
         curriculum_mix=True,
     )
     observations: list[np.ndarray] = []
@@ -313,6 +339,7 @@ def evaluate_wvr_tactics(
     seed: int = 600_000,
     max_time_s: float = 90.0,
     observation_mode: str = "sensor",
+    observation_schema: str = "v2",
     start_kind: str | None = None,
 ) -> dict[str, Any]:
     device = (
@@ -325,6 +352,7 @@ def evaluate_wvr_tactics(
         randomize=True,
         max_time_s=max_time_s,
         observation_mode=observation_mode,
+        observation_schema=observation_schema,
         start_kind=start_kind,
     )
     outcomes: list[dict[str, Any]] = []
@@ -615,6 +643,7 @@ def _evaluate_with_defensive_probe(
     seed: int,
     max_time_s: float,
     observation_mode: str,
+    observation_schema: str = "v2",
 ) -> dict[str, Any]:
     evaluation = evaluate_wvr_tactics(
         policy,
@@ -622,6 +651,7 @@ def _evaluate_with_defensive_probe(
         seed=seed,
         max_time_s=max_time_s,
         observation_mode=observation_mode,
+        observation_schema=observation_schema,
     )
     evaluation["defensive_probe"] = evaluate_wvr_tactics(
         policy,
@@ -629,6 +659,7 @@ def _evaluate_with_defensive_probe(
         seed=seed + 500,
         max_time_s=max_time_s,
         observation_mode=observation_mode,
+        observation_schema=observation_schema,
         start_kind="defensive",
     )
     return evaluation
@@ -845,6 +876,7 @@ def evaluate_wvr_option_match(
     max_time_s: float = 90.0,
     start_kind: str | None = None,
     curriculum_mix: bool = False,
+    observation_schema: str = "v2",
 ) -> dict[str, Any]:
     """Model-vs-model option duel; both sides use canonical dwell/search rules."""
     schedule = MatchSchedule(episodes, seed, paired)
@@ -852,10 +884,12 @@ def evaluate_wvr_option_match(
         seed=seed,
         max_time_s=max_time_s,
         observation_mode="sensor",
+        observation_schema=observation_schema,
         curriculum_mix=curriculum_mix,
         start_kind=start_kind,
     )
-    pilot_a, pilot_b = WvrOptionPilot(policy_a), WvrOptionPilot(policy_b)
+    pilot_a = WvrOptionPilot(policy_a, observation_schema=observation_schema)
+    pilot_b = WvrOptionPilot(policy_b, observation_schema=observation_schema)
     a_wins = b_wins = timeouts = mutual = 0
     a_shots = b_shots = a_hits = b_hits = 0
     a_reward = b_reward = 0.0
@@ -977,14 +1011,15 @@ def train_wvr_tactics(
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     policy = OptionActorCritic(
-        observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
+        observation_dim=len(_wvr_observation_names(config.observation_schema)),
         n_options=WVR_N_OPTIONS,
         hidden_sizes=config.hidden_sizes,
         exploration_mix=0.04,
     )
     metadata = {
         "stage": "wvr_tactics_bc",
-        "observation_names": list(WVR_TACTICS_OBSERVATION_NAMES),
+        "observation_names": list(_wvr_observation_names(config.observation_schema)),
+        "observation_schema": config.observation_schema,
         "option_names": list(WVR_OPTION_NAMES),
         "observation_mode": config.observation_mode,
         "policy_observation_uses_ground_truth_target": bool(
@@ -997,6 +1032,7 @@ def train_wvr_tactics(
         seed=config.seed + 20_000,
         max_time_s=config.max_time_s,
         observation_mode=config.observation_mode,
+        observation_schema=config.observation_schema,
     )
     bc_loss = _train_weighted_bc(
         policy,
@@ -1012,6 +1048,7 @@ def train_wvr_tactics(
         seed=config.seed + 30_000,
         max_time_s=config.max_time_s,
         observation_mode=config.observation_mode,
+        observation_schema=config.observation_schema,
     )
     save_wvr_tactics_checkpoint(
         checkpoint_dir / "post_bc.pt",
@@ -1032,6 +1069,7 @@ def train_wvr_tactics(
             seed=config.seed + index,
             randomize=True,
             observation_mode=config.observation_mode,
+            observation_schema=config.observation_schema,
             max_time_s=config.max_time_s,
             curriculum_mix=True,
         )
@@ -1152,6 +1190,7 @@ def train_wvr_tactics(
                 seed=config.seed + completed,
                 max_time_s=config.max_time_s,
                 observation_mode=config.observation_mode,
+                observation_schema=config.observation_schema,
             )
             score = _wvr_score(evaluation)
             record.update(
@@ -1188,6 +1227,7 @@ def train_wvr_tactics(
         seed=config.seed + 800_000,
         max_time_s=config.max_time_s,
         observation_mode=config.observation_mode,
+        observation_schema=config.observation_schema,
     )
     save_wvr_tactics_checkpoint(
         checkpoint_dir / "latest.pt",
