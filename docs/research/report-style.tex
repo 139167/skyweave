@@ -1,0 +1,72 @@
+\usepackage[margin=19mm,top=22mm,bottom=21mm,headheight=24pt]{geometry}
+\usepackage{booktabs,tabularx,array,amsmath,graphicx,lastpage}
+\usepackage[table]{xcolor}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepackage{fancyhdr}
+\pgfplotsset{compat=1.18}
+\tcbuselibrary{skins,breakable}
+\definecolor{ink}{HTML}{102A43}
+\definecolor{sea}{HTML}{007C83}
+\definecolor{deepsea}{HTML}{005B63}
+\definecolor{warm}{HTML}{D36B34}
+\definecolor{rose}{HTML}{B23A48}
+\definecolor{gold}{HTML}{C9972C}
+\definecolor{slate}{HTML}{526777}
+\definecolor{mist}{HTML}{F3F7F8}
+\definecolor{wash}{HTML}{E8F4F3}
+\definecolor{rowtint}{HTML}{F6FAFA}
+\definecolor{linegray}{HTML}{D8E2E6}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.2pt}
+\renewcommand{\arraystretch}{1.18}
+\setlength{\tabcolsep}{4.5pt}
+\newcommand{\reportcode}{0000}
+\newcommand{\reportpages}{3}
+\newcommand{\reportsubtitle}{研究简报}
+\newcommand{\reportfooter}{Skyweave Research}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{{\sffamily\bfseries\color{sea}SKYWEAVE}\hspace{2.4mm}{\small\color{slate}RESEARCH NOTE \reportcode}}
+\fancyhead[R]{{\small\color{slate}\reportsubtitle}}
+\fancyfoot[L]{{\footnotesize\color{slate}\reportfooter}}
+\fancyfoot[R]{{\sffamily\bfseries\color{sea}\thepage\,/\,\reportpages}}
+\renewcommand{\headrulewidth}{0.35pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{linegray}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\newcommand{\sectionhead}[2]{%
+  \par\vspace{2.2mm}\noindent
+  \colorbox{wash}{\makebox[8.5mm][c]{\sffamily\bfseries\color{sea}#1}}%
+  \hspace{2.4mm}{\sffamily\bfseries\large\color{ink}#2}\par\vspace{0.2mm}}
+\newcommand{\leadbox}[3][sea]{%
+  \begin{tcolorbox}[enhanced,breakable,colback=#1!7,colframe=#1!35,boxrule=0.6pt,arc=2.2mm,
+    left=3.2mm,right=3.2mm,top=2.4mm,bottom=2.4mm,before skip=1.8mm,after skip=1.8mm]
+    {\sffamily\bfseries\color{deepsea}#2}\par\vspace{0.6mm}#3
+  \end{tcolorbox}}
+\newcommand{\notebox}[2]{%
+  \begin{tcolorbox}[enhanced,breakable,colback=mist,colframe=linegray,boxrule=0.45pt,arc=1.8mm,
+    left=2.6mm,right=2.6mm,top=1.8mm,bottom=1.8mm,before skip=1mm,after skip=1.2mm]
+    {\footnotesize\color{slate}#1}\par #2
+  \end{tcolorbox}}
+\newcommand{\metriccard}[5]{%
+  \begin{tcolorbox}[enhanced,width=#1,colback=white,colframe=#2!32,boxrule=0.7pt,arc=2.2mm,
+    left=2.8mm,right=2.8mm,top=2mm,bottom=2mm,before skip=0pt,after skip=0pt]
+    {\sffamily\bfseries\fontsize{20}{23}\selectfont\color{#2}#3}\par
+    {\small\bfseries\color{ink}#4}\par
+    {\scriptsize\color{slate}#5}
+  \end{tcolorbox}}
+\newcommand{\badge}[2]{{\sffamily\bfseries\small\color{#1}#2}}
+\newcommand{\figurecaption}[2]{{\footnotesize\color{slate}\textbf{#1}\quad #2\par}}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\titleband}[3]{%
+  \begin{tcolorbox}[enhanced,colback=ink,colframe=ink,arc=2mm,
+    left=5mm,right=5mm,top=3.6mm,bottom=3.6mm,before skip=0pt,after skip=2mm]
+    {\sffamily\bfseries\small\color{sea!45}RESEARCH NOTE\enspace\color{white!70}#1}\par\vspace{1mm}
+    {\sffamily\bfseries\fontsize{23}{29}\selectfont\color{white}#2}\par\vspace{1.2mm}
+    {\small\color{white!72}#3}
+  \end{tcolorbox}}
+\newtcolorbox{figurecard}{enhanced,colback=white,colframe=linegray,boxrule=0.5pt,arc=2mm,
+  left=2mm,right=2mm,top=2mm,bottom=2mm,before skip=1.4mm,after skip=1.2mm}
+\setlength{\parskip}{3.6pt}
