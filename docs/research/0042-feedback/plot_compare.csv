@@ -1,0 +1,8 @@
+pair,v2,v3
+heading_left,15.0,14.5
+climb_only,16.0,57.0
+decel_only,11.0,10.5
+heading_altitude_climb,17.0,35.5
+heading_speed_left,14.5,14.0
+descent_accel,10.5,24.5
+heading_climb_decel,17.5,41.5

@@ -1,0 +1,149 @@
+% Compile with XeLaTeX from this directory.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\input{../report-style.tex}
+\renewcommand{\reportcode}{0042}
+\renewcommand{\reportpages}{3}
+\renewcommand{\reportsubtitle}{有效垂直速度反馈}
+\renewcommand{\reportfooter}{修掉漂移，同时暴露收敛速度代价}
+\begin{document}
+\color{ink}
+\titleband{0042 · ALTITUDE FEEDBACK REPAIR}{接上真正的垂直速度}{JSBSim v3：滚转、俯仰与油门之外，先修正反馈信号}
+
+\leadbox[sea]{根因修复有效，但收敛变慢}{0041 开发复核中，\texttt{v3} 的七项新机动全部持续稳定（\texttt{v2} 为 6/7），两次取消保持通过；0039 回归也保持七项持续稳定和两个保持通过。代价是高度回路收敛显著变慢：0041 的 \texttt{climb\_only} 从 16 秒增至 57 秒，连续日程稳定条数由 \texttt{v2} 的 3/4 降为 2/4。0041 已用于诊断，不算新的独立确认。}
+
+\noindent
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{sea}{7 / 7}{0041 开发集持续稳定}{从 v2 的 6/7 修复}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{warm}{7 / 7}{0039 回归持续稳定}{稳定后离开点均为 0}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{rose}{57.0 s}{爬升 600 m 首次稳定}{v2 为 16.0 s}
+\end{minipage}
+
+\sectionhead{01}{问题不是增益，读错了反馈信号}
+
+在 JSBSim 1.3.3 的 F-16 模型中逐物理子步读取属性，下降时得到：
+
+\begin{figurecard}
+\begin{center}
+\begin{tikzpicture}[font=\small,
+  pbox/.style={rounded corners=2mm,minimum width=49mm,minimum height=18mm,align=center,inner sep=2.5mm}]
+  \node[pbox,draw=rose!45,fill=rose!6] at (0,0) {\textbf{\texttt{velocities/vd-fps}}\\[1mm]{\color{rose}\bfseries 恒为 0.0}};
+  \node[pbox,draw=sea!45,fill=sea!7] at (110mm,0) {\textbf{\texttt{velocities/h-dot-fps}}\\[1mm]{\color{deepsea}\bfseries $-61.51$ ft/s $\approx -18.75$ m/s}};
+  \draw[->,line width=1.2pt,slate] (27mm,0) -- (81mm,0);
+  \node[above=2mm,font=\scriptsize,text=slate] at (54mm,0) {同一状态};
+\end{tikzpicture}
+\end{center}
+\figurecaption{图 1}{\texttt{v2} 的 \texttt{climb\_rate\_mps} 读取第一个属性，所以航迹角回授和坡度补偿后的俯仰回路长期看见“爬升率为零”。}
+\end{figurecard}
+
+\leadbox[warm]{\texttt{v3} 只改一个读数}{保留 \texttt{v2} 的全部增益、积分和限幅，把 \texttt{climb\_rate\_mps} 改为 \texttt{velocities/h-dot-fps} 乘 \texttt{FT\_TO\_M}。向上为正，下降为负。没有在本轮同时调其他增益，便于把变化归因于有效反馈。}
+
+\textbf{为什么旧的假性稳定会消失。} 下降加加速时，飞机接近目标高度仍有向下惯性。有效爬升率反馈让俯仰内环看到实际航迹角，提前减小下降角并拉起；但原有外环增益按“直接给俯仰角”的旧行为调过，现在成为真正的级联高度/航迹角回路，时间常数变长。结果是越界消失，但首次稳定推迟。
+
+\textbf{历史版本保留。} \texttt{legacy}、\texttt{v2}、\texttt{v3} 三套内环可切换。\texttt{JSBSimF16FDM} 默认改为 \texttt{v3}；实验命令显式选择控制器版本，0039/0040/0041 归档各自可复现。
+
+\newpage
+\sectionhead{02}{0041 开发复核：七项都持续通过，但多项明显变慢}
+\begin{figurecard}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  width=.92\linewidth,height=62mm,ybar,bar width=8pt,
+  symbolic x coords={heading_left,climb_only,decel_only,heading_altitude_climb,heading_speed_left,descent_accel,heading_climb_decel},
+  xtick=data,xticklabels={左转,爬升,减速,转向+爬升,转向+减速,下降+加速,三项组合},
+  x tick label style={font=\scriptsize},
+  ymin=0,ymax=64,ylabel={首次稳定 s},ylabel style={font=\small},
+  tick label style={font=\scriptsize},axis lines=left,axis line style={slate},
+  ymajorgrids,grid style={linegray!65},enlarge x limits=.10,
+  legend style={at={(0.5,0.99)},anchor=north,draw=none,font=\scriptsize,legend columns=2}]
+\addplot[draw=none,fill=warm!58] table[x=pair,y=v2,col sep=comma]{plot_compare.csv};
+\addplot[draw=none,fill=sea!80] table[x=pair,y=v3,col sep=comma]{plot_compare.csv};
+\legend{v2,v3}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\figurecaption{图 2}{0041 七项新机动首次稳定时间。v3 七项之后都不再离开容差；v2 的 \texttt{descent\_accel} 曾离开 23 点。}
+\end{figurecard}
+
+\small
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}lrrrrl@{}}
+\toprule
+\textbf{新机动} & \textbf{v2 首次 s} & \textbf{v2 离开点} & \textbf{v3 首次 s} & \textbf{v3 离开点} & \textbf{v3 末误差 ° / m / m/s}\\
+\midrule
+heading\_left & 15.0 & 0 & 14.5 & 0 & 0.00 / 1.1 / $-0.16$\\
+climb\_only & 16.0 & 0 & 57.0 & 0 & 0.00 / 33.1 / $-1.40$\\
+decel\_only & 11.0 & 0 & 10.5 & 0 & 0.00 / 8.6 / $-0.43$\\
+heading\_altitude\_climb & 17.0 & 0 & 35.5 & 0 & 0.00 / 38.5 / $-2.04$\\
+heading\_speed\_left & 14.5 & 0 & 14.0 & 0 & 0.00 / 5.9 / $+0.03$\\
+\textbf{descent\_accel} & 10.5 & \textbf{23} & 24.5 & \textbf{0} & $-0.01$ / 8.9 / $+0.03$\\
+heading\_climb\_decel & 17.5 & 0 & 41.5 & 0 & 0.18 / 14.1 / $-1.55$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 1}{v3 把 \texttt{descent\_accel} 从“首次稳定后又越界”修成持续稳定；但高度相关机动的首次稳定时间普遍增加。}
+
+\leadbox[sea]{0039 回归同样持续稳定}{v3 在 0039 原七项上全部持续稳定：航向 9.5 s、高度 54.0 s、速度 9.0 s、航向加高度 38.5 s、航向加速度 11.0 s、高度加速度 35.5 s、三维组合 35.5 s。两次取消保持通过，延迟与清理、重置一致。代价是延迟日程仅最后版本 8 在 95.0 s 前稳定，其余三条被打断；保持最大漂移均未超过容差。}
+
+\vfill
+\noindent
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{sea}{6\,→\,7}{0041 持续通过机动}{稳定后越界全部消失}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{warm}{23\,→\,0}{下降加加速越界点}{首次稳定推迟至 24.5 s}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.318\linewidth}\vspace{0pt}
+\metriccard{\linewidth}{rose}{16\,→\,57 s}{爬升机动时间代价}{正确反馈尚未重新调增益}
+\end{minipage}
+
+\newpage
+\small
+\setlength{\parskip}{2.5pt}
+\setlength{\tabcolsep}{3.2pt}
+\renewcommand{\arraystretch}{1.08}
+\sectionhead{03}{连续改令：稳定性上升，响应速度下降}
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}llll@{}}
+\toprule
+\textbf{日程} & \textbf{控制器} & \textbf{延迟生效指令结果} & \textbf{取消保持}\\
+\midrule
+0041 新日程 & v2 & 20.5 稳定；54.0 稳定；78.0 稳定；版本 7 未稳定 & 2/2 通过\\
+0041 新日程 & v3 & 版本 1、3 被打断；84.0 稳定；117.5 稳定 & 2/2 通过\\
+0039 回归 & v2 & 18.5 稳定；版本 3 打断；62.5 稳定；87.5 稳定 & 2/2 通过\\
+0039 回归 & v3 & 版本 1、3、5 被打断；版本 8 在 95.0 稳定 & 2/2 通过\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 2}{固定日程不因控制器变慢而延长。v3 的每次首次稳定都更久，短窗口内更多指令被下一改令或取消覆盖。}
+
+\textbf{如何解释这个权衡。} 0042 的目标是验证“有效垂直速度反馈”能否修复越界；通过同时不调整增益，得到最直接归因。结果表明问题确实来自读错属性，而不是该模型完全不可控。现在已有正确反馈，后续可在新版本中重新选择外环高度增益、航迹角阻尼与限速，使阶跃时间回到十几秒，同时保持零越界。那属于新的参数版本，必须另立协议。
+
+\sectionhead{04}{评分与检查}
+\begin{center}
+\rowcolors{2}{rowtint}{white}
+\begin{tabularx}{\linewidth}{@{}llllr@{}}
+\toprule
+\textbf{日程 / v3 延迟组} & \textbf{机上全部步} & \textbf{同 200 步机上} & \textbf{同 200 步发布方} & \textbf{版本不同步}\\
+\midrule
+0041 新日程 & 33.93 / 132.28 / 2.47 & 40.67 / 156.58 / 2.80 & 71.18 / 251.09 / 4.07 & 37\\
+0039 回归 & 13.81 / 94.43 / 3.39 & 16.49 / 110.04 / 3.89 & 30.12 / 98.94 / 3.97 & 33\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\figurecaption{表 3}{三元组为航向 °、高度 m、速度 m/s。v3 的高度/速度误差与 v2 不同量级，不能只看“是否稳定”而忽略收敛时间和连续跟踪误差。}
+
+\begin{tcolorbox}[enhanced,colback=ink,colframe=ink,arc=2mm,left=4mm,right=4mm,top=2.8mm,bottom=2.8mm]
+{\sffamily\bfseries\large\color{white}当前决定与下一步}\par\vspace{1mm}
+{\color{white!84}\texttt{v3} 已修复高度反馈信号并消除已知持续越界，但不能称为泛化完成：0041 是诊断集，且收敛速度回退。下一步先提交新的 0043 独立日程验证 \texttt{v3}；若速度仍不满足连续改令，再发布带新参数版本的控制器，并用另一组新目标确认。}\par\vspace{1mm}
+{\scriptsize\color{white!58}两套档案共 40 段飞行、9,600 条状态；独立复算与重放逐项一致。22 项指令/跟踪/JSBSim 定向测试通过。}
+\end{tcolorbox}
+\vfill
+\note{复查\quad 0042 两套档案共 9,600 条状态、116 条事件、80 次命令评估与 8 个保持窗口。独立脚本与双后端重放均通过。}
+\note{边界\quad 0042 只验证反馈信号修正；新增益版本与新的独立留出日程须另立实验。}
+\end{document}
