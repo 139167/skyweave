@@ -1,0 +1,610 @@
+{
+  "protocol": "order_tracking_v1",
+  "dt_s": 0.5,
+  "steps_per_flight": 240,
+  "horizon_s": 120.0,
+  "tolerances": {
+    "heading_deg": 2.0,
+    "altitude_m": 50.0,
+    "speed_mps": 5.0
+  },
+  "dwell_samples": 4,
+  "hold_window_s": 10.0,
+  "versions": {
+    "python": "3.12.13",
+    "numpy": "2.5.5",
+    "jsbsim": "1.3.3"
+  },
+  "backends": {
+    "kinematic": {
+      "maneuvers": {
+        "heading": {
+          "axes": [
+            "heading_deg"
+          ],
+          "status": "stable",
+          "stable_s": 5.0,
+          "execution_to_stable_s": 5.0,
+          "max_inside_samples": 234,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 0.0,
+            "speed_mps": 2.842170943040401e-14
+          }
+        },
+        "altitude": {
+          "axes": [
+            "altitude_m"
+          ],
+          "status": "stable",
+          "stable_s": 15.0,
+          "execution_to_stable_s": 15.0,
+          "max_inside_samples": 214,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 2.9927869036328048e-06,
+            "speed_mps": -2.842170943040401e-14
+          }
+        },
+        "speed": {
+          "axes": [
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 3.0,
+          "execution_to_stable_s": 3.0,
+          "max_inside_samples": 238,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 0.0,
+            "speed_mps": 2.842170943040401e-14
+          }
+        },
+        "heading_altitude": {
+          "axes": [
+            "heading_deg",
+            "altitude_m"
+          ],
+          "status": "stable",
+          "stable_s": 15.0,
+          "execution_to_stable_s": 15.0,
+          "max_inside_samples": 214,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 2.9926077331765555e-06,
+            "speed_mps": -5.684341886080802e-14
+          }
+        },
+        "heading_speed": {
+          "axes": [
+            "heading_deg",
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 6.0,
+          "execution_to_stable_s": 6.0,
+          "max_inside_samples": 232,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 0.0,
+            "speed_mps": -5.684341886080802e-14
+          }
+        },
+        "altitude_speed": {
+          "axes": [
+            "altitude_m",
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 15.0,
+          "execution_to_stable_s": 15.0,
+          "max_inside_samples": 214,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 2.9715047276113182e-06,
+            "speed_mps": 2.842170943040401e-14
+          }
+        },
+        "heading_altitude_speed": {
+          "axes": [
+            "heading_deg",
+            "altitude_m",
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 15.0,
+          "execution_to_stable_s": 15.0,
+          "max_inside_samples": 214,
+          "final_error": {
+            "heading_deg": 0.0,
+            "altitude_m": 2.971626599901356e-06,
+            "speed_mps": -5.684341886080802e-14
+          }
+        }
+      },
+      "relay": {
+        "ignored_deliveries_match_clean": true,
+        "reset_replay_match": true,
+        "immediate": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 5,
+            "cancelled": 2,
+            "duplicate": 1
+          },
+          "tracking_mae": {
+            "heading_deg": 3.5858672002091656,
+            "altitude_m": 42.734924453205046,
+            "speed_mps": 1.575123891347051
+          },
+          "command_statuses": {
+            "interrupted": 1,
+            "stable": 4
+          },
+          "holds_within_tolerance": 2,
+          "version_mismatch_steps": 0,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 4.303040640250999,
+            "altitude_m": 51.28190934384605,
+            "speed_mps": 1.8901486696164613
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 4.303040640250999,
+            "altitude_m": 51.28190934384605,
+            "speed_mps": 1.8901486696164613
+          }
+        },
+        "delayed": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 4,
+            "cancelled": 2,
+            "stale": 1,
+            "duplicate": 1
+          },
+          "tracking_mae": {
+            "heading_deg": 4.831677345333105,
+            "altitude_m": 50.457008180724955,
+            "speed_mps": 1.5828053133292337
+          },
+          "command_statuses": {
+            "stable": 4
+          },
+          "holds_within_tolerance": 2,
+          "version_mismatch_steps": 33,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 19.448012814399725,
+            "altitude_m": 82.32106980256471,
+            "speed_mps": 2.749136886783438
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 5.798012814399726,
+            "altitude_m": 60.402835422063056,
+            "speed_mps": 1.8993656357882087
+          }
+        },
+        "clean": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 4,
+            "cancelled": 2
+          },
+          "tracking_mae": {
+            "heading_deg": 4.831677345333105,
+            "altitude_m": 50.457008180724955,
+            "speed_mps": 1.5828053133292337
+          },
+          "command_statuses": {
+            "stable": 4
+          },
+          "holds_within_tolerance": 2,
+          "version_mismatch_steps": 33,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 19.448012814399725,
+            "altitude_m": 82.32106980256471,
+            "speed_mps": 2.749136886783438
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 5.798012814399726,
+            "altitude_m": 60.402835422063056,
+            "speed_mps": 1.8993656357882087
+          }
+        },
+        "commands": [
+          {
+            "version": 1,
+            "issued_s": 0.0,
+            "received_s": 0.0,
+            "applied_s": 0.0,
+            "status": "stable",
+            "stable_s": 15.0,
+            "receive_to_applied_s": 0.0,
+            "execution_to_stable_s": 15.0,
+            "issue_to_stable_s": 15.0
+          },
+          {
+            "version": 3,
+            "issued_s": 24.0,
+            "received_s": 24.35,
+            "applied_s": 24.5,
+            "status": "stable",
+            "stable_s": 35.0,
+            "receive_to_applied_s": 0.14999999999999858,
+            "execution_to_stable_s": 10.5,
+            "issue_to_stable_s": 11.0
+          },
+          {
+            "version": 5,
+            "issued_s": 52.0,
+            "received_s": 52.3,
+            "applied_s": 52.5,
+            "status": "stable",
+            "stable_s": 63.5,
+            "receive_to_applied_s": 0.20000000000000284,
+            "execution_to_stable_s": 11.0,
+            "issue_to_stable_s": 11.5
+          },
+          {
+            "version": 8,
+            "issued_s": 78.0,
+            "received_s": 78.45,
+            "applied_s": 78.5,
+            "status": "stable",
+            "stable_s": 89.5,
+            "receive_to_applied_s": 0.04999999999999716,
+            "execution_to_stable_s": 11.0,
+            "issue_to_stable_s": 11.5
+          }
+        ],
+        "holds": [
+          {
+            "version": 4,
+            "outcome": "cancelled",
+            "issued_s": 42.0,
+            "received_s": 42.25,
+            "applied_s": 42.5,
+            "target": {
+              "heading_rad": -1.0471975511965965,
+              "altitude_m": 4211.594295252021,
+              "speed_mps": 229.99987646145928,
+              "flight_path_angle_rad": null
+            },
+            "window_s": 10.0,
+            "complete_window": true,
+            "samples": 20,
+            "within_tolerance": true,
+            "max_abs_error": {
+              "heading_deg": 0.0,
+              "altitude_m": 0.0,
+              "speed_mps": 0.0
+            }
+          },
+          {
+            "version": 7,
+            "outcome": "cancelled",
+            "issued_s": 68.0,
+            "received_s": 68.2,
+            "applied_s": 68.5,
+            "target": {
+              "heading_rad": 0.0,
+              "altitude_m": 4017.5205837093563,
+              "speed_mps": 219.99997549716645,
+              "flight_path_angle_rad": null
+            },
+            "window_s": 10.0,
+            "complete_window": true,
+            "samples": 20,
+            "within_tolerance": true,
+            "max_abs_error": {
+              "heading_deg": 0.0,
+              "altitude_m": 0.0,
+              "speed_mps": 0.0
+            }
+          }
+        ]
+      }
+    },
+    "jsbsim": {
+      "maneuvers": {
+        "heading": {
+          "axes": [
+            "heading_deg"
+          ],
+          "status": "stable",
+          "stable_s": 9.0,
+          "execution_to_stable_s": 9.0,
+          "max_inside_samples": 7,
+          "final_error": {
+            "heading_deg": -3.4628716531025456,
+            "altitude_m": -36.54256071846794,
+            "speed_mps": -5.4716115514135595
+          }
+        },
+        "altitude": {
+          "axes": [
+            "altitude_m"
+          ],
+          "status": "stable",
+          "stable_s": 36.0,
+          "execution_to_stable_s": 36.0,
+          "max_inside_samples": 5,
+          "final_error": {
+            "heading_deg": 3.233960231560194,
+            "altitude_m": -347.38037256492953,
+            "speed_mps": -2.5952887435664422
+          }
+        },
+        "speed": {
+          "axes": [
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 6.5,
+          "execution_to_stable_s": 6.5,
+          "max_inside_samples": 7,
+          "final_error": {
+            "heading_deg": -7.00932254387153e-05,
+            "altitude_m": 30.80095938492377,
+            "speed_mps": -36.49102936675246
+          }
+        },
+        "heading_altitude": {
+          "axes": [
+            "heading_deg",
+            "altitude_m"
+          ],
+          "status": "stable",
+          "stable_s": 68.5,
+          "execution_to_stable_s": 68.5,
+          "max_inside_samples": 5,
+          "final_error": {
+            "heading_deg": -1.96406591806731,
+            "altitude_m": -33.03326206405745,
+            "speed_mps": -9.158155191142015
+          }
+        },
+        "heading_speed": {
+          "axes": [
+            "heading_deg",
+            "speed_mps"
+          ],
+          "status": "stable",
+          "stable_s": 28.0,
+          "execution_to_stable_s": 28.0,
+          "max_inside_samples": 5,
+          "final_error": {
+            "heading_deg": -1.4173577476721948,
+            "altitude_m": 47.744888503768834,
+            "speed_mps": -0.30583205892551746
+          }
+        },
+        "altitude_speed": {
+          "axes": [
+            "altitude_m",
+            "speed_mps"
+          ],
+          "status": "unsettled",
+          "stable_s": null,
+          "execution_to_stable_s": null,
+          "max_inside_samples": 3,
+          "final_error": {
+            "heading_deg": -4.682628352129563,
+            "altitude_m": -367.47518811809186,
+            "speed_mps": 19.877127012368163
+          }
+        },
+        "heading_altitude_speed": {
+          "axes": [
+            "heading_deg",
+            "altitude_m",
+            "speed_mps"
+          ],
+          "status": "unsettled",
+          "stable_s": null,
+          "execution_to_stable_s": null,
+          "max_inside_samples": 3,
+          "final_error": {
+            "heading_deg": 3.2248045248892967,
+            "altitude_m": -123.03992875347467,
+            "speed_mps": 16.330386321010764
+          }
+        }
+      },
+      "relay": {
+        "ignored_deliveries_match_clean": true,
+        "reset_replay_match": true,
+        "immediate": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 5,
+            "cancelled": 2,
+            "duplicate": 1
+          },
+          "tracking_mae": {
+            "heading_deg": 10.932422516155482,
+            "altitude_m": 219.22113327693074,
+            "speed_mps": 11.335228824249956
+          },
+          "command_statuses": {
+            "interrupted": 4,
+            "unsettled": 1
+          },
+          "holds_within_tolerance": 0,
+          "version_mismatch_steps": 0,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 12.562807624112175,
+            "altitude_m": 228.23668567319143,
+            "speed_mps": 12.297038407928328
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 12.562807624112175,
+            "altitude_m": 228.23668567319143,
+            "speed_mps": 12.297038407928328
+          }
+        },
+        "delayed": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 4,
+            "cancelled": 2,
+            "stale": 1,
+            "duplicate": 1
+          },
+          "tracking_mae": {
+            "heading_deg": 16.416237532248704,
+            "altitude_m": 222.07591732120957,
+            "speed_mps": 11.60499139268194
+          },
+          "command_statuses": {
+            "interrupted": 3,
+            "unsettled": 1
+          },
+          "holds_within_tolerance": 0,
+          "version_mismatch_steps": 33,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 31.73373989420112,
+            "altitude_m": 251.2080384538029,
+            "speed_mps": 12.245158742377818
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 18.907926603662325,
+            "altitude_m": 235.19234264313138,
+            "speed_mps": 12.792286553161711
+          }
+        },
+        "clean": {
+          "steps": 240,
+          "horizon_s": 120.0,
+          "outcomes": {
+            "applied": 4,
+            "cancelled": 2
+          },
+          "tracking_mae": {
+            "heading_deg": 16.416237532248704,
+            "altitude_m": 222.07591732120957,
+            "speed_mps": 11.60499139268194
+          },
+          "command_statuses": {
+            "interrupted": 3,
+            "unsettled": 1
+          },
+          "holds_within_tolerance": 0,
+          "version_mismatch_steps": 33,
+          "issuer_scored_steps": 200,
+          "issuer_mae": {
+            "heading_deg": 31.73373989420112,
+            "altitude_m": 251.2080384538029,
+            "speed_mps": 12.245158742377818
+          },
+          "matched_tracking_mae": {
+            "heading_deg": 18.907926603662325,
+            "altitude_m": 235.19234264313138,
+            "speed_mps": 12.792286553161711
+          }
+        },
+        "commands": [
+          {
+            "version": 1,
+            "issued_s": 0.0,
+            "received_s": 0.0,
+            "applied_s": 0.0,
+            "status": "interrupted",
+            "stable_s": null,
+            "receive_to_applied_s": 0.0,
+            "execution_to_stable_s": null,
+            "issue_to_stable_s": null
+          },
+          {
+            "version": 3,
+            "issued_s": 24.0,
+            "received_s": 24.35,
+            "applied_s": 24.5,
+            "status": "interrupted",
+            "stable_s": null,
+            "receive_to_applied_s": 0.14999999999999858,
+            "execution_to_stable_s": null,
+            "issue_to_stable_s": null
+          },
+          {
+            "version": 5,
+            "issued_s": 52.0,
+            "received_s": 52.3,
+            "applied_s": 52.5,
+            "status": "interrupted",
+            "stable_s": null,
+            "receive_to_applied_s": 0.20000000000000284,
+            "execution_to_stable_s": null,
+            "issue_to_stable_s": null
+          },
+          {
+            "version": 8,
+            "issued_s": 78.0,
+            "received_s": 78.45,
+            "applied_s": 78.5,
+            "status": "unsettled",
+            "stable_s": null,
+            "receive_to_applied_s": 0.04999999999999716,
+            "execution_to_stable_s": null,
+            "issue_to_stable_s": null
+          }
+        ],
+        "holds": [
+          {
+            "version": 4,
+            "outcome": "cancelled",
+            "issued_s": 42.0,
+            "received_s": 42.25,
+            "applied_s": 42.5,
+            "target": {
+              "heading_rad": -0.43536107148535663,
+              "altitude_m": 4558.944646398175,
+              "speed_mps": 257.4382514427733,
+              "flight_path_angle_rad": null
+            },
+            "window_s": 10.0,
+            "complete_window": true,
+            "samples": 20,
+            "within_tolerance": false,
+            "max_abs_error": {
+              "heading_deg": 7.822117966422808,
+              "altitude_m": 273.9686371376574,
+              "speed_mps": 6.190013818924626
+            }
+          },
+          {
+            "version": 7,
+            "outcome": "cancelled",
+            "issued_s": 68.0,
+            "received_s": 68.2,
+            "applied_s": 68.5,
+            "target": {
+              "heading_rad": 0.035677560304113065,
+              "altitude_m": 3913.46771626634,
+              "speed_mps": 238.11559165001003,
+              "flight_path_angle_rad": null
+            },
+            "window_s": 10.0,
+            "complete_window": true,
+            "samples": 20,
+            "within_tolerance": false,
+            "max_abs_error": {
+              "heading_deg": 8.103809714796972,
+              "altitude_m": 246.7745075440498,
+              "speed_mps": 11.32759926173432
+            }
+          }
+        ]
+      }
+    }
+  }
+}
