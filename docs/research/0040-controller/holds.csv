@@ -1,0 +1,5 @@
+backend,version,within_tolerance,complete_window,window_s,samples,max_heading_error_deg,max_altitude_error_m,max_speed_error_mps
+kinematic,4,1,1,10.0,20,0.0,0.0,0.0
+kinematic,7,1,1,10.0,20,0.0,0.0,0.0
+jsbsim,4,1,1,10.0,20,1.0783952714446414,39.794032841089575,2.812355050278512
+jsbsim,7,1,1,10.0,20,0.06105971451721764,26.372101311582355,0.7273344663466901

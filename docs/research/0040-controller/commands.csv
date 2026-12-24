@@ -1,0 +1,9 @@
+backend,group,version,status,stable_s,receive_to_applied_s,execution_to_stable_s,issue_to_stable_s
+kinematic,delayed,1,stable,15.0,0.0,15.0,15.0
+kinematic,delayed,3,stable,35.0,0.14999999999999858,10.5,11.0
+kinematic,delayed,5,stable,63.5,0.20000000000000284,11.0,11.5
+kinematic,delayed,8,stable,89.5,0.04999999999999716,11.0,11.5
+jsbsim,delayed,1,stable,18.5,0.0,18.5,18.5
+jsbsim,delayed,3,interrupted,,0.14999999999999858,,
+jsbsim,delayed,5,stable,62.5,0.20000000000000284,10.0,10.5
+jsbsim,delayed,8,stable,87.5,0.04999999999999716,9.0,9.5
