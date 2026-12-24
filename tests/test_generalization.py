@@ -73,3 +73,31 @@ def test_v2_heldout_run_records_one_sustained_failure_and_unsettled_final_order(
 def test_heldout_rejects_unknown_controller():
     with pytest.raises(ValueError, match="Unknown JSBSim controller"):
         generalization.validate_generalization("jsbsim", jsbsim_controller="unknown")
+
+
+def test_v3_valid_vertical_speed_feedback_repairs_heldout_sustaining():
+    report = generalization.validate_generalization("jsbsim", jsbsim_controller="v3")
+    backend = report["backends"]["jsbsim"]
+    assert backend["relay"]["ignored_deliveries_match_clean"] is True
+    assert backend["relay"]["reset_replay_match"] is True
+    for name, summary in backend["maneuvers"].items():
+        assert summary["status"] == "stable", name
+        rows = report["trials"]["jsbsim"]["maneuvers"][name]["steps"]
+        axes = summary["axes"]
+        for row in rows:
+            if row["time_s"] + report["dt_s"] >= summary["stable_s"]:
+                assert all(
+                    abs(row["tracking_error"][axis]) <= report["tolerances"][axis]
+                    for axis in axes
+                ), (name, row["time_s"])
+    assert all(hold["within_tolerance"] for hold in backend["relay"]["holds"])
+    statuses = {
+        command["version"]: command["status"]
+        for command in backend["relay"]["commands"]
+    }
+    assert statuses == {
+        1: "interrupted",
+        3: "interrupted",
+        5: "stable",
+        7: "stable",
+    }

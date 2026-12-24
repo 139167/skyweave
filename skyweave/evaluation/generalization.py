@@ -62,7 +62,7 @@ def validate_generalization(backend: str = "jsbsim", *, jsbsim_controller: str =
     names = BACKENDS if backend == "both" else (backend,)
     if any(name not in BACKENDS for name in names):
         raise ValueError(f"Unknown backend: {backend}")
-    if jsbsim_controller not in {"legacy", "v2"}:
+    if jsbsim_controller not in {"legacy", "v2", "v3"}:
         raise ValueError(f"Unknown JSBSim controller: {jsbsim_controller}")
     summaries, trials = {}, {}
     for name in names:

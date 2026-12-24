@@ -31,14 +31,14 @@ class JSBSimF16FDM:
         self,
         model_name: str = "f16",
         physics_hz: int = 120,
-        controller: str = "v2",
+        controller: str = "v3",
     ) -> None:
         if jsbsim is None:
             raise ImportError(
                 "JSBSim is not installed. Install with: pip install -e '.[sim]'"
             )
-        if controller not in {"legacy", "v2"}:
-            raise ValueError("Expected JSBSim controller 'legacy' or 'v2'")
+        if controller not in {"legacy", "v2", "v3"}:
+            raise ValueError("Expected JSBSim controller 'legacy', 'v2' or 'v3'")
         self.model_name = model_name
         self.physics_hz = physics_hz
         self.controller = controller
@@ -172,7 +172,12 @@ class JSBSimF16FDM:
         roll_rate = float(fdm.get_property_value("velocities/p-rad_sec"))
         altitude_m = float(fdm.get_property_value("position/h-sl-ft")) * FT_TO_M
         speed_mps = max(float(fdm.get_property_value("velocities/vt-fps")) * FT_TO_M, 80.0)
-        climb_rate_mps = -float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
+        if self.controller == "v3":
+            # The F-16 model leaves velocities/vd-fps at zero; h-dot is live
+            # and positive upward in feet per second.
+            climb_rate_mps = float(fdm.get_property_value("velocities/h-dot-fps")) * FT_TO_M
+        else:
+            climb_rate_mps = -float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
 
         heading_rate = (
             0.0

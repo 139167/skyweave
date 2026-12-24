@@ -71,7 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Measure closed-loop settling after single and continuous order changes (0039).",
     )
     tracking.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
-    tracking.add_argument("--jsbsim-controller", choices=("legacy", "v2"), default="legacy")
+    tracking.add_argument(
+        "--jsbsim-controller", choices=("legacy", "v2", "v3"), default="legacy"
+    )
     tracking.add_argument("--output", default="runs/validation/0039/tracking.json")
 
     generalization = subparsers.add_parser(
@@ -79,7 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Test sustained tracking on the held-out 0041 order schedule.",
     )
     generalization.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
-    generalization.add_argument("--jsbsim-controller", choices=("legacy", "v2"), default="v2")
+    generalization.add_argument(
+        "--jsbsim-controller", choices=("legacy", "v2", "v3"), default="v2"
+    )
     generalization.add_argument(
         "--output", default="runs/validation/0041/generalization.json"
     )

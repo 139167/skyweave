@@ -201,3 +201,27 @@ def test_jsbsim_v2_sustains_tracking_and_cancel_holds():
     assert sum(status == "stable" for status in statuses.values()) >= 3
     with pytest.raises(ValueError, match="Unknown JSBSim controller"):
         tracking.validate_tracking("jsbsim", jsbsim_controller="unknown")
+
+
+def test_jsbsim_v3_valid_feedback_preserves_0039_sustaining():
+    pytest.importorskip("jsbsim")
+    report = tracking.validate_tracking("jsbsim", jsbsim_controller="v3")
+    backend = report["backends"]["jsbsim"]
+    assert backend["relay"]["ignored_deliveries_match_clean"] is True
+    assert backend["relay"]["reset_replay_match"] is True
+    for name, summary in backend["maneuvers"].items():
+        assert summary["status"] == "stable", name
+        rows = report["trials"]["jsbsim"]["maneuvers"][name]["steps"]
+        axes = summary["axes"]
+        for row in rows:
+            if row["time_s"] + tracking.DT >= summary["stable_s"]:
+                assert all(
+                    abs(row["tracking_error"][axis]) <= tracking.TOLERANCES[axis]
+                    for axis in axes
+                ), (name, row["time_s"])
+    assert all(hold["within_tolerance"] for hold in backend["relay"]["holds"])
+    statuses = {
+        command["version"]: command["status"]
+        for command in backend["relay"]["commands"]
+    }
+    assert statuses == {1: "interrupted", 3: "interrupted", 5: "interrupted", 8: "stable"}
