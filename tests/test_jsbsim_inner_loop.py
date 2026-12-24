@@ -45,3 +45,32 @@ def test_jsbsim_backend_preserves_initial_position() -> None:
     assert reset_state.position_ned_m[1] == pytest.approx(300.0, abs=5.0)
     assert reset_state.altitude_m == pytest.approx(4200.0, abs=5.0)
 
+
+def test_jsbsim_controller_selection_and_reset() -> None:
+    pytest.importorskip("jsbsim")
+    with pytest.raises(ValueError, match="legacy"):
+        JSBSimF16FDM(controller="unknown")
+    backend = JSBSimF16FDM(controller="v2")
+    initial = AircraftState(
+        entity_id="blue-1",
+        team="blue",
+        position_ned_m=np.array([0.0, 0.0, -4000.0]),
+        velocity_ned_mps=np.array([220.0, 0.0, 0.0]),
+        yaw_rad=0.0,
+    )
+    target = FlightTarget(heading_rad=np.radians(300.0), altitude_m=4400.0, speed_mps=240.0)
+    first = backend.reset(initial)
+    for _ in range(240):
+        first = backend.step(first, target, 0.5)
+    assert first.alive
+    assert abs(np.degrees(np.arctan2(np.sin(first.yaw_rad - target.heading_rad),
+                                      np.cos(first.yaw_rad - target.heading_rad)))) < 2.0
+    assert abs(first.altitude_m - target.altitude_m) < 50.0
+    assert abs(first.speed_mps - target.speed_mps) < 5.0
+
+    second = backend.reset(initial)
+    for _ in range(240):
+        second = backend.step(second, target, 0.5)
+    assert np.allclose(second.position_ned_m, first.position_ned_m, rtol=0.0, atol=1e-9)
+    assert np.allclose(second.velocity_ned_mps, first.velocity_ned_mps, rtol=0.0, atol=1e-9)
+

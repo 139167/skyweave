@@ -27,19 +27,35 @@ class JSBSimF16FDM:
 
     fidelity = "6dof"
 
-    def __init__(self, model_name: str = "f16", physics_hz: int = 120) -> None:
+    def __init__(
+        self,
+        model_name: str = "f16",
+        physics_hz: int = 120,
+        controller: str = "v2",
+    ) -> None:
         if jsbsim is None:
             raise ImportError(
                 "JSBSim is not installed. Install with: pip install -e '.[sim]'"
             )
+        if controller not in {"legacy", "v2"}:
+            raise ValueError("Expected JSBSim controller 'legacy' or 'v2'")
         self.model_name = model_name
         self.physics_hz = physics_hz
+        self.controller = controller
         self._fdm = None
         self._initial_fuel_lbs = 1.0
         self._initial_north_m = 0.0
         self._initial_east_m = 0.0
+        self._altitude_integral = 0.0
+        self._speed_integral = 0.0
+        self._last_speed_mps: float | None = None
+        self._last_heading_rad: float | None = None
 
     def reset(self, state: AircraftState) -> AircraftState:
+        self._altitude_integral = 0.0
+        self._speed_integral = 0.0
+        self._last_speed_mps = None
+        self._last_heading_rad = None
         fdm = jsbsim.FGFDMExec(None)
         fdm.set_debug_level(0)
         fdm.set_dt(1.0 / self.physics_hz)
@@ -90,6 +106,11 @@ class JSBSimF16FDM:
         return self._read_state(state)
 
     def _control_step(self, state: AircraftState, target: FlightTarget) -> FlightTarget:
+        if self.controller == "legacy":
+            return self._legacy_control_step(state, target)
+        return self._v2_control_step(state, target)
+
+    def _legacy_control_step(self, state: AircraftState, target: FlightTarget) -> FlightTarget:
         fdm = self._fdm
         assert fdm is not None
 
@@ -131,6 +152,81 @@ class JSBSimF16FDM:
         elevator = clamp(-0.35 * (nz_command - nz), -1.0, 0.44)
 
         throttle = clamp(0.55 + 0.0025 * (target.speed_mps - speed_mps), 0.0, 1.0)
+
+        fdm.set_property_value("fcs/aileron-cmd-norm", aileron)
+        fdm.set_property_value("fcs/elevator-cmd-norm", elevator)
+        fdm.set_property_value("fcs/rudder-cmd-norm", 0.0)
+        fdm.set_property_value("fcs/throttle-cmd-norm", throttle)
+        return target
+
+    def _v2_control_step(self, state: AircraftState, target: FlightTarget) -> FlightTarget:
+        """Coupled heading, altitude and speed tracking with rate damping."""
+        fdm = self._fdm
+        assert fdm is not None
+        dt = 1.0 / self.physics_hz
+
+        roll = float(fdm.get_property_value("attitude/roll-rad"))
+        pitch = float(fdm.get_property_value("attitude/pitch-rad"))
+        heading = wrap_angle(float(fdm.get_property_value("attitude/psi-rad")))
+        pitch_rate = float(fdm.get_property_value("velocities/q-rad_sec"))
+        roll_rate = float(fdm.get_property_value("velocities/p-rad_sec"))
+        altitude_m = float(fdm.get_property_value("position/h-sl-ft")) * FT_TO_M
+        speed_mps = max(float(fdm.get_property_value("velocities/vt-fps")) * FT_TO_M, 80.0)
+        climb_rate_mps = -float(fdm.get_property_value("velocities/vd-fps")) * FT_TO_M
+
+        heading_rate = (
+            0.0
+            if self._last_heading_rad is None
+            else wrap_angle(heading - self._last_heading_rad) / dt
+        )
+        self._last_heading_rad = heading
+        heading_error = wrap_angle(target.heading_rad - heading)
+        turn_rate_command = clamp(4.0 * heading_error - 0.5 * heading_rate, -0.40, 0.40)
+        bank_command = clamp(
+            math.atan2(turn_rate_command * speed_mps, G0),
+            -math.radians(75.0),
+            math.radians(75.0),
+        )
+        aileron = clamp(4.5 * (bank_command - roll) - 1.0 * roll_rate, -1.0, 1.0)
+
+        altitude_error = target.altitude_m - altitude_m
+        speed_error = target.speed_mps - speed_mps
+        self._altitude_integral = clamp(
+            self._altitude_integral + altitude_error * dt, -1500.0, 1500.0
+        )
+        self._speed_integral = clamp(
+            self._speed_integral + speed_error * dt, -80.0, 80.0
+        )
+        acceleration = (
+            0.0
+            if self._last_speed_mps is None
+            else (speed_mps - self._last_speed_mps) / dt
+        )
+        self._last_speed_mps = speed_mps
+
+        climb_command = clamp(
+            0.06 * altitude_error + 0.0015 * self._altitude_integral, -55.0, 55.0
+        )
+        gamma = math.asin(clamp(climb_rate_mps / speed_mps, -0.5, 0.5))
+        gamma_command = math.asin(clamp(climb_command / speed_mps, -0.35, 0.35))
+        if target.flight_path_angle_rad is not None:
+            gamma_command = clamp(target.flight_path_angle_rad, -0.35, 0.35)
+        bank_compensation = 0.04 * (
+            1.0 / max(0.2, math.cos(min(abs(roll), math.radians(80.0)))) - 1.0
+        )
+        pitch_command = clamp(
+            gamma_command + 1.5 * (gamma_command - gamma) + bank_compensation,
+            -0.42,
+            0.42,
+        )
+        elevator = clamp(
+            -6.0 * (pitch_command - pitch) + 0.8 * pitch_rate, -1.0, 0.44
+        )
+        throttle = clamp(
+            0.44 + 0.015 * speed_error + 0.0005 * self._speed_integral - 0.05 * acceleration,
+            0.0,
+            1.0,
+        )
 
         fdm.set_property_value("fcs/aileron-cmd-norm", aileron)
         fdm.set_property_value("fcs/elevator-cmd-norm", elevator)

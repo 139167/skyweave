@@ -71,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Measure closed-loop settling after single and continuous order changes (0039).",
     )
     tracking.add_argument("--backend", choices=("kinematic", "jsbsim", "both"), default="both")
+    tracking.add_argument("--jsbsim-controller", choices=("legacy", "v2"), default="legacy")
     tracking.add_argument("--output", default="runs/validation/0039/tracking.json")
 
     probe = subparsers.add_parser(
@@ -959,7 +960,9 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "validate-order-tracking":
                 from .evaluation.tracking import validate_tracking
 
-                report = validate_tracking(args.backend)
+                report = validate_tracking(
+                    args.backend, jsbsim_controller=args.jsbsim_controller
+                )
             else:
                 from .evaluation.orders import validate_orders
 

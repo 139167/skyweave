@@ -115,9 +115,16 @@ def _mae(rows: list[dict]) -> dict:
 
 
 def _raw_flight(
-    backend: str, schedule: tuple[FlightOrder, ...]
+    backend: str,
+    schedule: tuple[FlightOrder, ...],
+    jsbsim_controller: str = "legacy",
 ) -> list[tuple[int, object, AircraftState, AircraftState]]:
-    model = make_backend(backend)
+    if backend == "jsbsim":
+        from ..core.fdm.jsbsim_f16 import JSBSimF16FDM
+
+        model = JSBSimF16FDM(controller=jsbsim_controller)
+    else:
+        model = make_backend(backend)
     own = model.reset(_initial_state())
     stream = FlightOrders()
     for delivery in schedule:
@@ -270,8 +277,13 @@ def _hold_stats(
     return results
 
 
-def _flight(backend: str, schedule: tuple[FlightOrder, ...], axes_by_version: dict[int, tuple[str, ...]]) -> dict:
-    raw = _raw_flight(backend, schedule)
+def _flight(
+    backend: str,
+    schedule: tuple[FlightOrder, ...],
+    axes_by_version: dict[int, tuple[str, ...]],
+    jsbsim_controller: str = "legacy",
+) -> dict:
+    raw = _raw_flight(backend, schedule, jsbsim_controller)
     steps, events = [], []
     for _, decision, before, after in raw:
         row = asdict(decision)
@@ -364,10 +376,12 @@ def _score_issuer(flight: dict, immediate: dict) -> None:
     )
 
 
-def validate_tracking(backend: str = "kinematic") -> dict:
+def validate_tracking(backend: str = "kinematic", *, jsbsim_controller: str = "legacy") -> dict:
     names = BACKENDS if backend == "both" else (backend,)
     if any(name not in BACKENDS for name in names):
         raise ValueError(f"Unknown backend: {backend}")
+    if jsbsim_controller not in {"legacy", "v2"}:
+        raise ValueError(f"Unknown JSBSim controller: {jsbsim_controller}")
     summaries, trials = {}, {}
     for name in names:
         maneuvers = {}
@@ -377,6 +391,7 @@ def validate_tracking(backend: str = "kinematic") -> dict:
                 name,
                 (FlightOrder(1, 0.0, 0.0, maneuver.target),),
                 {1: maneuver.axes},
+                jsbsim_controller,
             )
             maneuvers[maneuver.name] = flight
             command = flight["commands"][0]
@@ -389,16 +404,16 @@ def validate_tracking(backend: str = "kinematic") -> dict:
                 "final_error": command["final_error"],
             }
 
-        immediate = _flight(name, IMMEDIATE, RELAY_AXES)
-        delayed = _flight(name, DELAYED, RELAY_AXES)
-        clean = _flight(name, CLEAN, RELAY_AXES)
+        immediate = _flight(name, IMMEDIATE, RELAY_AXES, jsbsim_controller)
+        delayed = _flight(name, DELAYED, RELAY_AXES, jsbsim_controller)
+        clean = _flight(name, CLEAN, RELAY_AXES, jsbsim_controller)
         ignored_match = delayed["steps"] == clean["steps"]
         if not ignored_match:
             raise RuntimeError(f"Ignored deliveries changed the {name} relay flight")
 
         # Maneuvers and the relay flights above have already run on this backend.
         # A fresh run must reproduce every decision and state from the initial condition.
-        repeated = _flight(name, DELAYED, RELAY_AXES)
+        repeated = _flight(name, DELAYED, RELAY_AXES, jsbsim_controller)
         reset_match = delayed["steps"] == repeated["steps"] and delayed["events"] == repeated["events"]
         if not reset_match:
             raise RuntimeError(f"Reset did not reproduce the {name} relay flight")

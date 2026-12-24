@@ -169,3 +169,35 @@ def test_cancellation_freezes_and_keeps_target_for_full_window(kinematic_report)
     assert len(cancel_events) == 2
     for event in cancel_events:
         assert event["hold"]["within_tolerance"] is True
+
+
+def test_jsbsim_v2_sustains_tracking_and_cancel_holds():
+    pytest.importorskip("jsbsim")
+    report = tracking.validate_tracking("jsbsim", jsbsim_controller="v2")
+    backend = report["backends"]["jsbsim"]
+    assert backend["relay"]["ignored_deliveries_match_clean"] is True
+    assert backend["relay"]["reset_replay_match"] is True
+    for name, summary in backend["maneuvers"].items():
+        assert summary["status"] == "stable", name
+        assert summary["stable_s"] is not None
+        axes = tuple(summary["axes"])
+        rows = report["trials"]["jsbsim"]["maneuvers"][name]["steps"]
+        for row in rows:
+            if row["time_s"] + tracking.DT >= summary["stable_s"]:
+                assert all(
+                    abs(row["tracking_error"][axis]) <= tracking.TOLERANCES[axis]
+                    for axis in axes
+                ), (name, row["time_s"])
+        assert all(
+            abs(summary["final_error"][axis]) <= tracking.TOLERANCES[axis]
+            for axis in axes
+        ), name
+    assert all(hold["within_tolerance"] for hold in backend["relay"]["holds"])
+    statuses = {
+        command["version"]: command["status"]
+        for command in backend["relay"]["commands"]
+    }
+    assert list(statuses) == [1, 3, 5, 8]
+    assert sum(status == "stable" for status in statuses.values()) >= 3
+    with pytest.raises(ValueError, match="Unknown JSBSim controller"):
+        tracking.validate_tracking("jsbsim", jsbsim_controller="unknown")
