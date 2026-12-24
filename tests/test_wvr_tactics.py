@@ -540,3 +540,48 @@ def test_wvr_league_selects_king_and_evaluates_against_initial_king(
     )
     assert loaded.observation_dim == len(WVR_TACTICS_OBSERVATION_NAMES)
     assert metadata["stage"] == "wvr_league_king"
+
+
+def test_wvr_league_refuses_a_single_side_champion(tmp_path, monkeypatch) -> None:
+    from skyweave.training import wvr_league
+    from skyweave.training.wvr_tactics import (
+        OptionActorCritic,
+        save_wvr_tactics_checkpoint,
+    )
+
+    def save(path):
+        model = OptionActorCritic(
+            observation_dim=len(WVR_TACTICS_OBSERVATION_NAMES),
+            n_options=WVR_N_OPTIONS,
+            hidden_sizes=(16, 16),
+            exploration_mix=0.0,
+        )
+        save_wvr_tactics_checkpoint(path, model, {"stage": "test"})
+        return path
+
+    old = save(tmp_path / "old.pt")
+    biased = save(tmp_path / "biased.pt")
+
+    def biased_match(*_args, paired=False, **_kwargs):
+        assert paired is True
+        return {
+            "candidate_a_direct_wins": 2,
+            "candidate_b_direct_wins": 2,
+            "pairing": {
+                "by_candidate_a_side": {
+                    "blue": {"candidate_a_direct_wins": 0, "candidate_b_direct_wins": 2},
+                    "red": {"candidate_a_direct_wins": 2, "candidate_b_direct_wins": 0},
+                }
+            },
+        }
+
+    monkeypatch.setattr(wvr_league, "evaluate_wvr_option_match", biased_match)
+    champion, table = wvr_league._run_wvr_round_robin(
+        {"initial_king": old, "biased": biased},
+        episodes=2,
+        seed=1,
+        max_time_s=10.0,
+    )
+    assert champion == "initial_king"
+    assert table["standings"]["biased"]["balanced_wins"] == 0
+    assert wvr_league.WvrLeagueConfig().randomize_rotation is True

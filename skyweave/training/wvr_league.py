@@ -56,6 +56,7 @@ class WvrLeagueConfig:
     eval_episodes: int = 8
     max_time_s: float = 90.0
     seed: int = 1201
+    randomize_rotation: bool = True
 
 
 def _side_observation(env: WvrVersusEnv, side: int) -> np.ndarray:
@@ -150,7 +151,7 @@ def train_wvr_versus_challenger(
             seed=config.seed + index,
             max_time_s=config.max_time_s,
             observation_mode="sensor",
-            curriculum_mix=True,
+            curriculum_mix=(not config.randomize_rotation or index % 2 == 1),
         )
         for index in range(config.num_envs)
     ]
@@ -160,7 +161,15 @@ def train_wvr_versus_challenger(
         dtype=np.float32,
     )
     for index, env in enumerate(envs):
-        env.reset(seed=config.seed + index)
+        initial_seed = config.seed + index
+        env.reset(
+            seed=initial_seed,
+            rotate_180=(
+                config.randomize_rotation
+                and not env.curriculum_mix
+                and (initial_seed // 2) % 2 == 1
+            ),
+        )
         observations_now[index] = _side_observation(
             env,
             learner_sides[index],
@@ -259,14 +268,20 @@ def train_wvr_versus_challenger(
                 )
                 done_buf[step, index] = float(done)
                 if done:
+                    reset_seed = (
+                        config.seed
+                        + 200_000
+                        + iteration * batch_size
+                        + step * config.num_envs
+                        + index
+                    )
                     env.reset(
-                        seed=(
-                            config.seed
-                            + 200_000
-                            + iteration * batch_size
-                            + step * config.num_envs
-                            + index
-                        )
+                        seed=reset_seed,
+                        rotate_180=(
+                            config.randomize_rotation
+                            and not env.curriculum_mix
+                            and (reset_seed // 2) % 2 == 1
+                        ),
                     )
                     next_observations[index] = _side_observation(
                         env,
@@ -421,9 +436,11 @@ def _run_wvr_round_robin(
                 loaded[left],
                 loaded[right],
                 episodes=episodes,
+                paired=episodes >= 2 and episodes % 2 == 0,
                 seed=seed + left_index * 10_000 + right_index * 1_000,
                 max_time_s=max_time_s,
             )
+            by_side = result.get("pairing", {}).get("by_candidate_a_side", {})
             standings[left]["wins"] += result["candidate_a_direct_wins"]
             standings[left]["losses"] += result["candidate_b_direct_wins"]
             standings[left]["direct_for"] += result[
@@ -442,15 +459,40 @@ def _run_wvr_round_robin(
             standings[right]["direct_against"] += result[
                 "candidate_a_direct_wins"
             ]
+            standings[left].setdefault("side_wins", {"blue": 0, "red": 0})
+            standings[right].setdefault("side_wins", {"blue": 0, "red": 0})
+            if by_side:
+                standings[left]["side_wins"]["blue"] += int(
+                    by_side.get("blue", {}).get("candidate_a_direct_wins", 0)
+                )
+                standings[left]["side_wins"]["red"] += int(
+                    by_side.get("red", {}).get("candidate_a_direct_wins", 0)
+                )
+                standings[right]["side_wins"]["blue"] += int(
+                    by_side.get("blue", {}).get("candidate_b_direct_wins", 0)
+                )
+                standings[right]["side_wins"]["red"] += int(
+                    by_side.get("red", {}).get("candidate_b_direct_wins", 0)
+                )
             pairings.append({"left": left, "right": right, **result})
-    champion = max(
-        names,
-        key=lambda name: (
-            standings[name]["wins"] - standings[name]["losses"],
-            standings[name]["wins"],
-            -standings[name]["direct_against"],
-        ),
-    )
+    for name in names:
+        side = standings[name].setdefault("side_wins", {"blue": 0, "red": 0})
+        standings[name]["balanced_wins"] = min(side["blue"], side["red"])
+    if any(standings[name]["balanced_wins"] > 0 for name in names):
+        champion = max(
+            names,
+            key=lambda name: (
+                standings[name]["balanced_wins"],
+                standings[name]["wins"] - standings[name]["losses"],
+                standings[name]["wins"],
+                -standings[name]["direct_against"],
+            ),
+        )
+    elif "initial_king" in standings:
+        # A policy that only wins from one seat/orientation must not replace the king.
+        champion = "initial_king"
+    else:
+        champion = names[0]
     return champion, {
         "standings": standings,
         "pairings": pairings,

@@ -912,6 +912,12 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_league.add_argument("--max-time", type=float, default=90.0)
     wvr_league.add_argument("--seed", type=int, default=1201)
     wvr_league.add_argument(
+        "--randomize-rotation",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Randomly rotate training starts by 180 degrees to reduce seat bias.",
+    )
+    wvr_league.add_argument(
         "--output",
         type=str,
         default="runs/wvr_selfplay_league",
@@ -2099,6 +2105,7 @@ def main(argv: list[str] | None = None) -> int:
             eval_episodes=args.eval_episodes,
             max_time_s=args.max_time,
             seed=args.seed,
+            randomize_rotation=args.randomize_rotation,
         )
 
         def wvr_league_report(row: dict) -> None:
