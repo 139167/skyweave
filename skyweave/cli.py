@@ -40,6 +40,15 @@ def build_parser() -> argparse.ArgumentParser:
     pilot.add_argument("--live", action="store_true", help="Open a loopback-only command console")
     pilot.add_argument("--port", type=int, default=8765)
 
+    lessons = subparsers.add_parser(
+        "pilot-lessons", help="Run flight-control lessons and recorded WVR/BVR combat checks."
+    )
+    lessons.add_argument("--policy", choices=("auto", "ppo", "rules"), default="rules")
+    lessons.add_argument("--opponent", choices=("auto", "ppo", "rules"), default="rules")
+    lessons.add_argument("--weights", default="artifacts")
+    lessons.add_argument("--seed", type=int, default=42)
+    lessons.add_argument("--output", default="runs/pilot/lessons")
+
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
     rotation = subparsers.add_parser(
@@ -953,6 +962,24 @@ def _write_validation_report(report: dict, path: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "pilot-lessons":
+        from pathlib import Path
+
+        from .evaluation.lessons import run_pilot_lessons
+
+        try:
+            report = run_pilot_lessons(
+                Path(args.output),
+                policy=args.policy,
+                opponent=args.opponent,
+                weights=Path(args.weights),
+                seed=args.seed,
+            )
+            print(json.dumps(report, indent=2))
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            parser.error(str(error))
+        return 0
 
     if args.command == "pilot":
         from pathlib import Path
