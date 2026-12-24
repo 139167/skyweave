@@ -12,7 +12,7 @@ import pytest
 from skyweave.core import bvr_duel, wvr_tactics
 from skyweave.core.airman import Airman, Command, FEATURES, OPTIONS, make_airman
 from skyweave.core.sortie import Sortie
-from skyweave.replay.sortie import Console, export, page
+from skyweave.replay.sortie import Console, export, page, render_video
 
 
 def _state():
@@ -219,3 +219,18 @@ def test_sortie_rejects_invalid_constructor_and_closed_state(tmp_path):
         flight.submit(Command(1, 0.0, 0.0, "auto"))
     with pytest.raises(RuntimeError, match="Reset"):
         flight.step()
+
+
+def test_sortie_renders_directly_to_mp4_without_html(tmp_path):
+    flight = Sortie(make_airman("rules"), make_airman("rules"), seed=42, start="visual")
+    flight.run()
+    output = tmp_path / "validation.mp4"
+    report = render_video(flight, output, width=1280, height=720, fps=2)
+    assert output.is_file() and output.stat().st_size > 10_000
+    assert output.read_bytes()[4:8] == b"ftyp"
+    assert report["duration_s"] >= flight.time_s
+    assert report["duration_s"] <= flight.time_s + 0.5
+    assert report["result"] == flight.result and report["phase"] == "wvr"
+    assert list(tmp_path.iterdir()) == [output]
+    with pytest.raises(ValueError, match="even fps"):
+        render_video(flight, tmp_path / "bad.mp4", fps=3)

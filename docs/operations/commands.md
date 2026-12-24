@@ -91,6 +91,10 @@
 # 单架次与实时命令
 .venv/bin/python -m skyweave.cli pilot --policy ppo --opponent rules --seed 42 --start visual --output runs/pilot/live_demo
 .venv/bin/python -m skyweave.cli pilot --policy rules --opponent rules --orders configs/pilot_orders.json --output runs/pilot/orders_demo
+
+# 连续 BVR/WVR 架次直接渲染为 H.264 MP4（不生成 HTML）
+.venv/bin/python -m skyweave.cli pilot-video --policy ppo --opponent rules --seed 0 --start standard --output runs/pilot/videos/ppo_sortie.mp4
+.venv/bin/python -m skyweave.cli pilot-video --policy rules --opponent rules --seed 0 --start standard --output runs/pilot/videos/rules_sortie.mp4
 ```
 
 模型训练、评估和 WVR/BVR 联赛仍使用上文的 `wvr-tactics-train/eval`、`bvr-duel-train/eval` 与 `*-league-train`。新训练权重先放 `runs/`，必须经过独立种子与换边评测才进入 `artifacts/`。

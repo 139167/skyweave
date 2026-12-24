@@ -30,6 +30,7 @@ conda create -p ./.venv python=3.12 pip -y
 .venv/bin/python -m skyweave.cli pilot-lessons --policy rules --opponent rules --output runs/pilot/lessons
 .venv/bin/python -m skyweave.cli pilot-lessons --policy ppo --opponent rules --output runs/pilot/ppo_vs_rules
 .venv/bin/python -m skyweave.cli pilot --policy ppo --opponent rules --seed 42 --start visual --output runs/pilot/live_demo
+.venv/bin/python -m skyweave.cli pilot-video --policy ppo --opponent rules --seed 0 --output runs/pilot/videos/ppo_sortie.mp4
 ```
 
 ### 检查连续改令

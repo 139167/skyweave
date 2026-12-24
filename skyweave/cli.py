@@ -49,6 +49,19 @@ def build_parser() -> argparse.ArgumentParser:
     lessons.add_argument("--seed", type=int, default=42)
     lessons.add_argument("--output", default="runs/pilot/lessons")
 
+    pilot_video = subparsers.add_parser(
+        "pilot-video", help="Render a continuous BVR/WVR Sortie directly to MP4."
+    )
+    pilot_video.add_argument("--policy", choices=("auto", "ppo", "rules"), default="rules")
+    pilot_video.add_argument("--opponent", choices=("auto", "ppo", "rules"), default="rules")
+    pilot_video.add_argument("--weights", default="artifacts")
+    pilot_video.add_argument("--seed", type=int, default=42)
+    pilot_video.add_argument("--start", default="standard")
+    pilot_video.add_argument("--width", type=int, default=1280)
+    pilot_video.add_argument("--height", type=int, default=720)
+    pilot_video.add_argument("--fps", type=int, default=6)
+    pilot_video.add_argument("--output", default="runs/pilot/sortie.mp4")
+
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
     rotation = subparsers.add_parser(
@@ -1004,6 +1017,32 @@ def main(argv: list[str] | None = None) -> int:
                 export(flight, output)
                 print(json.dumps({**flight.summary(), "replay": str(output / "replay.html")}, indent=2))
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            parser.error(str(error))
+        return 0
+
+    if args.command == "pilot-video":
+        from pathlib import Path
+
+        from .core.airman import make_airman
+        from .core.sortie import Sortie
+        from .replay.sortie import render_video
+
+        try:
+            pilots = [
+                make_airman(kind, Path(args.weights))
+                for kind in (args.policy, args.opponent)
+            ]
+            flight = Sortie(*pilots, seed=args.seed, start=args.start)
+            flight.run()
+            report = render_video(
+                flight,
+                Path(args.output),
+                width=args.width,
+                height=args.height,
+                fps=args.fps,
+            )
+            print(json.dumps(report, indent=2))
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, OverflowError) as error:
             parser.error(str(error))
         return 0
 
