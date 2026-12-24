@@ -817,9 +817,8 @@ class WvrTacticsEnv(WvrTactics, gym.Env):
         self.base.close()
 
 
-def wvr_ace_option_for_observation(env: WvrTacticsEnv) -> int:
+def wvr_ace_option_for_state(concepts, target, own) -> int:
     """Teacher BFM policy: lead, energy, overshoot control, defensive break."""
-    concepts, target = env._perceived()
     if concepts is None or target is None:
         return OPTION_SEARCH
     if not concepts.engagement_active:
@@ -827,7 +826,6 @@ def wvr_ace_option_for_observation(env: WvrTacticsEnv) -> int:
     if concepts.gun_solution_ready:
         return OPTION_LEAD
     if concepts.enemy_gun_threat:
-        own = env.base.world.own
         attacker_bearing = bearing_to_points(
             own.position_ned_m,
             target.position_ned_m,
@@ -849,3 +847,16 @@ def wvr_ace_option_for_observation(env: WvrTacticsEnv) -> int:
     if concepts.speed_mps < 195.0:
         return OPTION_ENERGY_CLIMB
     return OPTION_LEAD
+
+
+def wvr_ace_option_for_observation(env: WvrTacticsEnv) -> int:
+    concepts, target = env._perceived()
+    return wvr_ace_option_for_state(concepts, target, env.base.world.own)
+
+
+def wvr_ace_option_for_versus(env: WvrVersusEnv, side: int) -> int:
+    """ACE teacher decision inside a symmetric two-seat WVR environment."""
+    tactics = env._tactics(side)
+    concepts, target = tactics._perceived()
+    own = env.world.own if side == 0 else env.world.target
+    return wvr_ace_option_for_state(concepts, target, own)

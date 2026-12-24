@@ -916,6 +916,17 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_league.add_argument("--seed", type=int, default=1201)
     wvr_league.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_league.add_argument(
+        "--teacher-opponent-probability",
+        type=float,
+        default=0.0,
+        help="Mix fraction of scripted ACE opponent decisions into self-play.",
+    )
+    wvr_league.add_argument("--potential-coef", type=float, default=0.75)
+    wvr_league.add_argument("--win-bonus", type=float, default=160.0)
+    wvr_league.add_argument("--death-penalty", type=float, default=-160.0)
+    wvr_league.add_argument("--timeout-penalty", type=float, default=-160.0)
+    wvr_league.add_argument("--gun-solution-bonus", type=float, default=0.05)
+    wvr_league.add_argument(
         "--randomize-rotation",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -1952,6 +1963,12 @@ def main(argv: list[str] | None = None) -> int:
             bc_epochs=args.bc_epochs,
             seed=args.seed,
             observation_schema=args.observation_schema,
+            teacher_opponent_probability=args.teacher_opponent_probability,
+            potential_coef=args.potential_coef,
+            win_bonus=args.win_bonus,
+            death_penalty=args.death_penalty,
+            timeout_penalty=args.timeout_penalty,
+            gun_solution_bonus_per_step=args.gun_solution_bonus,
         )
 
         def wvr_report(row: dict) -> None:

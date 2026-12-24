@@ -522,6 +522,7 @@ def test_wvr_league_selects_king_and_evaluates_against_initial_king(
         eval_episodes=1,
         max_time_s=2.0,
         seed=53,
+        teacher_opponent_probability=0.5,
     )
     summary = train_wvr_selfplay_league(
         config,
@@ -540,6 +541,7 @@ def test_wvr_league_selects_king_and_evaluates_against_initial_king(
     )
     assert loaded.observation_dim == len(WVR_TACTICS_OBSERVATION_NAMES)
     assert metadata["stage"] == "wvr_league_king"
+    assert summary["config"]["teacher_opponent_probability"] == 0.5
 
 
 def test_wvr_league_refuses_a_single_side_champion(tmp_path, monkeypatch) -> None:

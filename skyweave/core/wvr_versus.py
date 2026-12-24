@@ -14,7 +14,12 @@ from .gym_env import AircraftStation
 from .state import AircraftState
 from .sensors import SensorConfig
 from .simulation import SCENARIOS, AirCombatWorld, sample_wvr_scenario
-from .wvr_tactics import WVR_N_OPTIONS, WVR_OPTION_NAMES, WvrTactics
+from .wvr_tactics import (
+    WVR_N_OPTIONS,
+    WVR_OPTION_NAMES,
+    WvrTacticRewardConfig,
+    WvrTactics,
+)
 
 
 class WvrVersusEnv:
@@ -30,6 +35,7 @@ class WvrVersusEnv:
         sensor_config: SensorConfig | None = None,
         curriculum_mix: bool = False,
         start_kind: str | None = None,
+        reward_config: WvrTacticRewardConfig | None = None,
     ) -> None:
         self.seed = int(seed)
         self.max_time_s = float(max_time_s)
@@ -55,8 +61,12 @@ class WvrVersusEnv:
         self.red = AircraftStation(
             self.world, red=True, observation_mode=observation_mode, sensor_config=sensor_config
         )
-        self.wt_blue = WvrTactics(self.blue, observation_schema=observation_schema)
-        self.wt_red = WvrTactics(self.red, observation_schema=observation_schema)
+        self.wt_blue = WvrTactics(
+            self.blue, reward_config=reward_config, observation_schema=observation_schema
+        )
+        self.wt_red = WvrTactics(
+            self.red, reward_config=reward_config, observation_schema=observation_schema
+        )
         self.observation_schema = observation_schema
         self.observation_names = self.wt_blue.observation_names
         self.done = False

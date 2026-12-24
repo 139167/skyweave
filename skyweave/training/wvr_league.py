@@ -15,6 +15,8 @@ from ..core.wvr_tactics import (
     WVR_N_OPTIONS,
     WVR_OBSERVATION_SCHEMAS,
     WVR_OPTION_NAMES,
+    WvrTacticRewardConfig,
+    wvr_ace_option_for_versus,
 )
 from ..core.wvr_versus import WvrVersusEnv
 from .bvr_duel import (
@@ -58,6 +60,12 @@ class WvrLeagueConfig:
     seed: int = 1201
     randomize_rotation: bool = True
     observation_schema: str = "v2"
+    teacher_opponent_probability: float = 0.0
+    potential_coef: float = 0.75
+    win_bonus: float = 160.0
+    death_penalty: float = -160.0
+    timeout_penalty: float = -160.0
+    gun_solution_bonus_per_step: float = 0.05
 
 
 def _side_observation(env: WvrVersusEnv, side: int) -> np.ndarray:
@@ -106,6 +114,8 @@ def train_wvr_versus_challenger(
     set_seed(config.seed)
     if config.observation_schema not in WVR_OBSERVATION_SCHEMAS:
         raise ValueError(f"Unknown WVR observation schema {config.observation_schema!r}")
+    if not 0.0 <= config.teacher_opponent_probability <= 1.0:
+        raise ValueError("teacher_opponent_probability must be in [0, 1]")
     observation_names = tuple(WVR_OBSERVATION_SCHEMAS[config.observation_schema])
     device = torch.device("cpu")
     output_path = Path(output_dir)
@@ -153,6 +163,13 @@ def train_wvr_versus_challenger(
         ),
         "config": asdict(config),
     }
+    reward_config = WvrTacticRewardConfig(
+        potential_coef=config.potential_coef,
+        win_bonus=config.win_bonus,
+        death_penalty=config.death_penalty,
+        timeout_penalty=config.timeout_penalty,
+        gun_solution_bonus_per_step=config.gun_solution_bonus_per_step,
+    )
     envs = [
         WvrVersusEnv(
             seed=config.seed + index,
@@ -160,6 +177,7 @@ def train_wvr_versus_challenger(
             observation_mode="sensor",
             observation_schema=config.observation_schema,
             curriculum_mix=(not config.randomize_rotation or index % 2 == 1),
+            reward_config=reward_config,
         )
         for index in range(config.num_envs)
     ]
@@ -216,6 +234,7 @@ def train_wvr_versus_challenger(
         {**metadata, "stage": "wvr_versus_challenger_init"},
     )
     history: list[dict[str, Any]] = []
+    opponent_rng = np.random.default_rng(config.seed + 900_001)
     completed = 0
     for iteration in range(iterations):
         obs_buf = np.zeros(
@@ -241,15 +260,21 @@ def train_wvr_versus_challenger(
                     observations_now[index],
                     deterministic=False,
                 )
-                opponent_observation = _side_observation(
-                    env,
-                    opponent_side,
-                )
-                opponent_option, _, _ = _act_option(
-                    king,
-                    opponent_observation,
-                    deterministic=True,
-                )
+                if (
+                    config.teacher_opponent_probability > 0.0
+                    and opponent_rng.random() < config.teacher_opponent_probability
+                ):
+                    opponent_option = wvr_ace_option_for_versus(env, opponent_side)
+                else:
+                    opponent_observation = _side_observation(
+                        env,
+                        opponent_side,
+                    )
+                    opponent_option, _, _ = _act_option(
+                        king,
+                        opponent_observation,
+                        deterministic=True,
+                    )
                 if learner_side == 0:
                     blue_option, red_option = (
                         learner_option,
