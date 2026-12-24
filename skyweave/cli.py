@@ -798,6 +798,12 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_train.add_argument("--max-time", type=float, default=90.0)
     wvr_bfm_train.add_argument("--eval-interval", type=int, default=2048)
     wvr_bfm_train.add_argument("--eval-episodes", type=int, default=8)
+    wvr_bfm_train.add_argument("--bc-steps", type=int, default=2048)
+    wvr_bfm_train.add_argument("--bc-epochs", type=int, default=8)
+    wvr_bfm_train.add_argument(
+        "--opponent-style", choices=("ace", "pure", "lead", "yoyo", "mixed"), default="mixed"
+    )
+    wvr_bfm_train.add_argument("--init-checkpoint")
     wvr_bfm_train.add_argument("--output", default="runs/pilot/wvr_bfm")
 
     wvr_bfm_eval = subparsers.add_parser(
@@ -1990,8 +1996,16 @@ def main(argv: list[str] | None = None) -> int:
             max_time_s=args.max_time,
             eval_interval=args.eval_interval,
             eval_episodes=args.eval_episodes,
+            bc_steps=args.bc_steps,
+            bc_epochs=args.bc_epochs,
+            opponent_style=args.opponent_style,
         )
-        summary = train_wvr_bfm(config, args.output, progress_callback=None)
+        summary = train_wvr_bfm(
+            config,
+            args.output,
+            init_checkpoint=args.init_checkpoint,
+            progress_callback=None,
+        )
         print(json.dumps({k: v for k, v in summary.items() if k != "history"}, indent=2))
         return 0
 

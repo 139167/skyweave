@@ -22,7 +22,7 @@ from ..core.wvr_tactics import (
     wvr_ace_option_for_versus,
 )
 from ..core.wvr_versus import WvrVersusEnv
-from .policy import ActorCritic, save_policy_checkpoint
+from .policy import ActorCritic, load_policy_checkpoint, save_policy_checkpoint
 from .ppo import (
     PPOConfig,
     _behavior_clone_actor,
@@ -246,6 +246,7 @@ def train_wvr_bfm(
     config: WvrBfmConfig,
     output_dir: str | Path,
     *,
+    init_checkpoint: str | Path | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     set_global_seed(config.seed)
@@ -279,6 +280,15 @@ def train_wvr_bfm(
         3,
         hidden_sizes=tuple(config.hidden_sizes),
     )
+    if init_checkpoint is not None:
+        loaded, loaded_metadata = load_policy_checkpoint(init_checkpoint)
+        if (
+            loaded.observation_dim != len(LOCAL_OBSERVATION_NAMES)
+            or loaded.action_dim != 3
+            or loaded_metadata.get("observation_schema") != "continuous_local_v1"
+        ):
+            raise ValueError("Incompatible continuous WVR BFM init checkpoint")
+        policy.load_state_dict(loaded.state_dict())
     optimizer = torch.optim.Adam(policy.parameters(), lr=config.learning_rate, eps=1e-5)
     ppo_config = PPOConfig(
         total_steps=config.total_steps,

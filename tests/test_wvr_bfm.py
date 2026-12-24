@@ -61,3 +61,23 @@ def test_train_and_evaluate_continuous_wvr_bfm(tmp_path):
     report = evaluate_wvr_bfm(policy, episodes=1, seed=8, max_time_s=2.0)
     assert report["episodes"] == 1
     assert report["win"] + report["loss"] + report["mutual"] + report["timeout"] == 1
+    resumed = train_wvr_bfm(
+        WvrBfmConfig(
+            total_steps=64,
+            num_envs=1,
+            rollout_steps=32,
+            epochs=1,
+            minibatch_size=32,
+            hidden_sizes=(16, 16),
+            seed=8,
+            max_time_s=2.0,
+            eval_interval=64,
+            eval_episodes=1,
+            bc_steps=0,
+            bc_epochs=0,
+        ),
+        tmp_path / "resume",
+        init_checkpoint=summary["best_checkpoint"],
+    )
+    assert (tmp_path / "resume/checkpoints/latest.pt").is_file()
+    assert resumed["config"]["opponent_style"] == "mixed"
