@@ -1,0 +1,146 @@
+% Compile twice with XeLaTeX in this directory.
+\documentclass[UTF8,fontset=fandol,11pt,a4paper]{ctexart}
+\usepackage[margin=23mm,top=25mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{booktabs,amsmath,fancyhdr,array,xcolor}
+\definecolor{ink}{HTML}{172E44}
+\definecolor{sea}{HTML}{006F70}
+\definecolor{warm}{HTML}{AA4926}
+\definecolor{wash}{HTML}{ECF5F3}
+\definecolor{slate}{HTML}{465F71}
+\usepackage[unicode,colorlinks,urlcolor=sea,pdftitle={连续改令后，飞机多久能稳定？},pdfauthor={Skyweave}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{sea}SKYWEAVE\quad / \quad 0039}
+\fancyhead[R]{\small\color{slate}闭环操纵研究\quad ·\quad 协议版本 1}
+\fancyfoot[L]{\footnotesize\color{slate}连续改令与稳定时间\quad / \quad 研究记录}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage\quad / \quad 3}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\newcommand{\titleline}[1]{{\sffamily\bfseries\color{ink}\fontsize{22}{30}\selectfont #1\par}\vspace{2mm}}
+\newcommand{\sub}[1]{\par\vspace{2mm}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\note}[1]{{\small\color{slate}#1\par}}
+\newcommand{\lead}[1]{\begingroup\setlength{\fboxsep}{9pt}\colorbox{wash}{\parbox{\dimexpr\linewidth-18pt}{#1}}\par\endgroup}
+\begin{document}
+\color{ink}
+\titleline{连续改令后，飞机多久能稳定？}
+\lead{\textbf{运动学后端完成全部七项机动，JSBSim 暴露出闭环缺口。} 运动学后端所有单项、组合和延迟日程均在容差内稳定，取消后保持无漂移。JSBSim 的五项机动曾短暂达到四采样点判据，随后在 0.5 至 2 秒内重新漂出容差；两项组合机动到 120 秒仍未稳定，延迟日程的四条生效指令也都没在下一改令前稳定。}
+
+\sub{01\quad 固定判据与指令日程}
+从航向 0°、高度 4000 m、速度 220 m/s 的巡航状态出发，每 0.5 秒决策一次，每段试飞 120 秒。容差固定为航向 2°、高度 50 m、速度 5 m/s。命令在 $t=0$ 生效后，决策后的状态从 $t=0.5$ s 开始采样；改变维度连续四个采样点都在容差内，记第四个采样点时刻为 \texttt{stable\_s}，执行到稳定时间为该时刻减去生效时刻，包含确认所需的 1.5 s。
+
+七项独立机动只改变指定维度。单项只按改变维度判稳定，其余维度的误差仍保留。300° 航向等价于相对初始航向 $-60^\circ$。未在下一有效命令前稳定记“被打断”，坚持到试飞结束仍未稳定记“未稳定”；两者都保留最长连续在容差内采样点数和最后误差。
+
+\sub{02\quad 单项和组合机动的首次稳定}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrl@{}}
+\toprule
+机动（判定维度） & 3DoF 首次稳定 s & JSBSim 首次稳定 s & JSBSim 末误差（° / m / m/s）\\
+\midrule
+航向（1） & 5.0 & 9.0 & $-3.46$ / $-36.5$ / $-5.47$\\
+高度（1） & 15.0 & 36.0 & $+3.23$ / $-347.4$ / $-2.60$\\
+速度（1） & 3.0 & 6.5 & $-0.00$ / $+30.8$ / $-36.49$\\
+航向 + 高度（2） & 15.0 & 68.5 & $-1.96$ / $-33.0$ / $-9.16$\\
+航向 + 速度（2） & 6.0 & 28.0 & $-1.42$ / $+47.7$ / $-0.31$\\
+高度 + 速度（2） & 15.0 & 未稳定 & $-4.68$ / $-367.5$ / $+19.88$\\
+航向 + 高度 + 速度（3） & 15.0 & 未稳定 & $+3.22$ / $-123.0$ / $+16.33$\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 1\quad 括号内为参与稳定判据的维度数。3DoF 的七项机动最终误差均小于 $3\times10^{-6}$。JSBSim 五项达到首次稳定判据的机动到末步都重新超出容差，“首次稳定”只表示第一次出现四个连续在容差内的采样点。}
+
+运动学后端的组合机动没有超过最慢单项。航向、速度或高度单项分别为 5、3、15 秒；包含高度改变的组合也都在 15 秒完成。JSBSim 的转向与高度回路耦合明显：单项高度需要 36 秒，航向加高度需要 68.5 秒，而高度加速度以及三维组合在 120 秒内从未连续四个点同时满足容差。
+
+\vfill
+\note{训练前协议 \texttt{e9d2353}，重发版本语义澄清 \texttt{4479cac}。全部报告、阈值和日程在查看结果前固定。}
+
+\newpage
+\titleline{首次收敛没有变成持续跟踪}
+\sub{03\quad JSBSim 在达到判据后重新漂出}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+JSBSim 机动 & 首次稳定 s & 首次离开容差 s & 稳定后仍在容差的采样点数 / 总后续点数\\
+\midrule
+航向 & 9.0 & 11.0 & 148 / 222\\
+高度 & 36.0 & 36.5 & 13 / 168\\
+速度 & 6.5 & 8.5 & 3 / 227\\
+航向 + 高度 & 68.5 & 69.5 & 5 / 103\\
+航向 + 速度 & 28.0 & 28.5 & 85 / 184\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 2\quad 五个达到首次稳定判据的 JSBSim 机动全部在 0.5 至 2 秒后重新越出容差。高度、速度、航向+高度和航向+速度到末步的误差都很大。}
+
+协议把“连续四个采样点在容差内”定义为首次稳定时刻，并未要求后续一直保持。因此表 1 的 \texttt{stable\_s} 是一个瞬时收敛指标，不能单独解释为持续跟踪能力。报告保留原判据，同时用末误差和后续在容差内的比例展示回落。运动学后端七项机动最终误差都收敛到零；JSBSim 的高度、速度、航向与高度的组合、航向与速度的组合以及三项组合即使曾进入容差，也很快离开。
+
+\sub{04\quad 延迟日程把送达、等待和执行分开}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrl@{}}
+\toprule
+版本 & 发布 s & 收到 s & 生效 s & 3DoF稳定 s & 执行到稳定 s & JSBSim\\
+\midrule
+1 & 0.00 & 0.00 & 0.0 & 15.0 & 15.0 & 被打断\\
+3 & 24.00 & 24.35 & 24.5 & 35.0 & 10.5 & 被打断\\
+5 & 52.00 & 52.30 & 52.5 & 63.5 & 11.0 & 被打断\\
+8 & 78.00 & 78.45 & 78.5 & 89.5 & 11.0 & 未稳定\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 3\quad 延迟组中真正生效并执行的四条非取消指令。收到到生效的等待分别为 0、0.15、0.20、0.05 秒。JSBSim 三条在稳定前被下一有效命令覆盖，最后一条到 120 秒仍未稳定。}
+
+即时组包含版本 2，延迟组中版本 2 的接收时刻为 58.00 秒，晚于 52.30 秒收到的版本 5，因此按旧版本过期处理，不改变目标。版本 5 在 60.20 秒重发，仍携带版本号 5，作为重复消息忽略。版本 4 与版本 7 分别在 42.5 和 68.5 秒取消。延迟组和只保留六条有效消息的清理组逐步状态、目标、机上误差完全一致；去掉过期和重复投递没有改变轨迹。
+
+运动学后端四条生效指令都稳定，发布到稳定总共只需 11 到 15 秒，其中实际执行到稳定为 10.5 到 15 秒。JSBSim 在连续日程中的四条指令全部未能稳定，说明问题不仅是单个机动的时间偏长，也存在于改令频繁时持续保持目标的能力。
+
+\vfill
+\note{复算范围\quad 20 段飞行、4,800 条逐状态记录、58 条消息事件、40 次命令评估和 4 个取消后保持窗口。}
+
+\newpage
+\titleline{评分口径决定看到什么问题}
+\sub{05\quad 机上目标与发布方目标分开评分}
+\begin{center}
+\small
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llllr@{}}
+\toprule
+后端 / 组 & 机上全部步 MAE & 相同步骤机上 MAE & 相同步骤发布方 MAE & 版本不同步数\\
+\midrule
+3DoF 即时 & 3.59 / 42.73 / 1.58 & 4.30 / 51.28 / 1.89 & 4.30 / 51.28 / 1.89 & 0\\
+3DoF 延迟 & 4.83 / 50.46 / 1.58 & 5.80 / 60.40 / 1.90 & 19.45 / 82.32 / 2.75 & 33\\
+JSBSim 即时 & 10.93 / 219.22 / 11.34 & 12.56 / 228.24 / 12.30 & 12.56 / 228.24 / 12.30 & 0\\
+JSBSim 延迟 & 16.42 / 222.08 / 11.60 & 18.91 / 235.19 / 12.79 & 31.73 / 251.21 / 12.25 & 33\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 4\quad 三元组依次为航向 °、高度 m、速度 m/s 的平均绝对误差。机上全部步包含取消后的保持；另两列只比较即时参考未处于保持的 200 步。延迟组与清理组完全相同。}
+
+延迟组有 33 步与发布方零延迟意图的版本不同。若只看飞机当时的有效目标，3DoF 延迟组在同评分步骤上的机上航向 MAE 为 $5.80^\circ$；改用同一时刻发布方要求的目标，误差变为 $19.45^\circ$。两者衡量不同问题：前者接近指令接收和执行链路的跟踪质量，后者同时包含通信延迟和旧版本尚未被替换的时间。
+
+\sub{06\quad 取消后保持与下一架次重置}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+后端 / 取消版本 & 窗口 s & 均在容差内 & 最大航向漂移 ° & 最大高度漂移 m / 速度漂移 m/s\\
+\midrule
+3DoF / 4 & 10.0 & 是 & 0.00 & 0.0 / 0.00\\
+3DoF / 7 & 10.0 & 是 & 0.00 & 0.0 / 0.00\\
+JSBSim / 4 & 10.0 & 否 & 7.82 & 274.0 / 6.19\\
+JSBSim / 7 & 10.0 & 否 & 8.10 & 246.8 / 11.33\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{表 5\quad 每次取消冻结当时的航向、高度和速度作为保持目标，连续检查 20 个状态，覆盖完整 10 秒窗口。速度列为最大绝对偏差。}
+
+运动学后端在两次取消后的 10 秒内完全保持冻结目标。JSBSim 两次都很快偏离保持目标，最大高度漂移接近 250 至 274 m，航向漂移约 8°，速度漂移超过 6 m/s。说明 JSBSim 内环目前连取消后的保持也无法满足同一容差。每个后端在完成其他试飞后重跑延迟日程，全部决策、状态和事件与首次结果完全一致，指令流与动力学状态没有跨架次残留。
+
+\lead{\textbf{下一步}\quad 保留 0039 作为预注册基线。先修复 JSBSim 内环的持续稳定与取消保持，再用完全相同的日程和判据复测；同时记录“首次进入容差”和“持续保持在容差内”两个指标。运动学后端可以继续作为快速基线，不能用 JSBSim 当前结果证明闭环跟踪已经完成。}
+
+\vfill
+\note{独立复算 \texttt{check.py} 重算 4,800 条观测、58 条事件、40 次命令评估和 4 个保持窗口。\\
+\texttt{replay.py} 重跑两个后端共 20 段飞行，逐步记录及全部汇总与留档一致。}
+\end{document}
