@@ -12,6 +12,7 @@
 |---|---|---|---|
 | `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 31 维局部传感器观测 / 3 维连续动作 | 对混合课程 32 局 8 胜 0 负 4 互毁 20 超时；对 ACE 7 胜 1 负 4 互毁 20 超时 | 已接入 `--policy bfm` 的 Airman/Sortie；完整对规则课程 WVR 为 blue_loss、BFM 自对打 timeout，仍未晋升 |
 | `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |
+| `artifacts/ppo_wvr_bfm_lead_v1.pt` | 同上 | 对 Lead：7 胜、1 负、4 互毁、20 超时（阵亡率 3.1%）；对混合：7 胜、1 负、4 互毁、20 超时 | Stage3 防守专项候选；比主候选更稳但更保守，不替换主候选 |
 
 两者由 `wvr-bfm-train` 训练，使用非镜像脚本对手、BC 预热和 PPO。验证种子 `1200000–1200031`，对手风格与种子固定；不是《战争雷霆》真人评测。
 
