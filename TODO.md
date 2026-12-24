@@ -48,6 +48,7 @@
 - [x] `0cb0f9a` / `cad39d7` 增加 `pilot-lessons`：基本操纵课、WVR 狗斗、BVR 交战和 BVR→WVR 全架次。规则基线四项全部完成：控制课 22.5 s 稳定；WVR 52 s 互毁；BVR 166 s 蓝胜；交接在 170 s 发生、208 s 终局蓝胜。
 - [x] 真实 PPO 王者 `ppo_bvr_league_v3_king.pt` + `ppo_wvr_league_v3_king.pt` 已用同一 Python 实际加载并完成四项课程：控制课 22.5 s 稳定；对规则对手与 PPO 对 PPO 的 WVR/BVR/交接均能进入终局并记录，但当前基线分别为 WVR timeout、BVR blue_loss、交接后 timeout。这是待改进的真实模型表现。
 - [x] 真实 WVR PPO 训练闭环已验证并产出 `runs/pilot/wvr_ace_v4`（8192 步）；独立 64 种子对脚本对手与 v2 相同，不晋升。WVR 微型循环赛后候选 `runs/pilot/wvr_league_next/king.pt` 在 4 局循环赛 2:1 原王，但 64 局换边复测仅 10 胜 13 负、41 超时，判定不晋级。BVR 最小训练闭环 `runs/pilot/bvr_smoke` 也能保存权重，但样本不足会退化为 PRESS_DRY，仅证明管线可用。
+- [x] 进一步 8192 / 16384 步 WVR 自博弈及 128 局换边复测发现单侧偏差：候选当红方 42 胜/蓝方 0 胜，原王蓝方 31 胜/红方 0 胜。已修联赛训练随机旋转 180°，并按红蓝两侧的平衡胜场选王；修复后 16384 步候选虽总胜 20:11，仍为红方 20/蓝方 0，门控正确保留原王。下一轮需把训练与策略契约迁到局部坐标 v3/v4 观测，不能继续用含绝对航向的 v2 只堆步数。
 - [x] 临时恢复了可用 CPU Torch 2.7.1（放在 `/private/tmp/skyweave-torch271`，使用 `python -S` 隔离 `.venv` 云端占位文件）；本机无可用 MPS/CUDA。训练/评估脚本可真实读写权重，长期训练仍需恢复正式 GPU/完整环境。
 - [x] 增加 `pilot-video` 连续架次直接渲染 MP4（H.264、无 HTML），并生成四段本地验证视频：WVR 模型对模型、BVR 王国对 v2、规则版 BVR→WVR、真实 PPO 王者对规则 BVR→WVR；均通过 FFmpeg 解码/时长/关键帧检查。
 
