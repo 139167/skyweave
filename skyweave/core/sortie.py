@@ -96,8 +96,41 @@ class Sortie:
 
     def _wvr_step(self, blue, red):
         duel = self.wvr
-        if blue.target is None:
+        if blue.target is None and blue.action is None and red.action is None:
             *_, info = duel.tactic_step(blue.option, red.option)
+        elif blue.action is not None or red.action is not None:
+            blue_executed = None
+            red_executed = None
+            if blue.action is not None:
+                blue_action = blue.action
+            else:
+                blue_executed = duel.wt_blue._canonical_option(blue.option)
+                blue_action = duel.tactic_action(0, blue_executed)
+            if red.action is not None:
+                red_action = red.action
+            else:
+                red_executed = duel.wt_red._canonical_option(red.option)
+                red_action = duel.tactic_action(1, red_executed)
+            info = duel._advance(blue_action, red_action, include_targets=True)
+            gun = info["gun_event"] or {}
+            if blue_executed is not None:
+                duel.wt_blue.finish_option(
+                    blue_executed, duel.done, bool(gun.get("blue_fired"))
+                )
+            if red_executed is not None:
+                duel.wt_red.finish_option(
+                    red_executed, duel.done, bool(gun.get("red_fired"))
+                )
+            duel.wt_blue._perceived()
+            duel.wt_red._perceived()
+            info["blue_option_name"] = (
+                "CONTINUOUS_BFM" if blue_executed is None
+                else OPTIONS["wvr"][blue_executed]
+            )
+            info["red_option_name"] = (
+                "CONTINUOUS_BFM" if red_executed is None
+                else OPTIONS["wvr"][red_executed]
+            )
         else:
             info = duel.navigation_step(blue.target, red.option)
         self.time_s = (self.handoff_s or 0.0) + duel.time_s
@@ -116,13 +149,24 @@ class Sortie:
         if phase == "bvr":
             obs = (self.bvr._observation(), self.bvr._observation_for(1, self.bvr.opponent_option))
         else:
-            obs = (self.wvr.tactic_observation(0), self.wvr.tactic_observation(1))
+            observations = []
+            for side, pilot in ((0, self.blue), (1, self.red)):
+                if getattr(pilot.experts["wvr"], "continuous", False):
+                    from .wvr_bfm import local_observation
+
+                    observations.append(local_observation(self.wvr, side))
+                else:
+                    observations.append(self.wvr.tactic_observation(side))
+            obs = tuple(observations)
         blue, red = [pilot.decide(phase, x, state.copy(), now)
                      for pilot, x, state in zip((self.blue, self.red), obs, self.aircraft, strict=True)]
-        local = dict(zip(FEATURES[phase], obs[0], strict=True))
+        local = dict(zip(self.blue.features[phase], obs[0], strict=True))
         decision = dict(time_s=now, phase=phase, mode=blue.mode, version=blue.version,
                         receipts=blue.receipts, target=asdict(blue.target) if blue.target else None,
-                        requested=OPTIONS[phase][blue.option] if blue.option is not None else blue.mode,
+                        requested=(
+                            "CONTINUOUS_BFM" if blue.action is not None else
+                            OPTIONS[phase][blue.option] if blue.option is not None else blue.mode
+                        ),
                         contact=bool(local["target_detected"] if phase == "bvr" else local["visual_contact"]),
                         warning=bool(local.get("duel_rwr_launch_warning", False)))
         controls = self._bvr_step(blue, red) if phase == "bvr" else self._wvr_step(blue, red)

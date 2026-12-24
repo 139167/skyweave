@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -13,7 +12,7 @@ import numpy as np
 import torch
 from gymnasium import spaces
 
-from ..core.gym_env import OBSERVATION_INDEX, OBSERVATION_NAMES
+from ..core.wvr_bfm import LOCAL_OBSERVATION_NAMES, local_observation
 from ..core.wvr_tactics import (
     OPTION_HIGH_YOYO,
     OPTION_LEAD,
@@ -30,31 +29,6 @@ from .ppo import (
     _ppo_update,
     set_global_seed,
 )
-
-LOCAL_OBSERVATION_NAMES: tuple[str, ...] = tuple(
-    name for name in OBSERVATION_NAMES if name not in {"yaw_sin", "yaw_cos"}
-)
-assert len(LOCAL_OBSERVATION_NAMES) == 31
-
-
-def _local_observation(env: WvrVersusEnv) -> np.ndarray:
-    base = env.base_observation(0)
-    own = env.world.own
-    yaw = own.yaw_rad
-    n = float(base[OBSERVATION_INDEX["relative_north_norm"]])
-    e = float(base[OBSERVATION_INDEX["relative_east_norm"]])
-    forward = math.cos(yaw) * n + math.sin(yaw) * e
-    right = -math.sin(yaw) * n + math.cos(yaw) * e
-    values = []
-    for name in LOCAL_OBSERVATION_NAMES:
-        if name == "relative_north_norm":
-            values.append(forward)
-        elif name == "relative_east_norm":
-            values.append(right)
-        else:
-            values.append(float(base[OBSERVATION_INDEX[name]]))
-    return np.asarray(values, dtype=np.float32)
-
 
 class WvrBfmEnv:
     """A symmetric sensor duel where blue flies continuous controls vs ACE red."""
@@ -91,7 +65,7 @@ class WvrBfmEnv:
         self._previous_phi = 0.0
 
     def _observation(self) -> np.ndarray:
-        return _local_observation(self.env)
+        return local_observation(self.env, 0)
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         if seed is not None:
@@ -181,6 +155,31 @@ class WvrBfmConfig:
     bc_epochs: int = 8
     bc_batch_size: int = 256
     bc_learning_rate: float = 1e-3
+
+
+class WvrBfmPilot:
+    """Pilot adapter exposing a continuous local-observation WVR actor."""
+
+    continuous = True
+    observation_names = LOCAL_OBSERVATION_NAMES
+
+    def __init__(self, policy: ActorCritic) -> None:
+        if policy.observation_dim != len(LOCAL_OBSERVATION_NAMES) or policy.action_dim != 3:
+            raise ValueError("Incompatible continuous WVR BFM policy dimensions")
+        self.policy = policy.eval()
+        self.device = next(policy.parameters()).device
+        self.size = len(LOCAL_OBSERVATION_NAMES)
+
+    def reset(self) -> None:
+        pass
+
+    @torch.no_grad()
+    def decide(self, observation: np.ndarray, *, time_s: float) -> np.ndarray:
+        if observation.shape != (self.size,):
+            raise ValueError(f"Expected {self.size} local BFM features, got {observation.shape}")
+        inputs = torch.as_tensor(observation, dtype=torch.float32, device=self.device)
+        action, _, _, _, _ = self.policy.act(inputs.unsqueeze(0), deterministic=True)
+        return action[0].cpu().numpy().astype(np.float32)
 
 
 def _termination_outcome(reason: str) -> str:

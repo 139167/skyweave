@@ -55,6 +55,7 @@ class Request:
     option: int | None
     target: FlightTarget | None
     receipts: list[dict]
+    action: np.ndarray | None = None
 
 
 class Airman:
@@ -63,6 +64,9 @@ class Airman:
     def __init__(self, bvr: Pilot, wvr: Pilot, name: str):
         self.experts = {"bvr": bvr, "wvr": wvr}
         self.name = name
+        self.features = dict(FEATURES)
+        if hasattr(wvr, "observation_names"):
+            self.features["wvr"] = tuple(wvr.observation_names)
         self.orders = FlightOrders()
         self.modes = {0: "auto"}
 
@@ -80,7 +84,7 @@ class Airman:
         self.modes[order.version] = command.mode
 
     def decide(self, phase: str, observation: np.ndarray, own: AircraftState, time_s: float) -> Request:
-        if observation.shape != (len(FEATURES[phase]),) or not np.isfinite(observation).all():
+        if observation.shape != (len(self.features[phase]),) or not np.isfinite(observation).all():
             raise ValueError(f"Invalid {phase} observation")
         decision = self.orders.advance(time_s, own)
         mode = self.modes[decision.version]
@@ -95,6 +99,14 @@ class Airman:
         if mode != "auto":
             return Request(mode, decision.version, None, decision.target, receipts)
         request = self.experts[phase].decide(observation.copy(), time_s=time_s)
+        if getattr(self.experts[phase], "continuous", False):
+            action = np.asarray(request, dtype=np.float32)
+            if action.shape != (3,) or not np.isfinite(action).all():
+                raise ValueError("Expected a finite 3D continuous WVR action")
+            return Request(
+                mode, decision.version, None, None, receipts,
+                action=np.clip(action, -1.0, 1.0),
+            )
         if not 0 <= request < len(OPTIONS[phase]):
             raise ValueError(f"Invalid {phase} request")
         return Request(mode, decision.version, request, None, receipts)
@@ -153,7 +165,26 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
     if kind == "rules":
         return Airman(_Rules("bvr"), _Rules("wvr"), "rules")
     if kind != "ppo":
-        raise ValueError("Expected ppo, rules or auto")
+        if kind != "bfm":
+            raise ValueError("Expected ppo, bfm, rules or auto")
+        if selected is None:
+            raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
+        from ..training.bvr_duel import load_option_checkpoint
+        from ..training.policy import load_policy_checkpoint
+        from ..training.wvr_bfm import WvrBfmPilot
+
+        bvr_path = selected[0]
+        for filename in (
+            "ppo_wvr_bfm_sensor_v1.pt",
+            "ppo_wvr_bfm_pure_v1.pt",
+            "ppo_wvr_bfm.pt",
+        ):
+            wvr_path = directory / filename
+            if wvr_path.is_file():
+                bvr, _ = load_option_checkpoint(bvr_path)
+                wvr, _ = load_policy_checkpoint(wvr_path)
+                return Airman(_BvrPolicy(bvr), WvrBfmPilot(wvr), "bfm_sensor_v1")
+        raise FileNotFoundError("No continuous WVR BFM checkpoint found")
     if selected is None:
         raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
     from ..evaluation.wvr import WvrOptionPilot

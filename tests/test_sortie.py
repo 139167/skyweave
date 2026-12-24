@@ -234,3 +234,25 @@ def test_sortie_renders_directly_to_mp4_without_html(tmp_path):
     assert list(tmp_path.iterdir()) == [output]
     with pytest.raises(ValueError, match="even fps"):
         render_video(flight, tmp_path / "bad.mp4", fps=3)
+
+
+def test_continuous_bfm_pilot_plugs_into_airman_and_sortie():
+    from skyweave.core.wvr_bfm import LOCAL_OBSERVATION_NAMES
+
+    class Continuous:
+        continuous = True
+        observation_names = LOCAL_OBSERVATION_NAMES
+
+        def reset(self):
+            pass
+
+        def decide(self, observation, *, time_s):
+            assert observation.shape == (31,)
+            return np.array([0.1, -0.1, 0.2], dtype=np.float32)
+
+    pilot = Airman(_Expert(0), Continuous(), "bfm_test")
+    flight = Sortie(pilot, make_airman("rules"), seed=42, start="visual")
+    frame = flight.step()
+    assert frame["decision"]["mode"] == "auto"
+    assert frame["decision"]["requested"] == "CONTINUOUS_BFM"
+    assert frame["decision"]["executed"] == "CONTINUOUS_BFM"
