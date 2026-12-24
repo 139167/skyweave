@@ -795,7 +795,9 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_train.add_argument("--rollout-steps", type=int, default=64)
     wvr_bfm_train.add_argument("--epochs", type=int, default=3)
     wvr_bfm_train.add_argument("--seed", type=int, default=2501)
-    wvr_bfm_train.add_argument("--max-time", type=float, default=90.0)
+    wvr_bfm_train.add_argument("--max-time", type=float, default=300.0)
+    wvr_bfm_train.add_argument("--soft-timeout", type=float, default=90.0)
+    wvr_bfm_train.add_argument("--soft-timeout-penalty", type=float, default=5.0)
     wvr_bfm_train.add_argument("--eval-interval", type=int, default=2048)
     wvr_bfm_train.add_argument("--eval-episodes", type=int, default=8)
     wvr_bfm_train.add_argument("--bc-steps", type=int, default=2048)
@@ -813,7 +815,9 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_eval.add_argument("--checkpoint", required=True)
     wvr_bfm_eval.add_argument("--episodes", type=int, default=32)
     wvr_bfm_eval.add_argument("--seed", type=int, default=1_000_000)
-    wvr_bfm_eval.add_argument("--max-time", type=float, default=90.0)
+    wvr_bfm_eval.add_argument("--max-time", type=float, default=300.0)
+    wvr_bfm_eval.add_argument("--soft-timeout", type=float, default=90.0)
+    wvr_bfm_eval.add_argument("--soft-timeout-penalty", type=float, default=5.0)
     wvr_bfm_eval.add_argument("--output")
 
     wvr_eval = subparsers.add_parser(
@@ -1994,6 +1998,8 @@ def main(argv: list[str] | None = None) -> int:
             epochs=args.epochs,
             seed=args.seed,
             max_time_s=args.max_time,
+            soft_timeout_s=args.soft_timeout,
+            soft_timeout_penalty=args.soft_timeout_penalty,
             eval_interval=args.eval_interval,
             eval_episodes=args.eval_episodes,
             bc_steps=args.bc_steps,
@@ -2023,6 +2029,8 @@ def main(argv: list[str] | None = None) -> int:
             episodes=args.episodes,
             seed=args.seed,
             max_time_s=args.max_time,
+            soft_timeout_s=args.soft_timeout,
+            soft_timeout_penalty=args.soft_timeout_penalty,
         )
         if args.output:
             output = Path(args.output)
