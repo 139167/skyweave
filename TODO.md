@@ -55,6 +55,7 @@
 - [x] 连续 BFM 分阶段课程取得独立提升。Stage1 对纯追踪 8192 示范、20 轮 BC 后，独立 32 局为 11 胜、0 负、4 互毁、17 超时（34.4%）。Stage2 从 Stage1 检查点继续训练混合 ACE/纯追踪/提前量/高 Yo-Yo 对手，独立 32 局为 8 胜、0 负、4 互毁、20 超时（25%，0 阵亡），优于 ACE 教师混合对手约 22%；对 ACE 为 21.9% 胜、3.1% 负，对 Yo-Yo 28.1% 胜、0 负，对 Lead 仍为 21.9% 胜、31.3% 负。候选已保存到 `artifacts/ppo_wvr_bfm_sensor_v1.pt` 与 `artifacts/ppo_wvr_bfm_pure_v1.pt`，尚未接入 Sortie 的连续 Pilot 适配层。
 - [x] 连续 BFM 已接入 `Airman/Sortie`，`pilot --policy/--opponent bfm` 可让 BVR 王者与连续 WVR BFM 组成完整 Pilot。`pilot-lessons --policy bfm --opponent rules` 与 `bfm` 对 `bfm` 均完成四项课程与 170 秒交接；当前对规则 WVR 为 blue_loss、BFM 对 BFM 为 timeout，BVR 仍为 blue_loss，因此集成成功但模型战斗能力尚未取代离散王者。
 - [x] Stage3 Lead 专项防守课程把 Lead 阵亡从 10/32 降到 1/32（3.1%），独立混合对手为 7 胜、1 负、4 互毁、20 超时；代价是更保守，Stage2 仍是综合最佳（8 胜、0 负、25%）。Stage4 从 Stage3 直接纯 PPO 无 BC 会崩塌到 6.25% 胜、93.8% 超时，已拒绝。Lead 专项权重保存在 `artifacts/ppo_wvr_bfm_lead_v1.pt`，不替换主候选。
+- [x] 按“超时只轻罚、不提前结束”实现软预算：90 s 只扣 5 分并继续交战，300 s 才硬终止且仅扣 20 分。Stage5 从 Stage2 继续混合课程 PPO：独立 32 局为 13 胜、1 负、4 互毁、14 硬超时（40.6% 胜、3.1% 阵亡），11 局在 90 s 内直接分胜负；对 ACE 10 胜 0 负、对 Yo-Yo 15 胜 0 负、对 Lead 7 胜 1 负（阵亡率 3.1%）。新主候选保存为 `artifacts/ppo_wvr_bfm_sensor_v2.pt`，`make_airman("bfm")` 优先加载 v2；完整对规则 WVR 已从被击落变为超时，BVR/交接后的 BVR 失败仍待优化。
 - [x] 临时恢复了可用 CPU Torch 2.7.1（放在 `/private/tmp/skyweave-torch271`，使用 `python -S` 隔离 `.venv` 云端占位文件）；本机无可用 MPS/CUDA。训练/评估脚本可真实读写权重，长期训练仍需恢复正式 GPU/完整环境。
 - [x] 增加 `pilot-video` 连续架次直接渲染 MP4（H.264、无 HTML），并生成四段本地验证视频：WVR 模型对模型、BVR 王国对 v2、规则版 BVR→WVR、真实 PPO 王者对规则 BVR→WVR；均通过 FFmpeg 解码/时长/关键帧检查。
 

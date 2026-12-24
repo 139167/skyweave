@@ -104,7 +104,7 @@
 ```bash
 .venv/bin/python -m skyweave.cli wvr-bfm-train --opponent-style pure --bc-steps 8192 --bc-epochs 20 --steps 8192 --output runs/pilot/wvr_bfm_stage1
 .venv/bin/python -m skyweave.cli wvr-bfm-train --opponent-style mixed --init-checkpoint runs/pilot/wvr_bfm_stage1/checkpoints/best.pt --steps 8192 --output runs/pilot/wvr_bfm_stage2
-.venv/bin/python -m skyweave.cli wvr-bfm-eval --checkpoint artifacts/ppo_wvr_bfm_sensor_v1.pt --episodes 32
+.venv/bin/python -m skyweave.cli wvr-bfm-eval --checkpoint artifacts/ppo_wvr_bfm_sensor_v2.pt --episodes 32 --max-time 300 --soft-timeout 90 --soft-timeout-penalty 5
 
 # 把连续 WVR BFM 与 BVR 王者组合为完整 Pilot
 .venv/bin/python -m skyweave.cli pilot-lessons --policy bfm --opponent rules --weights artifacts --output runs/pilot/bfm_vs_rules

@@ -10,7 +10,8 @@
 
 | 产物 | 结构 | 独立验证 | 状态 |
 |---|---|---|---|
-| `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 31 维局部传感器观测 / 3 维连续动作 | 对混合课程 32 局 8 胜 0 负 4 互毁 20 超时；对 ACE 7 胜 1 负 4 互毁 20 超时 | 已接入 `--policy bfm` 的 Airman/Sortie；完整对规则课程 WVR 为 blue_loss、BFM 自对打 timeout，仍未晋升 |
+| `artifacts/ppo_wvr_bfm_sensor_v2.pt` | 31 维局部传感器观测 / 3 维连续动作 | 混合对手 32 局 13 胜 1 负 4 互毁 14 硬超时；ACE 10 胜 0 负；Yo-Yo 15 胜 0 负；Lead 7 胜 1 负 | 当前连续 BFM 主候选，`make_airman("bfm")` 优先加载；90 s 软预算只轻罚 5 分，300 s 才硬终止 |
+| `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 同上 | 混合对手 32 局 8 胜 0 负 4 互毁 20 超时；ACE 7 胜 1 负 | 上一代连续候选，保留作对照 |
 | `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |
 | `artifacts/ppo_wvr_bfm_lead_v1.pt` | 同上 | 对 Lead：7 胜、1 负、4 互毁、20 超时（阵亡率 3.1%）；对混合：7 胜、1 负、4 互毁、20 超时 | Stage3 防守专项候选；比主候选更稳但更保守，不替换主候选 |
 
