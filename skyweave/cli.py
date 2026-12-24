@@ -786,6 +786,30 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_train.add_argument("--observation-schema", choices=("v2", "v3", "v4"), default="v2")
     wvr_train.add_argument("--output", type=str, default="runs/wvr_tactics")
 
+    wvr_bfm_train = subparsers.add_parser(
+        "wvr-bfm-train",
+        help="Train continuous sensor-only WVR BFM against the scripted ACE teacher.",
+    )
+    wvr_bfm_train.add_argument("--steps", type=int, default=8192)
+    wvr_bfm_train.add_argument("--num-envs", type=int, default=4)
+    wvr_bfm_train.add_argument("--rollout-steps", type=int, default=64)
+    wvr_bfm_train.add_argument("--epochs", type=int, default=3)
+    wvr_bfm_train.add_argument("--seed", type=int, default=2501)
+    wvr_bfm_train.add_argument("--max-time", type=float, default=90.0)
+    wvr_bfm_train.add_argument("--eval-interval", type=int, default=2048)
+    wvr_bfm_train.add_argument("--eval-episodes", type=int, default=8)
+    wvr_bfm_train.add_argument("--output", default="runs/pilot/wvr_bfm")
+
+    wvr_bfm_eval = subparsers.add_parser(
+        "wvr-bfm-eval",
+        help="Evaluate a continuous WVR BFM checkpoint against the ACE teacher.",
+    )
+    wvr_bfm_eval.add_argument("--checkpoint", required=True)
+    wvr_bfm_eval.add_argument("--episodes", type=int, default=32)
+    wvr_bfm_eval.add_argument("--seed", type=int, default=1_000_000)
+    wvr_bfm_eval.add_argument("--max-time", type=float, default=90.0)
+    wvr_bfm_eval.add_argument("--output")
+
     wvr_eval = subparsers.add_parser(
         "wvr-tactics-eval",
         help="Audit a WVR tactical or MoE checkpoint on sensor-only BFM.",
@@ -1952,6 +1976,45 @@ def main(argv: list[str] | None = None) -> int:
             max_time_s=args.max_time,
         )
         print(json.dumps(result, indent=2))
+        return 0
+
+    if args.command == "wvr-bfm-train":
+        from .training.wvr_bfm import WvrBfmConfig, train_wvr_bfm
+
+        config = WvrBfmConfig(
+            total_steps=args.steps,
+            num_envs=args.num_envs,
+            rollout_steps=args.rollout_steps,
+            epochs=args.epochs,
+            seed=args.seed,
+            max_time_s=args.max_time,
+            eval_interval=args.eval_interval,
+            eval_episodes=args.eval_episodes,
+        )
+        summary = train_wvr_bfm(config, args.output, progress_callback=None)
+        print(json.dumps({k: v for k, v in summary.items() if k != "history"}, indent=2))
+        return 0
+
+    if args.command == "wvr-bfm-eval":
+        from pathlib import Path
+
+        from .training.policy import load_policy_checkpoint
+        from .training.wvr_bfm import evaluate_wvr_bfm
+
+        policy, metadata = load_policy_checkpoint(args.checkpoint)
+        if metadata.get("observation_schema") != "continuous_local_v1":
+            parser.error("Checkpoint is not a continuous WVR BFM policy")
+        report = evaluate_wvr_bfm(
+            policy,
+            episodes=args.episodes,
+            seed=args.seed,
+            max_time_s=args.max_time,
+        )
+        if args.output:
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(report, indent=2), encoding="utf8")
+        print(json.dumps(report, indent=2))
         return 0
 
     if args.command == "wvr-tactics-train":
