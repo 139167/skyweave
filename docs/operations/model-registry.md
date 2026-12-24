@@ -6,9 +6,13 @@
 > 已被 `.gitignore` 排除，不随仓库提交。本表用于登记本地产物状态；
 > 首次使用请参阅[训练、评估与回放命令](commands.md)。
 
+## 0040 JSBSim 内环版本
+
+[持续跟踪修复](../experiments/0040-controller-repair.md)没有改变任何学习权重。`JSBSimF16FDM` 默认内环为 `v2`，新增 `controller="legacy"` 可重现 0039。用 `validate-order-tracking --backend both --jsbsim-controller v2` 生成 0040 报告；`validate-order-tracking` 默认仍选择 `legacy` 以保持旧归档复现。[精简清单](../research/0040-controller/manifest.json)和[逐步观测](../research/0040-controller/observations.csv.xz)随仓库保存。`v2` 参数在公开 0039 日程上调过，新日程独立验证仍是 0041。
+
 ## 0039 闭环指令跟踪基线
 
-[连续改令闭环基线](../experiments/0039-closed-loop-tracking.md)没有训练或替换任何学习权重，使用现有 `KinematicFDM` 与 JSBSim F-16 内环。用 `validate-order-tracking --backend both` 生成 `runs/validation/0039/tracking.json`。仓库保存[精简清单](../research/0039-tracking/manifest.json)、[逐步观测](../research/0039-tracking/observations.csv.xz)和独立复算脚本。3DoF 全部通过固定判据；JSBSim 的持续跟踪和取消保持未通过，修复前不得把该内环当作已验证的闭环基线。
+[连续改令闭环基线](../experiments/0039-closed-loop-tracking.md)没有训练或替换任何学习权重，使用现有 `KinematicFDM` 与 JSBSim `legacy` F-16 内环。用 `validate-order-tracking --backend both` 生成 `runs/validation/0039/tracking.json`。仓库保存[精简清单](../research/0039-tracking/manifest.json)、[逐步观测](../research/0039-tracking/observations.csv.xz)和独立复算脚本。3DoF 全部通过固定判据；JSBSim `legacy` 的持续跟踪和取消保持未通过，由 0040 的 `v2` 作为修复候选。
 
 ## 0033–0038 指令分类器档案
 
