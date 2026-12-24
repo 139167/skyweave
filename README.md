@@ -24,18 +24,18 @@ conda create -p ./.venv python=3.12 pip -y
 
 ### 检查连续改令
 
-在运动学和 JSBSim 两个后端执行同一份改令、取消与迟到消息日程。报告保存在 `runs/validation/0030/orders.json`，可对照[指令日程和评分说明](docs/experiments/0030-flight-orders.md)查看每一步生效的版本和飞行误差。只运行运动学后端时使用 `--backend kinematic`。
+在运动学和 JSBSim 两个后端执行七项单项或组合机动、即时与延迟改令、取消保持、迟到旧令和重置检查。结果写入 `runs/validation/0039/tracking.json`。[0039 实验记录](docs/experiments/0039-closed-loop-tracking.md)列出每个后端的稳定时间、未稳定情形与评分口径。只运行运动学后端时使用 `--backend kinematic`。
 
 ```bash
-.venv/bin/python -m skyweave.cli validate-orders --backend both
+.venv/bin/python -m skyweave.cli validate-order-tracking --backend both
 ```
 
 ### 复算最新研究结果
 
-只需 Python 3.11+ 标准库，无需安装项目依赖或下载权重。脚本从仓库内的逐题记录复算 71,680 条观测、140 行汇总和 40 个阈值。要从权重重新判卷，请按 [0038 实验记录](docs/experiments/0038-order-transfer.md)重建本地档案。
+只需 Python 3.11+ 标准库，无需安装项目依赖或下载权重。脚本从仓库内的逐步记录复算 4,800 条状态、58 条消息事件、40 次命令评估和 4 个保持窗口。
 
 ```bash
-python3 docs/research/0038-transfer/check.py
+python3 docs/research/0039-tracking/check.py
 ```
 
 ### 查看命令与运行测试
@@ -49,7 +49,7 @@ python3 docs/research/0038-transfer/check.py
 
 | 研究方向 | 已验证的结果 | 仍需验证 |
 |---|---|---|
-| 连续改令 | [0030](docs/experiments/0030-flight-orders.md) 在两个后端复现了改令、取消和旧令处理。按机上目标或发布方目标评分，航向误差的比较结果可能反转。 | [0039 计划](TODO.md)将分开测量指令送达、开始执行和恢复稳定的时间。 |
+| 连续改令 | [0039](docs/experiments/0039-closed-loop-tracking.md) 将改令拆成送达、等待、执行到首次稳定。3DoF 全部通过；JSBSim 首次收敛后很快漂出，组合机动与取消保持未通过。 | [0040 计划](TODO.md)修复 JSBSim 内环的持续跟踪与保持，再用同一日程复测。 |
 | 指令记忆 | [0038 独立复验](docs/research/0038-transfer/report.pdf)中，20 个新模型里有 2 个在末步只答“无任务”。这 2 个都未通过完整读出和跨时间检查。 | 离线分类无法证明闭环能力。确定的任务状态继续由显式规则维护。 |
 | 视距内对抗（WVR） | [换边与旋转复测](docs/experiments/0026-validation.md)发现获胜阵营受开局朝向影响。[双机 Pilot](docs/experiments/0027-wvr-pilot.md) 已用于冻结策略的评估和回放。 | [v4 目视记忆](docs/experiments/0029-visual-memory.md)的闭环表现待测。旧联赛成绩仅供历史参考。 |
 | 超视距对抗（BVR）与团队 | 已有双机对抗、[跨阶段交接原型](docs/experiments/0012-bvr-wvr-handoff.md)和 [4v4 共享战场](docs/experiments/0018-rwr-tiers-and-team-bvr.md)。 | 跨阶段连续性与团队局部观测仍需独立复测。 |

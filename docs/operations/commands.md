@@ -67,6 +67,14 @@
   --checkpoint artifacts/ppo_bvr_team4v4.pt --episodes 48
 ```
 
+## 连续改令闭环基线
+
+重跑七项机动、即时与延迟改令、取消保持和重置检查。只使用现有 FDM，不加载学习权重；结果分别列出 3DoF 与 JSBSim。
+
+```bash
+.venv/bin/python -m skyweave.cli validate-order-tracking --backend both
+```
+
 ## 旧版演示的本地路径
 
 这两段视频来自 [0025 联赛](../experiments/0025-model-vs-model-king-league.md)，不随仓库分发。0026 修正了 WVR 的回合初始化，同种子重跑可能得到不同结果。
