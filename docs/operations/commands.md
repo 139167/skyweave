@@ -26,13 +26,21 @@
   --opponent-profile ace_crank --seed 30008 \
   --output runs/bvr_duel_expanded/replay.mp4
 
-# 当前局部 BVR 主候选：80 维机头坐标观测与 9 选项
+# 局部 BVR：80 维机头坐标观测与 9 选项
 .venv/bin/python -m skyweave.cli bvr-duel-train \
   --observation-schema bvr_local_v1 --steps 1024 --bc-steps 32768 \
   --bc-epochs 60 --bc-launch-weight 4 --seed 5411 \
   --output runs/pilot/bvr_local_launch_w4
+# 从 v2 做模型自访问状态上的 DAgger 续训，得到当前纯 BVR 主候选 v3
+.venv/bin/python -m skyweave.cli bvr-duel-train \
+  --observation-schema bvr_local_v1 --steps 256 --seed 5701 \
+  --bc-steps 0 --bc-epochs 0 --bc-launch-weight 4 \
+  --dagger-rounds 2 --dagger-steps 16384 --dagger-epochs 12 \
+  --eval-interval 256 --eval-episodes 16 \
+  --init-checkpoint artifacts/ppo_bvr_local_v2.pt \
+  --output runs/pilot/bvr_local_v2_dagger
 .venv/bin/python -m skyweave.cli bvr-duel-eval \
-  --checkpoint artifacts/ppo_bvr_local_v2.pt --episodes-per-profile 48 \
+  --checkpoint artifacts/ppo_bvr_local_v3.pt --episodes-per-profile 48 \
   --seed 700000 --max-time 210
 .venv/bin/python -m skyweave.cli bvr-duel-replay \
   --checkpoint artifacts/ppo_bvr_local_v2.pt --seed 500004 \

@@ -16,7 +16,7 @@
 | `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |
 | `artifacts/ppo_wvr_bfm_lead_v1.pt` | 同上 | 对 Lead：7 胜、1 负、4 互毁、20 超时（阵亡率 3.1%）；对混合：7 胜、1 负、4 互毁、20 超时 | Stage3 防守专项候选；比主候选更稳但更保守，不替换主候选 |
 
-连续候选由 `wvr-bfm-train` 训练。v3 的对照、失败实验和可复现口径见[偏置提前量连续 BFM](../experiments/0043-lead-offset-bfm.md)，BVR 局部观测结果见 [BVR 局部观测与双侧自博弈](../experiments/0044-local-bvr-duel.md)，部署包线保护与交接训练见[连续 WVR 能量包线保护](../experiments/0045-wvr-energy-guard.md)。这些是 3DoF 仿真和脚本对手成绩，不是《战争雷霆》真人评测。
+连续候选由 `wvr-bfm-train` 训练。v3 的对照、失败实验和可复现口径见[偏置提前量连续 BFM](../experiments/0043-lead-offset-bfm.md)，BVR 局部观测结果见 [BVR 局部观测与双侧自博弈](../experiments/0044-local-bvr-duel.md)，部署包线保护与交接训练见[连续 WVR 能量包线保护](../experiments/0045-wvr-energy-guard.md)，BVR DAgger v3 见 [BVR DAgger 续训](../experiments/0046-bvr-dagger.md)。这些是 3DoF 仿真和脚本对手成绩，不是《战争雷霆》真人评测。
 
 ## 0042 JSBSim v3 内环
 
@@ -75,7 +75,8 @@ BVR 11 胜、7 负、28 超时、18 次转入 WVR。权重未更新。
 
 | 产物 | 维度 | 状态 | 对手/口径 | 备注 |
 |---|---:|---|---|---|
-| `artifacts/ppo_bvr_local_v2.pt` | 80 / 9 选项，`bvr_local_v1` | **当前纯 BVR 与连续 BFM 统一主候选** | 独立固定种子 `500000` 与 `700000` 两套共 288 局：直接胜 84、阵亡 10、转 WVR 102、超时 92；直接胜率 29.2%、阵亡率 3.5%、命中率 31.0% | 32768 步局部传感器示范、60 轮 BC，发射类权重 4 倍。300 秒 WVR 交接预算的 100 个完整架次为 39 胜、33 负、15 互毁、13 超时。`make_airman("ppo"/"auto"/"bfm")` 均首选；MP4 见 `runs/pilot/videos/07_bvr_local_v2_win.mp4` |
+| `artifacts/ppo_bvr_local_v3.pt` | 80 / 9 选项，`bvr_local_v1` | **当前纯 BVR 主候选** | 独立固定种子两套共 288 局：88 胜、5 负、101 转 WVR、94 超时；直接胜率 30.6%、阵亡率 1.7%、命中率 32.5%，aggressive 21 胜 | 由 v2 经两轮 DAgger（各 16384 状态）和保守 PPO 得到；`make_airman("ppo"/"auto")` 纯 BVR 首选。完整链只用 v3 时为 34 胜、19 负、20 互毁、27 超时，暂不用于 `bfm` 连续 Pilot |
+| `artifacts/ppo_bvr_local_v2.pt` | 80 / 9 选项，`bvr_local_v1` | 连续 `bfm` Pilot 的 BVR 专家 / 纯 BVR 上一候选 | 同 288 局：84 胜、10 负、102 转 WVR、92 超时；直接胜率 29.2%、阵亡率 3.5%、命中率 31.0% | 4 倍发射类权重 BC。用于 185 m/s / 2600 m WVR 保护的连续链时，100 架次为 55 胜、25 负、15 互毁、5 超时；`make_airman("bfm")` 保留该 BVR 专家；MP4 见 `runs/pilot/videos/07_bvr_local_v2_win.mp4` |
 | `artifacts/ppo_bvr_local_v1.pt` | 80 / 9 选项，`bvr_local_v1` | 纯 BVR 上一候选 | 同 288 局：73 胜、11 负、104 转 WVR、100 超时，直接胜率 25.4%、阵亡率 3.8%、命中率 27.2% | 32768 步、发射权重 1 倍。300 秒完整架次为 38 胜、37 负、14 互毁、11 超时，低于 v2；保留作对照，MP4 见 `runs/pilot/videos/06_bvr_local_v1_win.mp4` |
 | `artifacts/ppo_bvr_league_v3_king.pt` | 82 / 9 选项，`bvr_world_v2` | 上一代模型对模型联赛王者 | 同 288 局：48 胜、13 负、118 转 WVR、109 超时，直接胜率 16.7%；自博弈蓝/红胜率 8.3%/30.2% | 保留作旧口径对照，不再由 `make_airman` 首选；局部观测自博弈复测把座位偏置基本消除，但固定对手直接胜率未超过新主候选 |
 | `artifacts/ppo_bvr_duel_v2.pt` | 82 / 9 选项，`bvr_world_v2` | 上一代规则对手候选兼联赛初始王 | 同 288 局：54 胜、17 负、114 转 WVR、103 超时，直接胜率 18.8% | 旧 96 场规则对手曾记录 22.9% 直接胜；保留作历史对照 |
