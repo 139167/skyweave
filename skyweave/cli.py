@@ -62,6 +62,19 @@ def build_parser() -> argparse.ArgumentParser:
     pilot_video.add_argument("--fps", type=int, default=6)
     pilot_video.add_argument("--output", default="runs/pilot/sortie.mp4")
 
+    pilot_bridge = subparsers.add_parser(
+        "pilot-bridge",
+        help="Serve an authorized telemetry source over loopback Pilot Bridge HTTP.",
+    )
+    pilot_bridge.add_argument(
+        "--policy", choices=("auto", "ppo", "bfm", "rules"), default="bfm"
+    )
+    pilot_bridge.add_argument("--weights", default="artifacts")
+    pilot_bridge.add_argument("--port", type=int, default=8766)
+    pilot_bridge.add_argument("--token-env", default="SKYWEAVE_BRIDGE_TOKEN")
+    pilot_bridge.add_argument("--max-packet-age", type=float, default=0.5)
+    pilot_bridge.add_argument("--ttl", type=float, default=0.5)
+
     subparsers.add_parser("list-skills", help="Print registered skill specifications.")
 
     rotation = subparsers.add_parser(
@@ -1905,6 +1918,29 @@ def main(argv: list[str] | None = None) -> int:
                 encoding="utf-8",
             )
         print(json.dumps(report, indent=2))
+        return 0
+
+    if args.command == "pilot-bridge":
+        import os
+        from pathlib import Path
+
+        from .core.airman import make_airman
+        from .interface.bridge import PilotBridge, serve_bridge
+
+        token = os.environ.get(args.token_env)
+        if token is None:
+            parser.error(f"Set {args.token_env} to a secret of at least 16 characters")
+        try:
+            airman = make_airman(args.policy, Path(args.weights))
+            bridge = PilotBridge(
+                airman,
+                token=token,
+                max_packet_age_s=args.max_packet_age,
+                response_ttl_s=args.ttl,
+            )
+            serve_bridge(bridge, port=args.port)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
         return 0
 
     if args.command == "bvr-duel-eval":
