@@ -28,15 +28,16 @@
 
 # 当前局部 BVR 主候选：80 维机头坐标观测与 9 选项
 .venv/bin/python -m skyweave.cli bvr-duel-train \
-  --observation-schema bvr_local_v1 --steps 40960 --bc-steps 32768 \
-  --bc-epochs 60 --seed 5101 --output runs/pilot/bvr_local_regular
+  --observation-schema bvr_local_v1 --steps 1024 --bc-steps 32768 \
+  --bc-epochs 60 --bc-launch-weight 4 --seed 5411 \
+  --output runs/pilot/bvr_local_launch_w4
 .venv/bin/python -m skyweave.cli bvr-duel-eval \
-  --checkpoint artifacts/ppo_bvr_local_v1.pt --episodes-per-profile 48 \
+  --checkpoint artifacts/ppo_bvr_local_v2.pt --episodes-per-profile 48 \
   --seed 700000 --max-time 210
 .venv/bin/python -m skyweave.cli bvr-duel-replay \
-  --checkpoint artifacts/ppo_bvr_local_v1.pt --seed 500004 \
+  --checkpoint artifacts/ppo_bvr_local_v2.pt --seed 500004 \
   --opponent-profile ace_crank --no-self-play \
-  --output runs/pilot/videos/06_bvr_local_v1_win.mp4
+  --output runs/pilot/videos/07_bvr_local_v2_win.mp4
 ```
 
 ## 使用本地归档权重

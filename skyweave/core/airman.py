@@ -153,6 +153,7 @@ class _BvrPolicy:
 def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airman:
     """Choose an entire pair of checkpoints. Never mix trained and fallback experts."""
     pairs = (
+        ("ppo_bvr_local_v2.pt", "ppo_wvr_league_v3_king.pt", "ppo_local_v2"),
         ("ppo_bvr_local_v1.pt", "ppo_wvr_league_v3_king.pt", "ppo_local"),
         ("ppo_bvr_league_v3_king.pt", "ppo_wvr_league_v3_king.pt", "ppo_v3"),
         ("ppo_bvr_duel_v2.pt", "ppo_wvr_tactics_v2.pt", "ppo_v2"),
@@ -178,7 +179,12 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         from ..training.policy import load_policy_checkpoint
         from ..training.wvr_bfm import WvrBfmPilot
 
-        bvr_path = selected[0]
+        # Keep the continuous-chain expert pair on local BVR v1: in the
+        # 20-seed standard Sortie gate it produced 9 wins / 6 losses, while
+        # standalone BVR v2 produced 6 wins / 7 losses after handoff despite
+        # its stronger pure-BVR score. v2 remains the `ppo/auto` BVR expert.
+        compatible_bvr = directory / "ppo_bvr_local_v1.pt"
+        bvr_path = compatible_bvr if compatible_bvr.is_file() else selected[0]
         for filename, version in (
             ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
             ("ppo_wvr_bfm_sensor_v2.pt", "v2"),

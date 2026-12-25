@@ -75,7 +75,8 @@ BVR 11 胜、7 负、28 超时、18 次转入 WVR。权重未更新。
 
 | 产物 | 维度 | 状态 | 对手/口径 | 备注 |
 |---|---:|---|---|---|
-| `artifacts/ppo_bvr_local_v1.pt` | 80 / 9 选项，`bvr_local_v1` | **当前纯 BVR 主候选** | 独立固定种子 `500000` 与 `700000` 两套共 288 局：直接胜 73、阵亡 11、转 WVR 104、超时 100；直接胜率 25.4%、阵亡率 3.8%、命中率 27.2% | 32768 步局部传感器示范、60 轮 BC。`make_airman("bfm")` 与默认 `ppo/auto` 已优先配此 BVR 专家；种子 42 对规则 BVR 167 s 互毁。MP4 见 `runs/pilot/videos/06_bvr_local_v1_win.mp4` |
+| `artifacts/ppo_bvr_local_v2.pt` | 80 / 9 选项，`bvr_local_v1` | **当前纯 BVR 主候选** | 独立固定种子 `500000` 与 `700000` 两套共 288 局：直接胜 84、阵亡 10、转 WVR 102、超时 92；直接胜率 29.2%、阵亡率 3.5%、命中率 31.0% | 32768 步局部传感器示范、60 轮 BC，发射类权重 4 倍。`make_airman("ppo"/"auto")` 首选；MP4 见 `runs/pilot/videos/07_bvr_local_v2_win.mp4` |
+| `artifacts/ppo_bvr_local_v1.pt` | 80 / 9 选项，`bvr_local_v1` | 纯 BVR 上一候选 / 连续链 BFM 首选 BVR 专家 | 同 288 局：73 胜、11 负、104 转 WVR、100 超时，直接胜率 25.4%、阵亡率 3.8%、命中率 27.2% | 32768 步、发射权重 1 倍。`make_airman("bfm")` 仍选它，因为 20 个完整架次为 9 胜 6 负 1 互毁 4 超时，优于 v2 的 6 胜 7 负 1 互毁 6 超时；MP4 见 `runs/pilot/videos/06_bvr_local_v1_win.mp4` |
 | `artifacts/ppo_bvr_league_v3_king.pt` | 82 / 9 选项，`bvr_world_v2` | 上一代模型对模型联赛王者 | 同 288 局：48 胜、13 负、118 转 WVR、109 超时，直接胜率 16.7%；自博弈蓝/红胜率 8.3%/30.2% | 保留作旧口径对照，不再由 `make_airman` 首选；局部观测自博弈复测把座位偏置基本消除，但固定对手直接胜率未超过新主候选 |
 | `artifacts/ppo_bvr_duel_v2.pt` | 82 / 9 选项，`bvr_world_v2` | 上一代规则对手候选兼联赛初始王 | 同 288 局：54 胜、17 负、114 转 WVR、103 超时，直接胜率 18.8% | 旧 96 场规则对手曾记录 22.9% 直接胜；保留作历史对照 |
 | `artifacts/ppo_bvr_duel_league_rwr_king.pt` | 81 | 旧契约参考王（不兼容） | 对旧 BVR 战术挑战者 4:2 | 0024 后不可加载；不得作为新口径王者引用 |
