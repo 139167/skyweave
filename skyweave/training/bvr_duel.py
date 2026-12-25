@@ -359,6 +359,9 @@ class DuelPPOConfig:
     bc_learning_rate: float = 1e-3
     bc_label_smoothing: float = 0.01
     bc_launch_weight: float = 1.0
+    dagger_rounds: int = 0
+    dagger_steps: int = 16_384
+    dagger_epochs: int = 12
     eval_interval: int = 10_000
     eval_episodes_per_profile: int = 8
     max_time_s: float = 210.0
@@ -1250,6 +1253,68 @@ def _collect_bc_dataset(
     return np.asarray(observations), np.asarray(actions, dtype=np.int64)
 
 
+def _collect_dagger_dataset(
+    policy: OptionActorCritic,
+    *,
+    steps: int,
+    seed: int,
+    max_time_s: float,
+    randomize: bool,
+    observation_schema: str,
+    device: torch.device,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Label learner-visited BVR states with the onboard doctrine teacher."""
+    env = BVRDuelEnv(
+        seed=seed,
+        randomize=randomize,
+        max_time_s=max_time_s,
+        learner_index=0,
+        safety_supervisor=False,
+        observation_schema=observation_schema,
+    )
+    observations: list[np.ndarray] = []
+    actions: list[int] = []
+    profile_index = 0
+    observation, _ = env.reset(
+        seed=seed,
+        options={
+            "opponent_profile": OPPONENT_PROFILES[0],
+            "opponent_side": 1,
+        },
+    )
+    for step in range(steps):
+        expert_action = int(ace_option_for_observation(env))
+        observations.append(np.asarray(observation, dtype=np.float32))
+        actions.append(expert_action)
+        with torch.no_grad():
+            learner_action = int(
+                policy.act(
+                    torch.as_tensor(
+                        observation,
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                    deterministic=True,
+                )[0].item()
+            )
+        observation, _reward, terminated, truncated, _info = env.step(
+            learner_action
+        )
+        if terminated or truncated:
+            profile_index += 1
+            observation, _ = env.reset(
+                seed=seed + 1 + step // 256,
+                options={
+                    "opponent_profile": OPPONENT_PROFILES[
+                        profile_index % len(OPPONENT_PROFILES)
+                    ],
+                    "opponent_side": 1 if profile_index % 2 == 0 else -1,
+                },
+            )
+    env.close()
+    return np.asarray(observations), np.asarray(actions, dtype=np.int64)
+
+
 def _train_bc(
     policy: OptionActorCritic,
     observations: np.ndarray,
@@ -1436,6 +1501,7 @@ def train_option_policy(
     config: DuelPPOConfig,
     output_dir: str | Path,
     *,
+    init_checkpoint: str | Path | None = None,
     reward_config: OptionDuelRewardConfig | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
@@ -1458,6 +1524,17 @@ def train_option_policy(
         hidden_sizes=config.hidden_sizes,
         observation_names=observation_names,
     ).to(device)
+    if init_checkpoint is not None:
+        source, _source_metadata = load_option_checkpoint(init_checkpoint)
+        if not isinstance(source, OptionActorCritic):
+            raise ValueError("BVR continuation init must be a single option policy")
+        if (
+            source.observation_dim != policy.observation_dim
+            or source.n_options != policy.n_options
+            or source.hidden_sizes != policy.hidden_sizes
+        ):
+            raise ValueError("BVR continuation init dimensions do not match")
+        policy.load_state_dict(source.state_dict())
     metadata = {
         "stage": "init",
         "observation_names": list(observation_names),
@@ -1466,34 +1543,45 @@ def train_option_policy(
         "opponent_profiles": list(OPPONENT_PROFILES),
         "duel_reward": asdict(reward),
         "config": asdict(config),
+        "init_checkpoint": (
+            str(init_checkpoint) if init_checkpoint is not None else None
+        ),
     }
 
-    observations, actions = _collect_bc_dataset(
-        steps=config.bc_steps,
-        seed=config.seed + 50_000,
-        max_time_s=config.max_time_s,
-        randomize=config.randomize,
-        observation_schema=config.observation_schema,
-    )
-    bc_loss = _train_bc(
-        policy,
-        observations,
-        actions,
-        epochs=config.bc_epochs,
-        batch_size=config.bc_batch_size,
-        learning_rate=config.bc_learning_rate,
-        label_smoothing=config.bc_label_smoothing,
-        device=device,
-        launch_weight=config.bc_launch_weight,
-    )
-    teacher_accuracy = 0.0
-    with torch.no_grad():
-        predicted = policy.logits(
-            torch.as_tensor(observations[: min(4096, len(observations))])
-        ).argmax(dim=-1)
-        teacher_accuracy = float(
-            (predicted == torch.as_tensor(actions[: len(predicted)])).float().mean()
+    observations = np.zeros((0, len(observation_names)), dtype=np.float32)
+    actions = np.zeros((0,), dtype=np.int64)
+    bc_loss: float | None = None
+    if config.bc_steps > 0 and config.bc_epochs > 0:
+        observations, actions = _collect_bc_dataset(
+            steps=config.bc_steps,
+            seed=config.seed + 50_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            observation_schema=config.observation_schema,
         )
+        bc_loss = _train_bc(
+            policy,
+            observations,
+            actions,
+            epochs=config.bc_epochs,
+            batch_size=config.bc_batch_size,
+            learning_rate=config.bc_learning_rate,
+            label_smoothing=config.bc_label_smoothing,
+            device=device,
+            launch_weight=config.bc_launch_weight,
+        )
+
+    def teacher_accuracy_on_latest() -> float:
+        if len(observations) == 0:
+            return 0.0
+        with torch.no_grad():
+            predicted = policy.logits(
+                torch.as_tensor(observations[-min(4096, len(observations)) :])
+            ).argmax(dim=-1)
+            target = torch.as_tensor(actions[-len(predicted) :])
+            return float((predicted == target).float().mean())
+
+    teacher_accuracy = teacher_accuracy_on_latest()
     bc_eval = evaluate_option_policy(
         policy,
         episodes_per_profile=max(2, config.eval_episodes_per_profile // 2),
@@ -1507,6 +1595,63 @@ def train_option_policy(
         policy,
         {**metadata, "stage": "post_bc", "teacher_accuracy": teacher_accuracy},
     )
+    dagger_history: list[dict[str, Any]] = []
+    dagger_loss: float | None = None
+    for dagger_round in range(config.dagger_rounds):
+        dagger_observations, dagger_actions = _collect_dagger_dataset(
+            policy,
+            steps=config.dagger_steps,
+            seed=config.seed + 70_000 + dagger_round * 10_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            observation_schema=config.observation_schema,
+            device=device,
+        )
+        observations = np.concatenate(
+            [observations, dagger_observations],
+            axis=0,
+        )
+        actions = np.concatenate([actions, dagger_actions], axis=0)
+        dagger_loss = _train_bc(
+            policy,
+            observations,
+            actions,
+            epochs=config.dagger_epochs,
+            batch_size=config.bc_batch_size,
+            learning_rate=config.bc_learning_rate * 0.2,
+            label_smoothing=config.bc_label_smoothing,
+            device=device,
+            launch_weight=config.bc_launch_weight,
+        )
+        teacher_accuracy = teacher_accuracy_on_latest()
+        dagger_eval = evaluate_option_policy(
+            policy,
+            episodes_per_profile=config.eval_episodes_per_profile,
+            seed=config.seed + 65_000 + dagger_round * 1_000,
+            max_time_s=config.max_time_s,
+            randomize=config.randomize,
+            observation_schema=config.observation_schema,
+        )
+        dagger_history.append(
+            {
+                "round": dagger_round + 1,
+                "dataset_size": len(observations),
+                "loss": dagger_loss,
+                "teacher_accuracy": teacher_accuracy,
+                "evaluation": dagger_eval,
+            }
+        )
+        save_option_checkpoint(
+            checkpoint_dir / f"dagger_r{dagger_round + 1}.pt",
+            policy,
+            {
+                **metadata,
+                "stage": f"dagger_{dagger_round + 1}",
+                "teacher_accuracy": teacher_accuracy,
+                "evaluation": dagger_eval,
+            },
+        )
+        bc_eval = dagger_eval
     best_score = _checkpoint_score(bc_eval)
     best_eval = bc_eval
     best_path = checkpoint_dir / "best.pt"
@@ -1746,6 +1891,8 @@ def train_option_policy(
         "config": asdict(config),
         "duel_reward": asdict(reward),
         "bc_loss": bc_loss,
+        "dagger_loss": dagger_loss,
+        "dagger_history": dagger_history,
         "teacher_accuracy": teacher_accuracy,
         "post_bc_eval": bc_eval,
         "best_eval": best_eval,

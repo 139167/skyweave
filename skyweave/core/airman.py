@@ -153,6 +153,7 @@ class _BvrPolicy:
 def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airman:
     """Choose an entire pair of checkpoints. Never mix trained and fallback experts."""
     pairs = (
+        ("ppo_bvr_local_v3.pt", "ppo_wvr_league_v3_king.pt", "ppo_local_v3"),
         ("ppo_bvr_local_v2.pt", "ppo_wvr_league_v3_king.pt", "ppo_local_v2"),
         ("ppo_bvr_local_v1.pt", "ppo_wvr_league_v3_king.pt", "ppo_local"),
         ("ppo_bvr_league_v3_king.pt", "ppo_wvr_league_v3_king.pt", "ppo_v3"),
@@ -179,7 +180,13 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         from ..training.policy import load_policy_checkpoint
         from ..training.wvr_bfm import WvrBfmPilot
 
-        bvr_path = selected[0]
+        # Pure BVR rates favor DAgger v3, while the continuous Sortie gate
+        # favors v2: v3's handoff distribution produced 34W/19L/20M/27T over
+        # 100 standard sorties vs v2's 55W/25L/15M/5T. Keep the complete
+        # BVR->WVR pilot on v2 until continued WVR training covers that
+        # handoff distribution.
+        chain_bvr = directory / "ppo_bvr_local_v2.pt"
+        bvr_path = chain_bvr if chain_bvr.is_file() else selected[0]
         for filename, version in (
             ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
             ("ppo_wvr_bfm_sensor_v2.pt", "v2"),

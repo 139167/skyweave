@@ -462,6 +462,8 @@ def test_bvr_bc_launch_weight_is_configurable_and_validated() -> None:
     from skyweave.training.bvr_duel import DuelPPOConfig, _train_bc
 
     assert DuelPPOConfig().bc_launch_weight == 1.0
+    assert DuelPPOConfig().dagger_rounds == 0
+    assert DuelPPOConfig(dagger_rounds=2, dagger_steps=128).dagger_steps == 128
     assert DuelPPOConfig(bc_launch_weight=4.0).bc_launch_weight == 4.0
     with pytest.raises(ValueError, match="launch_weight"):
         _train_bc(
