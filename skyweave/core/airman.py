@@ -171,29 +171,39 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         kind = "ppo" if selected is not None else "rules"
     if kind == "rules":
         return Airman(_Rules("bvr"), _Rules("wvr"), "rules")
-    if kind != "ppo":
-        if kind != "bfm":
-            raise ValueError("Expected ppo, bfm, rules or auto")
-        if selected is None:
-            raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
+    if kind in {"bfm", "bfm_v3"}:
         from ..training.bvr_duel import load_option_checkpoint
         from ..training.policy import load_policy_checkpoint
         from ..training.wvr_bfm import WvrBfmPilot
 
-        # Pure BVR rates favor DAgger v3, while the continuous Sortie gate
-        # favors v2: v3's handoff distribution produced 34W/19L/20M/27T over
-        # 100 standard sorties vs v2's 55W/25L/15M/5T. Keep the complete
-        # BVR->WVR pilot on v2 until continued WVR training covers that
-        # handoff distribution.
-        chain_bvr = directory / "ppo_bvr_local_v2.pt"
-        bvr_path = chain_bvr if chain_bvr.is_file() else selected[0]
-        for filename, version in (
-            ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
-            ("ppo_wvr_bfm_sensor_v2.pt", "v2"),
-            ("ppo_wvr_bfm_sensor_v1.pt", "v1"),
-            ("ppo_wvr_bfm_pure_v1.pt", "v1"),
-            ("ppo_wvr_bfm.pt", "v1"),
-        ):
+        if kind == "bfm_v3":
+            bvr_path = directory / "ppo_bvr_local_v3.pt"
+            if not bvr_path.is_file():
+                raise FileNotFoundError("No DAgger BVR v3 checkpoint found")
+            wvr_candidates = (
+                ("ppo_wvr_bfm_handoff_v3_v1.pt", "v3_handoff"),
+                ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
+                ("ppo_wvr_bfm_sensor_v2.pt", "v2"),
+            )
+            pair_label = "bfm_v3_dagger"
+        else:
+            if selected is None:
+                raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
+            # The DAgger BVR v3 chain needs handoff-trained WVR to reach its
+            # current 46/19/20/15 result. The highest complete-task score is
+            # still BVR v2 + default WVR v3 (55/25/15/5), so keep `bfm` on
+            # that pair and expose the stronger BVR expert via `bfm_v3`.
+            chain_bvr = directory / "ppo_bvr_local_v2.pt"
+            bvr_path = chain_bvr if chain_bvr.is_file() else selected[0]
+            wvr_candidates = (
+                ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
+                ("ppo_wvr_bfm_sensor_v2.pt", "v2"),
+                ("ppo_wvr_bfm_sensor_v1.pt", "v1"),
+                ("ppo_wvr_bfm_pure_v1.pt", "v1"),
+                ("ppo_wvr_bfm.pt", "v1"),
+            )
+            pair_label = "bfm_sensor"
+        for filename, version in wvr_candidates:
             wvr_path = directory / filename
             if wvr_path.is_file():
                 bvr, _ = load_option_checkpoint(bvr_path)
@@ -204,9 +214,11 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
                         wvr,
                         observation_schema=wvr_metadata.get("observation_schema"),
                     ),
-                    f"bfm_sensor_{version}",
+                    f"{pair_label}_{version}",
                 )
         raise FileNotFoundError("No continuous WVR BFM checkpoint found")
+    if kind != "ppo":
+        raise ValueError("Expected ppo, bfm, bfm_v3, rules or auto")
     if selected is None:
         raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
     from ..evaluation.wvr import WvrOptionPilot

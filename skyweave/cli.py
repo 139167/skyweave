@@ -32,8 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
     pilot = subparsers.add_parser("pilot", help="Fly a continuous simulated 1v1 sortie.")
     pilot.add_argument("--seed", type=int, default=42)
     pilot.add_argument("--start", default="standard", help="BVR start kind or visual for WVR.")
-    pilot.add_argument("--policy", choices=("auto", "ppo", "bfm", "rules"), default="auto")
-    pilot.add_argument("--opponent", choices=("auto", "ppo", "bfm", "rules"), default="auto")
+    pilot.add_argument("--policy", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="auto")
+    pilot.add_argument("--opponent", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="auto")
     pilot.add_argument("--weights", default="artifacts")
     pilot.add_argument("--orders", help="JSON array of timed blue commands")
     pilot.add_argument("--output", default="runs/pilot", help="Folder for flight.json and replay.html")
@@ -43,8 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     lessons = subparsers.add_parser(
         "pilot-lessons", help="Run flight-control lessons and recorded WVR/BVR combat checks."
     )
-    lessons.add_argument("--policy", choices=("auto", "ppo", "bfm", "rules"), default="rules")
-    lessons.add_argument("--opponent", choices=("auto", "ppo", "bfm", "rules"), default="rules")
+    lessons.add_argument("--policy", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="rules")
+    lessons.add_argument("--opponent", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="rules")
     lessons.add_argument("--weights", default="artifacts")
     lessons.add_argument("--seed", type=int, default=42)
     lessons.add_argument("--output", default="runs/pilot/lessons")
@@ -52,8 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     pilot_video = subparsers.add_parser(
         "pilot-video", help="Render a continuous BVR/WVR Sortie directly to MP4."
     )
-    pilot_video.add_argument("--policy", choices=("auto", "ppo", "bfm", "rules"), default="rules")
-    pilot_video.add_argument("--opponent", choices=("auto", "ppo", "bfm", "rules"), default="rules")
+    pilot_video.add_argument("--policy", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="rules")
+    pilot_video.add_argument("--opponent", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="rules")
     pilot_video.add_argument("--weights", default="artifacts")
     pilot_video.add_argument("--seed", type=int, default=42)
     pilot_video.add_argument("--start", default="standard")
@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Serve an authorized telemetry source over loopback Pilot Bridge HTTP.",
     )
     pilot_bridge.add_argument(
-        "--policy", choices=("auto", "ppo", "bfm", "rules"), default="bfm"
+        "--policy", choices=("auto", "ppo", "bfm", "bfm_v3", "rules"), default="bfm"
     )
     pilot_bridge.add_argument("--weights", default="artifacts")
     pilot_bridge.add_argument("--port", type=int, default=8766)
