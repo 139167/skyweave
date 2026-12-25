@@ -865,7 +865,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="Apply the deployable induced-drag stall and low-altitude guard.",
     )
-    wvr_bfm_eval.add_argument("--stall-guard-speed", type=float, default=170.0)
+    wvr_bfm_eval.add_argument("--stall-guard-speed", type=float, default=185.0)
     wvr_bfm_eval.add_argument("--stall-heading-scale", type=float, default=0.4)
     wvr_bfm_eval.add_argument("--altitude-guard", type=float, default=2200.0)
     wvr_bfm_eval.add_argument("--output")

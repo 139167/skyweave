@@ -50,7 +50,7 @@ def apply_bfm_energy_guard(
     observation: np.ndarray,
     observation_names: Sequence[str],
     *,
-    stall_guard_speed_mps: float = 170.0,
+    stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
     altitude_guard_m: float = 2200.0,
 ) -> np.ndarray:
@@ -342,7 +342,7 @@ class WvrBfmPilot:
         *,
         observation_schema: str | None = None,
         energy_guard: bool = True,
-        stall_guard_speed_mps: float = 170.0,
+        stall_guard_speed_mps: float = 185.0,
         stall_heading_scale: float = 0.4,
         altitude_guard_m: float = 2200.0,
     ) -> None:
@@ -418,7 +418,7 @@ def evaluate_wvr_bfm(
     reward_scale: float = 1.0,
     observation_schema: str = "continuous_local_v1",
     energy_guard: bool = False,
-    stall_guard_speed_mps: float = 170.0,
+    stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
     altitude_guard_m: float = 2200.0,
 ) -> dict[str, Any]:
@@ -495,7 +495,7 @@ def evaluate_wvr_bfm_handoff(
     reward_scale: float = 1.0,
     observation_schema: str = "continuous_local_v1",
     energy_guard: bool = False,
-    stall_guard_speed_mps: float = 170.0,
+    stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
     altitude_guard_m: float = 2200.0,
 ) -> dict[str, Any]:
