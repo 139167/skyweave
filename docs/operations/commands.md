@@ -105,6 +105,12 @@
 .venv/bin/python -m skyweave.cli pilot --policy ppo --opponent rules --seed 42 --start visual --output runs/pilot/live_demo
 .venv/bin/python -m skyweave.cli pilot --policy rules --opponent rules --orders configs/pilot_orders.json --output runs/pilot/orders_demo
 
+# 仅回环监听的授权外部 Pilot Bridge；令牌只从环境变量读取
+export SKYWEAVE_BRIDGE_TOKEN="$(openssl rand -hex 24)"
+.venv/bin/python -m skyweave.cli pilot-bridge --policy bfm --port 8766
+# 健康检查：curl http://127.0.0.1:8766/healthz
+# 协议与战争雷霆合法边界见 war-thunder-interface.md；不用于未授权游戏自动化。
+
 # 连续 BVR/WVR 架次直接渲染为 H.264 MP4（不生成 HTML）
 .venv/bin/python -m skyweave.cli pilot-video --policy ppo --opponent rules --seed 0 --start standard --output runs/pilot/videos/ppo_sortie.mp4
 .venv/bin/python -m skyweave.cli pilot-video --policy rules --opponent rules --seed 0 --start standard --output runs/pilot/videos/rules_sortie.mp4

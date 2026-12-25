@@ -11,6 +11,7 @@
 - [复盘系统](../replay.md)
 - [工程结构与维护](project-layout.md)
 - [模型与评测登记表](model-registry.md)
+- [《战争雷霆》合法边界与授权外部 Pilot Bridge](war-thunder-interface.md)
 
 ## 实验记录与适用范围
 
