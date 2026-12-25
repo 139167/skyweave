@@ -150,6 +150,7 @@ def test_rules_sortie_runs_wvr_bvr_and_bvr_to_wvr_handoff():
     assert all(frame["phase"] == "bvr" for frame in bvr_result["frames"])
 
     handoff = Sortie(make_airman("rules"), make_airman("rules"), seed=0, start="standard")
+    assert handoff.wvr.max_time_s == 300.0
     handoff_result = handoff.run()
     summary = handoff_result["summary"]
     assert summary["handoff_s"] == 170.0

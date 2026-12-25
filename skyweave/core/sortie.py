@@ -35,7 +35,10 @@ class Sortie:
             raise ValueError("Invalid start or seed")
         self.blue, self.red = blue, red
         self.seed, self.start = seed, start
-        self.wvr = WvrVersusEnv(max_time_s=150)
+        # Match the continuous BFM training/evaluation budget. A 150 s WVR
+        # cap after a ~170 s BVR phase truncated the 300 s policy precisely
+        # when its long-horizon training started to matter.
+        self.wvr = WvrVersusEnv(max_time_s=300)
         self.bvr = BVRDuelEnv(start_kind=start if start != "visual" else None)
         self.reset()
 
