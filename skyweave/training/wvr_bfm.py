@@ -7,7 +7,7 @@ import math
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import torch
@@ -43,6 +43,29 @@ from .ppo import (
 )
 
 MIXED_OPPONENT_STYLES: tuple[str, ...] = ("ace", "ace", "pure", "lead", "yoyo")
+
+
+def apply_bfm_energy_guard(
+    action: np.ndarray,
+    observation: np.ndarray,
+    observation_names: Sequence[str],
+    *,
+    stall_guard_speed_mps: float = 170.0,
+    stall_heading_scale: float = 0.4,
+    altitude_guard_m: float = 2200.0,
+) -> np.ndarray:
+    """Protect the continuous BFM pilot from induced-drag stall and terrain loss."""
+    if not 0.0 < stall_heading_scale <= 1.0:
+        raise ValueError("stall_heading_scale must lie in (0, 1]")
+    result = np.asarray(action, dtype=np.float32).reshape(3).copy()
+    names = tuple(observation_names)
+    speed_mps = float(observation[names.index("speed_norm")]) * 350.0
+    altitude_m = float(observation[names.index("altitude_norm")]) * 15_000.0
+    if altitude_m < altitude_guard_m and result[1] < 0.25:
+        result[1] = 1.0
+    if speed_mps < stall_guard_speed_mps and result[1] > -0.7:
+        result[0] *= stall_heading_scale
+    return result
 
 
 def lead_offset_expert_action(
@@ -132,6 +155,7 @@ class WvrBfmEnv:
         opponent_style: str = "mixed",
         reward_scale: float = 1.0,
         observation_schema: str = "continuous_local_v1",
+        handoff_states: Sequence[tuple[Any, Any]] | None = None,
     ) -> None:
         self.seed_value = int(seed)
         self._episode_seed = int(seed)
@@ -146,6 +170,8 @@ class WvrBfmEnv:
             "ace" if opponent_style == "mixed" else opponent_style
         )
         self._opponent_rng = np.random.default_rng(self.seed_value + 700_001)
+        self._handoff_states = tuple(handoff_states or ())
+        self._handoff_rng = np.random.default_rng(self.seed_value + 900_001)
         self.soft_timeout_s = float(soft_timeout_s)
         self.soft_timeout_penalty = float(soft_timeout_penalty)
         self.reward_scale = float(reward_scale)
@@ -186,7 +212,16 @@ class WvrBfmEnv:
             ]
         else:
             self._episode_opponent_style = self.opponent_style
-        self.env.reset(seed=self._episode_seed)
+        handoff_state = (options or {}).get("handoff_state")
+        if handoff_state is None and self._handoff_states:
+            handoff_state = self._handoff_states[
+                int(self._handoff_rng.integers(0, len(self._handoff_states)))
+            ]
+        if handoff_state is None:
+            self.env.reset(seed=self._episode_seed)
+        else:
+            own, target = handoff_state
+            self.env.reset_from_state(own, target, seed=self._episode_seed)
         self._previous_phi = self.env.wt_blue._potential()
         self._next_soft_timeout = self.soft_timeout_s
         self.soft_timeout_count = 0
@@ -306,6 +341,10 @@ class WvrBfmPilot:
         policy: ActorCritic,
         *,
         observation_schema: str | None = None,
+        energy_guard: bool = True,
+        stall_guard_speed_mps: float = 170.0,
+        stall_heading_scale: float = 0.4,
+        altitude_guard_m: float = 2200.0,
     ) -> None:
         if observation_schema is None:
             observation_schema = next(
@@ -325,6 +364,12 @@ class WvrBfmPilot:
         self.policy = policy.eval()
         self.device = next(policy.parameters()).device
         self.size = len(self.observation_names)
+        self.energy_guard = bool(energy_guard)
+        self.stall_guard_speed_mps = float(stall_guard_speed_mps)
+        self.stall_heading_scale = float(stall_heading_scale)
+        self.altitude_guard_m = float(altitude_guard_m)
+        if not 0.0 < self.stall_heading_scale <= 1.0:
+            raise ValueError("stall_heading_scale must lie in (0, 1]")
 
     def reset(self) -> None:
         pass
@@ -335,7 +380,17 @@ class WvrBfmPilot:
             raise ValueError(f"Expected {self.size} local BFM features, got {observation.shape}")
         inputs = torch.as_tensor(observation, dtype=torch.float32, device=self.device)
         action, _, _, _, _ = self.policy.act(inputs.unsqueeze(0), deterministic=True)
-        return action[0].cpu().numpy().astype(np.float32)
+        result = action[0].cpu().numpy().astype(np.float32)
+        if not self.energy_guard:
+            return result
+        return apply_bfm_energy_guard(
+            result,
+            observation,
+            self.observation_names,
+            stall_guard_speed_mps=self.stall_guard_speed_mps,
+            stall_heading_scale=self.stall_heading_scale,
+            altitude_guard_m=self.altitude_guard_m,
+        )
 
 
 def _termination_outcome(reason: str) -> str:
@@ -362,6 +417,10 @@ def evaluate_wvr_bfm(
     reward_config: WvrTacticRewardConfig | None = None,
     reward_scale: float = 1.0,
     observation_schema: str = "continuous_local_v1",
+    energy_guard: bool = False,
+    stall_guard_speed_mps: float = 170.0,
+    stall_heading_scale: float = 0.4,
+    altitude_guard_m: float = 2200.0,
 ) -> dict[str, Any]:
     env = WvrBfmEnv(
         seed=seed,
@@ -385,9 +444,17 @@ def evaluate_wvr_bfm(
                 torch.as_tensor(observation, dtype=torch.float32).unsqueeze(0),
                 deterministic=True,
             )
-            observation, reward, done, _truncated, info = env.step(
-                action[0].cpu().numpy()
-            )
+            action_array = action[0].cpu().numpy()
+            if energy_guard:
+                action_array = apply_bfm_energy_guard(
+                    action_array,
+                    observation,
+                    env.observation_names,
+                    stall_guard_speed_mps=stall_guard_speed_mps,
+                    stall_heading_scale=stall_heading_scale,
+                    altitude_guard_m=altitude_guard_m,
+                )
+            observation, reward, done, _truncated, info = env.step(action_array)
             total += reward
             steps += 1
             if done:
@@ -404,6 +471,89 @@ def evaluate_wvr_bfm(
         "loss_rate": counts["loss"] / max(episodes, 1),
         "mutual_rate": counts["mutual"] / max(episodes, 1),
         "timeout_rate": counts["timeout"] / max(episodes, 1),
+        "mean_return": float(np.mean(returns)),
+        "mean_length": float(np.mean(lengths)),
+        "soft_timeout_crossings": int(sum(soft_crossings)),
+        "resolved_within_soft_budget": sum(
+            outcome != "timeout" and crossings == 0
+            for outcome, crossings in zip(outcomes, soft_crossings, strict=True)
+        ),
+    }
+
+
+@torch.no_grad()
+def evaluate_wvr_bfm_handoff(
+    policy: ActorCritic,
+    handoff_states: Sequence[tuple[Any, Any]],
+    *,
+    seed: int = 3_600_000,
+    max_time_s: float = 300.0,
+    soft_timeout_s: float = 90.0,
+    soft_timeout_penalty: float = 5.0,
+    opponent_style: str = "lead",
+    reward_config: WvrTacticRewardConfig | None = None,
+    reward_scale: float = 1.0,
+    observation_schema: str = "continuous_local_v1",
+    energy_guard: bool = False,
+    stall_guard_speed_mps: float = 170.0,
+    stall_heading_scale: float = 0.4,
+    altitude_guard_m: float = 2200.0,
+) -> dict[str, Any]:
+    """Evaluate a continuous BFM pilot from captured BVR-to-WVR states."""
+    if not handoff_states:
+        raise ValueError("At least one handoff state is required")
+    env = WvrBfmEnv(
+        seed=seed,
+        max_time_s=max_time_s,
+        soft_timeout_s=soft_timeout_s,
+        soft_timeout_penalty=soft_timeout_penalty,
+        curriculum_mix=False,
+        reward_config=reward_config,
+        reward_scale=reward_scale,
+        observation_schema=observation_schema,
+        opponent_style=opponent_style,
+    )
+    outcomes, returns, lengths, soft_crossings = [], [], [], []
+    for index, (own, target) in enumerate(handoff_states):
+        observation, _ = env.reset(
+            seed=seed + index,
+            options={"handoff_state": (own, target)},
+        )
+        total = 0.0
+        steps = 0
+        while not env.env.done:
+            action, _, _, _, _ = policy.act(
+                torch.as_tensor(observation, dtype=torch.float32).unsqueeze(0),
+                deterministic=True,
+            )
+            action_array = action[0].cpu().numpy()
+            if energy_guard:
+                action_array = apply_bfm_energy_guard(
+                    action_array,
+                    observation,
+                    env.observation_names,
+                    stall_guard_speed_mps=stall_guard_speed_mps,
+                    stall_heading_scale=stall_heading_scale,
+                    altitude_guard_m=altitude_guard_m,
+                )
+            observation, reward, done, _truncated, info = env.step(action_array)
+            total += reward
+            steps += 1
+            if done:
+                outcomes.append(_termination_outcome(str(info.get("termination_reason"))))
+                break
+        returns.append(total)
+        lengths.append(steps)
+        soft_crossings.append(env.soft_timeout_count)
+    episodes = len(outcomes)
+    counts = {name: outcomes.count(name) for name in ("win", "loss", "mutual", "timeout")}
+    return {
+        "episodes": episodes,
+        **counts,
+        "win_rate": counts["win"] / episodes,
+        "loss_rate": counts["loss"] / episodes,
+        "mutual_rate": counts["mutual"] / episodes,
+        "timeout_rate": counts["timeout"] / episodes,
         "mean_return": float(np.mean(returns)),
         "mean_length": float(np.mean(lengths)),
         "soft_timeout_crossings": int(sum(soft_crossings)),
@@ -438,6 +588,8 @@ def train_wvr_bfm(
     *,
     init_checkpoint: str | Path | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    handoff_training_states: Sequence[tuple[Any, Any]] | None = None,
+    handoff_evaluation_states: Sequence[tuple[Any, Any]] | None = None,
 ) -> dict[str, Any]:
     set_global_seed(config.seed)
     random.seed(config.seed)
@@ -467,6 +619,7 @@ def train_wvr_bfm(
             reward_config=reward,
             reward_scale=config.reward_scale,
             observation_schema=config.observation_schema,
+            handoff_states=handoff_training_states,
         )
         for index in range(config.num_envs)
     ]
@@ -525,7 +678,46 @@ def train_wvr_bfm(
         "opponent": "scripted_ace_teacher",
         "bc_teacher": config.bc_teacher,
         "config": asdict(config),
+        "handoff_training_states": len(handoff_training_states or ()),
+        "handoff_evaluation_states": len(handoff_evaluation_states or ()),
     }
+
+    def evaluate_candidate(
+        candidate: ActorCritic,
+        *,
+        episodes: int,
+        seed: int,
+    ) -> dict[str, Any]:
+        if handoff_evaluation_states:
+            return evaluate_wvr_bfm_handoff(
+                candidate,
+                handoff_evaluation_states,
+                seed=seed,
+                max_time_s=config.max_time_s,
+                soft_timeout_s=config.soft_timeout_s,
+                soft_timeout_penalty=config.soft_timeout_penalty,
+                opponent_style=(
+                    "lead"
+                    if config.opponent_style == "mixed"
+                    else config.opponent_style
+                ),
+                reward_config=reward,
+                reward_scale=config.reward_scale,
+                observation_schema=config.observation_schema,
+            )
+        return evaluate_wvr_bfm(
+            candidate,
+            episodes=episodes,
+            seed=seed,
+            max_time_s=config.max_time_s,
+            soft_timeout_s=config.soft_timeout_s,
+            soft_timeout_penalty=config.soft_timeout_penalty,
+            curriculum_mix=config.curriculum_mix,
+            opponent_style=config.opponent_style,
+            reward_config=reward,
+            reward_scale=config.reward_scale,
+            observation_schema=config.observation_schema,
+        )
     batch_size = config.num_envs * config.rollout_steps
     iterations = max(1, config.total_steps // batch_size)
     eval_every = max(1, config.eval_interval // batch_size)
@@ -545,6 +737,7 @@ def train_wvr_bfm(
             reward_scale=config.reward_scale,
             opponent_style=config.opponent_style,
             observation_schema=config.observation_schema,
+            handoff_states=handoff_training_states,
         )
         bc_observations, bc_actions = [], []
         obs, _ = teacher_env.reset(seed=config.seed + 20_000)
@@ -578,18 +771,10 @@ def train_wvr_bfm(
             epochs=config.bc_epochs,
             target_clip=config.bc_action_clip,
         )
-        post_bc_eval = evaluate_wvr_bfm(
+        post_bc_eval = evaluate_candidate(
             policy,
             episodes=config.eval_episodes,
             seed=config.seed + 15_000,
-            max_time_s=config.max_time_s,
-            soft_timeout_s=config.soft_timeout_s,
-            soft_timeout_penalty=config.soft_timeout_penalty,
-            curriculum_mix=config.curriculum_mix,
-            opponent_style=config.opponent_style,
-            reward_config=reward,
-            reward_scale=config.reward_scale,
-            observation_schema=config.observation_schema,
         )
         best_score = _checkpoint_score(post_bc_eval)
         best_eval = post_bc_eval
@@ -609,18 +794,10 @@ def train_wvr_bfm(
             # A warm-started run must beat the policy it was handed, not merely
             # the first PPO update.  Otherwise ``best.pt`` can silently replace
             # a strong checkpoint with a degraded early iteration.
-            initial_eval = evaluate_wvr_bfm(
+            initial_eval = evaluate_candidate(
                 policy,
                 episodes=config.eval_episodes,
                 seed=config.seed + 15_000,
-                max_time_s=config.max_time_s,
-                soft_timeout_s=config.soft_timeout_s,
-                soft_timeout_penalty=config.soft_timeout_penalty,
-                curriculum_mix=config.curriculum_mix,
-                opponent_style=config.opponent_style,
-                reward_config=reward,
-                reward_scale=config.reward_scale,
-                observation_schema=config.observation_schema,
             )
             best_score = _checkpoint_score(initial_eval)
             best_eval = initial_eval
@@ -644,18 +821,10 @@ def train_wvr_bfm(
         completed += batch_size
         record = {"iteration": iteration, "env_steps": completed, **stats, **updates}
         if iteration == 1 or iteration % eval_every == 0 or iteration == iterations:
-            evaluation = evaluate_wvr_bfm(
+            evaluation = evaluate_candidate(
                 policy,
                 episodes=config.eval_episodes,
                 seed=config.seed + 10_000,
-                max_time_s=config.max_time_s,
-                soft_timeout_s=config.soft_timeout_s,
-                soft_timeout_penalty=config.soft_timeout_penalty,
-                curriculum_mix=config.curriculum_mix,
-                opponent_style=config.opponent_style,
-                reward_config=reward,
-                reward_scale=config.reward_scale,
-                observation_schema=config.observation_schema,
             )
             score = _checkpoint_score(evaluation)
             record["eval"] = evaluation

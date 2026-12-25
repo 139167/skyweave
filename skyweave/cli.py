@@ -859,6 +859,15 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_eval.add_argument(
         "--opponent-style", choices=("ace", "pure", "lead", "yoyo", "mixed"), default="mixed"
     )
+    wvr_bfm_eval.add_argument(
+        "--energy-guard",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Apply the deployable induced-drag stall and low-altitude guard.",
+    )
+    wvr_bfm_eval.add_argument("--stall-guard-speed", type=float, default=170.0)
+    wvr_bfm_eval.add_argument("--stall-heading-scale", type=float, default=0.4)
+    wvr_bfm_eval.add_argument("--altitude-guard", type=float, default=2200.0)
     wvr_bfm_eval.add_argument("--output")
 
     wvr_eval = subparsers.add_parser(
@@ -2100,6 +2109,10 @@ def main(argv: list[str] | None = None) -> int:
             soft_timeout_penalty=args.soft_timeout_penalty,
             opponent_style=args.opponent_style,
             observation_schema=schema,
+            energy_guard=args.energy_guard,
+            stall_guard_speed_mps=args.stall_guard_speed,
+            stall_heading_scale=args.stall_heading_scale,
+            altitude_guard_m=args.altitude_guard,
         )
         if args.output:
             output = Path(args.output)
