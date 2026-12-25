@@ -70,6 +70,7 @@
 - [x] 多 BVR 交接状态 WVR 续训取得更强专用权重：`ppo_wvr_bfm_handoff_v3_v1.pt` 在标准 320 局达 189 胜、5 负、45 互毁、81 超时（59.1% 胜、1.6% 阵亡），并把 BVR v3 完整链从 34 胜、27 超时改善到 46 胜、15 超时；但搭配当前 BVR v2 只有 48 胜、10 超时，低于默认 55/5，因此暂不替换 `bfm` 默认。BVR v2+v3 混合交接候选中103状态55胜但标准仅166胜、v2链40胜18超时，拒绝。下一步实现按 BVR 专家自动配对兼容 WVR 专家。
 - [x] 实现显式兼容专家配对并接入全部 CLI：`make_airman("bfm")` 保持 BVR v2 + 默认 WVR v3（完整链 55 胜、5 超时）；新增 `make_airman("bfm_v3")` 加载 DAgger BVR v3 + `ppo_wvr_bfm_handoff_v3_v1.pt`（完整链 46 胜、15 超时，但纯 BVR 与标准 WVR 分别 30.6% 直接胜率和 189 胜最强）。`pilot/pilot-lessons/pilot-video/pilot-bridge` 均支持 `bfm_v3`；四项课程全部蓝胜，种子 0 完整架次 377 s 机炮胜并渲染为 `runs/pilot/videos/09_bfm_v3_handoff_chain_win.mp4`。
 - [x] 从强交接 WVR 候选继续在 BVR v2+v3 混合交接上联合微调：103 个独立状态达到 61 胜、12 负、30 超时，标准 WVR 185 胜、5 负、85 超时；但完整链 BVR v2 43 胜 15 超时、BVR v3 41 胜 19 超时，均不如现有显式配对，拒绝统一替换。当前仍按 `bfm` 55 胜和 `bfm_v3` 46 胜两套兼容配对部署。
+- [x] 从默认 WVR 在 BVR v2 专属交接状态上做 guard-aware PPO，得到目前最强单 WVR `ppo_wvr_bfm_handoff_v2_v1.pt`：54 个交接状态33胜9负12超时，标准320局199胜5负45互毁71超时（62.2%胜、1.6%阵亡），分对手 mixed43、ACE40、pure40、Lead34、Yo-Yo42胜。已接入 `make_airman("wvr")` 与 CLI，视觉开局 seed3000000 于187.5 s机炮胜并渲染 `10_wvr_handoff_v2_win.mp4`。但 BVR v2 完整链仅44胜14超时，不替换完整链默认；继续以完整胜局55/5的 `bfm` 为部署。
 - [x] 临时恢复了可用 CPU Torch 2.7.1（放在 `/private/tmp/skyweave-torch271`，使用 `python -S` 隔离 `.venv` 云端占位文件）；本机无可用 MPS/CUDA。训练/评估脚本可真实读写权重，长期训练仍需恢复正式 GPU/完整环境。
 - [x] 增加 `pilot-video` 连续架次直接渲染 MP4（H.264、无 HTML），并生成四段本地验证视频：WVR 模型对模型、BVR 王国对 v2、规则版 BVR→WVR、真实 PPO 王者对规则 BVR→WVR；均通过 FFmpeg 解码/时长/关键帧检查。
 

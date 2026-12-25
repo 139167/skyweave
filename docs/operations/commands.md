@@ -150,6 +150,8 @@ export SKYWEAVE_BRIDGE_TOKEN="$(openssl rand -hex 24)"
 # DAgger BVR v3 + 交接专项 WVR；完整链胜局低于 bfm，但纯 BVR 与单 WVR 更强
 .venv/bin/python -m skyweave.cli pilot-lessons --policy bfm_v3 --opponent rules --weights artifacts --output runs/pilot/bfm_v3_vs_rules
 .venv/bin/python -m skyweave.cli pilot-video --policy bfm_v3 --opponent rules --weights artifacts --seed 0 --output runs/pilot/videos/09_bfm_v3_handoff_chain_win.mp4
+# 最强单 WVR 狗斗专家（199/5/45/71），用于视觉开局；完整连续链默认仍用 bfm
+.venv/bin/python -m skyweave.cli pilot-video --policy wvr --opponent rules --weights artifacts --start visual --seed 3000000 --output runs/pilot/videos/10_wvr_handoff_v2_win.mp4
 ```
 
 ## 旧版演示的本地路径
