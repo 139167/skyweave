@@ -52,7 +52,7 @@ def apply_bfm_energy_guard(
     *,
     stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
-    altitude_guard_m: float = 2200.0,
+    altitude_guard_m: float = 2600.0,
 ) -> np.ndarray:
     """Protect the continuous BFM pilot from induced-drag stall and terrain loss."""
     if not 0.0 < stall_heading_scale <= 1.0:
@@ -159,7 +159,7 @@ class WvrBfmEnv:
         training_energy_guard: bool = False,
         stall_guard_speed_mps: float = 185.0,
         stall_heading_scale: float = 0.4,
-        altitude_guard_m: float = 2200.0,
+        altitude_guard_m: float = 2600.0,
     ) -> None:
         self.seed_value = int(seed)
         self._episode_seed = int(seed)
@@ -344,7 +344,7 @@ class WvrBfmConfig:
     training_energy_guard: bool = False
     stall_guard_speed_mps: float = 185.0
     stall_heading_scale: float = 0.4
-    altitude_guard_m: float = 2200.0
+    altitude_guard_m: float = 2600.0
     opponent_style: str = "mixed"
     observation_schema: str = "continuous_local_v1"
     bc_teacher: str = "lead_offset"
@@ -370,7 +370,7 @@ class WvrBfmPilot:
         energy_guard: bool = True,
         stall_guard_speed_mps: float = 185.0,
         stall_heading_scale: float = 0.4,
-        altitude_guard_m: float = 2200.0,
+        altitude_guard_m: float = 2600.0,
     ) -> None:
         if observation_schema is None:
             observation_schema = next(
@@ -446,7 +446,7 @@ def evaluate_wvr_bfm(
     energy_guard: bool = False,
     stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
-    altitude_guard_m: float = 2200.0,
+    altitude_guard_m: float = 2600.0,
 ) -> dict[str, Any]:
     env = WvrBfmEnv(
         seed=seed,
@@ -523,7 +523,7 @@ def evaluate_wvr_bfm_handoff(
     energy_guard: bool = False,
     stall_guard_speed_mps: float = 185.0,
     stall_heading_scale: float = 0.4,
-    altitude_guard_m: float = 2200.0,
+    altitude_guard_m: float = 2600.0,
 ) -> dict[str, Any]:
     """Evaluate a continuous BFM pilot from captured BVR-to-WVR states."""
     if not handoff_states:

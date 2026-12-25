@@ -10,7 +10,7 @@
 
 | 产物 | 结构 | 独立验证 | 状态 |
 |---|---|---|---|
-| `artifacts/ppo_wvr_bfm_sensor_v3.pt` + 能量包线保护 | 46 维局部战术传感器观测 / 3 维连续动作 / 185 m/s 可部署 Pilot 包线保护 | 标准独立 320 局：174 胜、9 负、45 互毁、92 超时；胜率 54.4%，阵亡率 2.8%。完整 100 架次：55 胜、25 负、15 互毁、5 超时，41 次交接后 WVR 击杀 | **当前连续 WVR / BFM 主候选**，`make_airman("bfm")` 默认启用保护。`--no-energy-guard` 可复现原权重裸策略。四项飞行课全部蓝胜，BVR→WVR 227 s 机炮击杀；完整架次 MP4 见 `runs/pilot/videos/08_full_pilot_bvr_to_wvr_win.mp4` |
+| `artifacts/ppo_wvr_bfm_sensor_v3.pt` + 能量包线保护 | 46 维局部战术传感器观测 / 3 维连续动作 / 185 m/s 降舵与 2600 m 拉起保护 | 标准独立 320 局：176 胜、9 负、45 互毁、90 超时；胜率 55.0%，阵亡率 2.8%。完整 100 架次：55 胜、25 负、15 互毁、5 超时，41 次交接后 WVR 击杀 | **当前连续 WVR / BFM 主候选**，`make_airman("bfm")` 默认启用保护。`--no-energy-guard` 可复现原权重裸策略。四项飞行课全部蓝胜，BVR→WVR 227 s 机炮击杀；完整架次 MP4 见 `runs/pilot/videos/08_full_pilot_bvr_to_wvr_win.mp4` |
 | `artifacts/ppo_wvr_bfm_sensor_v2.pt` | 31 维局部传感器观测 / 3 维连续动作 | 同一 320 局独立口径：115 胜、14 负、45 互毁、146 超时；胜率 35.9%，阵亡率 4.4%，128 局在 90 s 内解决 | 上一代低阵亡/低终结候选，保留作防守型对照；不再由 `make_airman("bfm")` 首选 |
 | `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 同上 | 混合对手 32 局 8 胜 0 负 4 互毁 20 超时；ACE 7 胜 1 负 | 上一代连续候选，保留作对照 |
 | `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |

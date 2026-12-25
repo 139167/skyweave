@@ -855,7 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wvr_bfm_train.add_argument("--stall-guard-speed", type=float, default=185.0)
     wvr_bfm_train.add_argument("--stall-heading-scale", type=float, default=0.4)
-    wvr_bfm_train.add_argument("--altitude-guard", type=float, default=2200.0)
+    wvr_bfm_train.add_argument("--altitude-guard", type=float, default=2600.0)
     wvr_bfm_train.add_argument(
         "--observation-schema",
         choices=("continuous_local_v1", "continuous_local_v2"),
@@ -888,7 +888,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wvr_bfm_eval.add_argument("--stall-guard-speed", type=float, default=185.0)
     wvr_bfm_eval.add_argument("--stall-heading-scale", type=float, default=0.4)
-    wvr_bfm_eval.add_argument("--altitude-guard", type=float, default=2200.0)
+    wvr_bfm_eval.add_argument("--altitude-guard", type=float, default=2600.0)
     wvr_bfm_eval.add_argument("--output")
 
     wvr_eval = subparsers.add_parser(
