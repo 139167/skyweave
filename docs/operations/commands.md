@@ -147,6 +147,9 @@ export SKYWEAVE_BRIDGE_TOKEN="$(openssl rand -hex 24)"
 # 把连续 WVR BFM 与 BVR 王者组合为完整 Pilot
 .venv/bin/python -m skyweave.cli pilot-lessons --policy bfm --opponent rules --weights artifacts --output runs/pilot/bfm_vs_rules
 .venv/bin/python -m skyweave.cli pilot-video --policy bfm --opponent rules --weights artifacts --seed 0 --output runs/pilot/videos/bfm_sortie.mp4
+# DAgger BVR v3 + 交接专项 WVR；完整链胜局低于 bfm，但纯 BVR 与单 WVR 更强
+.venv/bin/python -m skyweave.cli pilot-lessons --policy bfm_v3 --opponent rules --weights artifacts --output runs/pilot/bfm_v3_vs_rules
+.venv/bin/python -m skyweave.cli pilot-video --policy bfm_v3 --opponent rules --weights artifacts --seed 0 --output runs/pilot/videos/09_bfm_v3_handoff_chain_win.mp4
 ```
 
 ## 旧版演示的本地路径

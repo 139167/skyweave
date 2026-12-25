@@ -42,4 +42,6 @@ BVR DAgger v3 在纯 BVR 比 v2 更强，但它的交接几何使当前 WVR 只�
 - 真实交接状态 PPO 在保护后可以稳定提升，不再像裸环境 PPO 一样第一轮即退化。
 - 交接专项候选 A 是目前标准 WVR 最强权重（189 胜、5 负），也修复了 BVR v3 的多数交接超时。
 - 跨阶段总任务上，BVR v2 + 默认 WVR v3 的 55 胜、5 超时仍是最佳统一连续 Pilot。
-- 下一步应实现按 BVR 专家选择兼容 WVR 专家的显式配对：BVR v2 使用默认 WVR，BVR v3/未来更强 BVR 使用交接专项 WVR；随后再用两个 BVR 对手混合训练一个统一 WVR。
+- 已实现显式兼容配对：`make_airman("bfm")` 保持 BVR v2 + 默认 WVR v3 的 55 胜完整链；`make_airman("bfm_v3")` 使用 DAgger BVR v3 + `ppo_wvr_bfm_handoff_v3_v1.pt`，完整 100 架次为 46 胜、19 负、20 互毁、15 超时。CLI `pilot` / `pilot-lessons` / `pilot-video` / `pilot-bridge` 均支持 `bfm_v3`。
+- `pilot-lessons --policy bfm_v3 --opponent rules` 四项全部蓝胜：控制 22.5 s、WVR 227.5 s、BVR 166.5 s、BVR→WVR 170 s 交接后 376.5 s 机炮胜。种子 0 完整架次已渲染为 `runs/pilot/videos/09_bfm_v3_handoff_chain_win.mp4`，377 s、H.264、1280×720、6 fps，终局 `blue_win`。
+- 后续仍需用两个 BVR 对手共同训练一个统一 WVR，让纯 BVR 最强 v3 也获得至少与 v2 链相同的完整胜局。

@@ -11,7 +11,7 @@
 | 产物 | 结构 | 独立验证 | 状态 |
 |---|---|---|---|
 | `artifacts/ppo_wvr_bfm_sensor_v3.pt` + 能量包线保护 | 46 维局部战术传感器观测 / 3 维连续动作 / 185 m/s 降舵与 2600 m 拉起保护 | 标准独立 320 局：176 胜、9 负、45 互毁、90 超时；胜率 55.0%，阵亡率 2.8%。完整 100 架次：55 胜、25 负、15 互毁、5 超时，41 次交接后 WVR 击杀 | **当前连续 WVR / BFM 主候选**，`make_airman("bfm")` 默认启用保护。`--no-energy-guard` 可复现原权重裸策略。四项飞行课全部蓝胜，BVR→WVR 227 s 机炮击杀；完整架次 MP4 见 `runs/pilot/videos/08_full_pilot_bvr_to_wvr_win.mp4` |
-| `artifacts/ppo_wvr_bfm_handoff_v3_v1.pt` | 同保护配置，BVR v3 交接状态续训权重 | 标准 320 局 **189 胜、5 负、45 互毁、81 超时**；BVR v3 完整链 46 胜、19 负、20 互毁、15 超时；BVR v2 链仅 48 胜、10 超时 | 标准 WVR / DAgger BVR v3 配套最强候选，尚未接入统一默认选择；详见 [0047](../experiments/0047-wvr-handoff-transfer.md) |
+| `artifacts/ppo_wvr_bfm_handoff_v3_v1.pt` | 同保护配置，BVR v3 交接状态续训权重 | 标准 320 局 **189 胜、5 负、45 互毁、81 超时**；BVR v3 完整链 46 胜、19 负、20 互毁、15 超时；BVR v2 链仅 48 胜、10 超时 | 标准 WVR 最强权重，已接入 `make_airman("bfm_v3")` 与 DAgger BVR v3 显式配对；`bfm` 默认仍使用完整链胜局更高的 v2 配对。详见 [0047](../experiments/0047-wvr-handoff-transfer.md) |
 | `artifacts/ppo_wvr_bfm_handoff_mixed_v1.pt` | 同保护配置，BVR v2/v3 混合交接续训 | 103 个交接状态 55 胜、19 负、29 超时；标准 320 局仅 166 胜、104 超时；连续链均未超过默认 | 负结果候选，不晋升 |
 | `artifacts/ppo_wvr_bfm_sensor_v2.pt` | 31 维局部传感器观测 / 3 维连续动作 | 同一 320 局独立口径：115 胜、14 负、45 互毁、146 超时；胜率 35.9%，阵亡率 4.4%，128 局在 90 s 内解决 | 上一代低阵亡/低终结候选，保留作防守型对照；不再由 `make_airman("bfm")` 首选 |
 | `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 同上 | 混合对手 32 局 8 胜 0 负 4 互毁 20 超时；ACE 7 胜 1 负 | 上一代连续候选，保留作对照 |
