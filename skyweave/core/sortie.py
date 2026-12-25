@@ -147,7 +147,22 @@ class Sortie:
             raise RuntimeError("Reset before flying again")
         phase, now = self.phase, self.time_s
         if phase == "bvr":
-            obs = (self.bvr._observation(), self.bvr._observation_for(1, self.bvr.opponent_option))
+            obs = tuple(
+                self.bvr._observation_for(
+                    side,
+                    (
+                        self.bvr.previous_option
+                        if side == 0
+                        else self.bvr.opponent_option
+                    ),
+                    observation_schema=getattr(
+                        pilot.experts["bvr"],
+                        "observation_schema",
+                        "bvr_world_v2",
+                    ),
+                )
+                for side, pilot in ((0, self.blue), (1, self.red))
+            )
         else:
             observations = []
             for side, pilot in ((0, self.blue), (1, self.red)):

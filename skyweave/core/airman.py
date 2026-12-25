@@ -65,8 +65,9 @@ class Airman:
         self.experts = {"bvr": bvr, "wvr": wvr}
         self.name = name
         self.features = dict(FEATURES)
-        if hasattr(wvr, "observation_names"):
-            self.features["wvr"] = tuple(wvr.observation_names)
+        for phase, pilot in self.experts.items():
+            if hasattr(pilot, "observation_names"):
+                self.features[phase] = tuple(pilot.observation_names)
         self.orders = FlightOrders()
         self.modes = {0: "auto"}
 
@@ -135,6 +136,9 @@ class _Rules:
 class _BvrPolicy:
     def __init__(self, model):
         self.model = model.eval()
+        if hasattr(model, "observation_names"):
+            self.observation_names = tuple(model.observation_names)
+        self.observation_schema = getattr(model, "observation_schema", "bvr_world_v2")
 
     def reset(self):
         pass
@@ -149,6 +153,7 @@ class _BvrPolicy:
 def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airman:
     """Choose an entire pair of checkpoints. Never mix trained and fallback experts."""
     pairs = (
+        ("ppo_bvr_local_v1.pt", "ppo_wvr_league_v3_king.pt", "ppo_local"),
         ("ppo_bvr_league_v3_king.pt", "ppo_wvr_league_v3_king.pt", "ppo_v3"),
         ("ppo_bvr_duel_v2.pt", "ppo_wvr_tactics_v2.pt", "ppo_v2"),
     )

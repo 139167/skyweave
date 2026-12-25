@@ -22,6 +22,7 @@ from torch.distributions import Categorical
 
 from ..evaluation.matches import MatchSchedule
 from ..core.bvr_duel import (
+    BVR_DUEL_OBSERVATION_SCHEMAS,
     DUEL_OBSERVATION_NAMES,
     N_OPTIONS,
     OPTION_BEAM_LEFT,
@@ -70,12 +71,33 @@ class OptionActorCritic(nn.Module):
         n_options: int = N_OPTIONS,
         hidden_sizes: tuple[int, ...] = (128, 128),
         exploration_mix: float = 0.04,
+        observation_names: tuple[str, ...] | None = None,
     ) -> None:
         super().__init__()
         self.observation_dim = int(observation_dim)
         self.n_options = int(n_options)
         self.hidden_sizes = tuple(int(width) for width in hidden_sizes)
         self.exploration_mix = float(exploration_mix)
+        if observation_names is None and self.observation_dim != len(
+            DUEL_OBSERVATION_NAMES
+        ):
+            # OptionActorCritic historically also backs non-BVR smoke tests
+            # with matching MLP dimensions. Such models have no schema until
+            # explicitly constructed with observation_names.
+            self.observation_names: tuple[str, ...] = ()
+            self.observation_schema = ""
+        else:
+            names = tuple(observation_names or DUEL_OBSERVATION_NAMES)
+            if len(names) != self.observation_dim:
+                raise ValueError("Observation names do not match observation_dim.")
+            if names not in BVR_DUEL_OBSERVATION_SCHEMAS.values():
+                raise ValueError("Unsupported BVR duel observation schema.")
+            self.observation_names = names
+            self.observation_schema = next(
+                schema
+                for schema, schema_names in BVR_DUEL_OBSERVATION_SCHEMAS.items()
+                if schema_names == names
+            )
         if not 0.0 <= self.exploration_mix < 1.0:
             raise ValueError("exploration_mix must lie in [0, 1).")
         self.actor = _mlp(
@@ -161,6 +183,8 @@ class OptionEnsemblePolicy(nn.Module):
         self.n_options = experts[0].n_options
         self.hidden_sizes = experts[0].hidden_sizes
         self.exploration_mix = 0.0
+        self.observation_names = experts[0].observation_names
+        self.observation_schema = experts[0].observation_schema
 
     def logits(self, observations: torch.Tensor) -> torch.Tensor:
         mixed: torch.Tensor | None = None
@@ -212,7 +236,8 @@ def save_option_checkpoint(
             "observation_dim": policy.observation_dim,
             "n_options": policy.n_options,
             "hidden_sizes": list(policy.hidden_sizes),
-            "observation_names": list(DUEL_OBSERVATION_NAMES),
+            "observation_names": list(policy.observation_names),
+            "observation_schema": policy.observation_schema,
             "option_names": list(OPTION_NAMES),
             "exploration_mix": policy.exploration_mix,
             "model_state_dict": policy.state_dict(),
@@ -243,7 +268,8 @@ def save_option_ensemble_checkpoint(
                 "gate_name",
                 "static_equal_logit_average",
             ),
-            "observation_names": list(DUEL_OBSERVATION_NAMES),
+            "observation_names": list(experts[0].observation_names),
+            "observation_schema": experts[0].observation_schema,
             "option_names": list(OPTION_NAMES),
             "metadata": metadata,
         },
@@ -257,9 +283,15 @@ def load_option_checkpoint(
     map_location: str = "cpu",
 ) -> tuple[OptionActorCritic | OptionEnsemblePolicy, dict[str, Any]]:
     payload = torch.load(path, map_location=map_location, weights_only=True)
+    observation_names = tuple(payload.get("observation_names", ()))
+    if observation_names not in BVR_DUEL_OBSERVATION_SCHEMAS.values():
+        raise ValueError("BVR option observation schema mismatch.")
+    observation_schema = next(
+        schema
+        for schema, names in BVR_DUEL_OBSERVATION_SCHEMAS.items()
+        if names == observation_names
+    )
     if payload.get("format") == "skyweave-option-ensemble-v2":
-        if tuple(payload.get("observation_names", ())) != DUEL_OBSERVATION_NAMES:
-            raise ValueError("BVR option observation schema mismatch.")
         if tuple(payload.get("option_names", ())) != OPTION_NAMES:
             raise ValueError("BVR option schema mismatch.")
         dimensions = (
@@ -274,6 +306,7 @@ def load_option_checkpoint(
                 n_options=dimensions[1],
                 hidden_sizes=dimensions[2],
                 exploration_mix=0.0,
+                observation_names=observation_names,
             )
             expert.load_state_dict(state_dict)
             experts.append(expert)
@@ -282,11 +315,11 @@ def load_option_checkpoint(
             [float(value) for value in payload["weights"]],
             gate_name=str(payload.get("gate_name", "static_logit_average")),
         )
-        return ensemble, dict(payload.get("metadata", {}))
+        metadata = dict(payload.get("metadata", {}))
+        metadata.setdefault("observation_schema", observation_schema)
+        return ensemble, metadata
     if payload.get("format") != "skyweave-option-policy-v2":
         raise ValueError("Unsupported option policy checkpoint format.")
-    if tuple(payload.get("observation_names", ())) != DUEL_OBSERVATION_NAMES:
-        raise ValueError("BVR option observation schema mismatch.")
     if tuple(payload.get("option_names", ())) != OPTION_NAMES:
         raise ValueError("BVR option schema mismatch.")
     policy = OptionActorCritic(
@@ -294,9 +327,12 @@ def load_option_checkpoint(
         n_options=int(payload["n_options"]),
         hidden_sizes=tuple(int(value) for value in payload["hidden_sizes"]),
         exploration_mix=float(payload.get("exploration_mix", 0.04)),
+        observation_names=observation_names,
     )
     policy.load_state_dict(payload["model_state_dict"])
-    return policy, dict(payload.get("metadata", {}))
+    metadata = dict(payload.get("metadata", {}))
+    metadata.setdefault("observation_schema", observation_schema)
+    return policy, metadata
 
 
 @dataclass(frozen=True)
@@ -325,6 +361,7 @@ class DuelPPOConfig:
     eval_episodes_per_profile: int = 8
     max_time_s: float = 210.0
     randomize: bool = True
+    observation_schema: str = "bvr_world_v2"
 
 
 def set_seed(seed: int) -> None:
@@ -673,6 +710,7 @@ def evaluate_option_policy(
     max_time_s: float = 210.0,
     randomize: bool = True,
     safety_supervisor: bool = False,
+    observation_schema: str = "bvr_world_v2",
 ) -> dict[str, Any]:
     device = (
         next(policy.parameters()).device
@@ -684,6 +722,7 @@ def evaluate_option_policy(
         randomize=randomize,
         max_time_s=max_time_s,
         safety_supervisor=safety_supervisor,
+        observation_schema=observation_schema,
     )
     all_outcomes: list[dict[str, Any]] = []
     per_profile: dict[str, Any] = {}
@@ -940,6 +979,7 @@ def evaluate_selfplay_policy(
     seed: int = 80_000,
     max_time_s: float = 210.0,
     safety_supervisor: bool = False,
+    observation_schema: str = "bvr_world_v2",
 ) -> dict[str, Any]:
     device = next(policy.parameters()).device
     policy.eval()
@@ -949,6 +989,7 @@ def evaluate_selfplay_policy(
         max_time_s=max_time_s,
         learner_index=0,
         safety_supervisor=safety_supervisor,
+        observation_schema=observation_schema,
     )
     outcomes: list[dict[str, Any]] = []
     for episode in range(episodes):
@@ -1037,12 +1078,25 @@ def evaluate_policy_match(
     for episode_seed, swap_sides in schedule:
         blue_policy = policy_b if swap_sides else policy_a
         red_policy = policy_a if swap_sides else policy_b
-        observation_blue, _ = env.reset(seed=episode_seed)
+        env.reset(seed=episode_seed)
         tally = _new_selfplay_tally()
         previous_blue = OPTION_PRESS_DRY
         previous_red = OPTION_PRESS_DRY
         while not env._done:
-            observation_red = env._observation_for(1, previous_red)
+            observation_blue = env._observation_for(
+                0,
+                previous_blue,
+                observation_schema=getattr(
+                    blue_policy, "observation_schema", "bvr_world_v2"
+                ),
+            )
+            observation_red = env._observation_for(
+                1,
+                previous_red,
+                observation_schema=getattr(
+                    red_policy, "observation_schema", "bvr_world_v2"
+                ),
+            )
             with torch.no_grad():
                 blue_option = int(
                     blue_policy.act(
@@ -1064,7 +1118,7 @@ def evaluate_policy_match(
                         deterministic=True,
                     )[0].item()
                 )
-            observation_blue, _reward, terminated, truncated, info = env.step(
+            _observation_blue, _reward, terminated, truncated, info = env.step(
                 blue_option,
                 opponent_option=red_option,
             )
@@ -1169,6 +1223,7 @@ def _collect_bc_dataset(
     max_time_s: float,
     randomize: bool,
     learner_index: int = 0,
+    observation_schema: str = "bvr_world_v2",
 ) -> tuple[np.ndarray, np.ndarray]:
     env = BVRDuelEnv(
         seed=seed,
@@ -1176,6 +1231,7 @@ def _collect_bc_dataset(
         max_time_s=max_time_s,
         learner_index=learner_index,
         safety_supervisor=False,
+        observation_schema=observation_schema,
     )
     observations: list[np.ndarray] = []
     actions: list[int] = []
@@ -1384,10 +1440,22 @@ def train_option_policy(
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     reward = reward_config or OptionDuelRewardConfig()
-    policy = OptionActorCritic(hidden_sizes=config.hidden_sizes).to(device)
+    if config.observation_schema not in BVR_DUEL_OBSERVATION_SCHEMAS:
+        raise ValueError(
+            f"Unknown BVR duel observation schema {config.observation_schema!r}"
+        )
+    observation_names = BVR_DUEL_OBSERVATION_SCHEMAS[
+        config.observation_schema
+    ]
+    policy = OptionActorCritic(
+        observation_dim=len(observation_names),
+        hidden_sizes=config.hidden_sizes,
+        observation_names=observation_names,
+    ).to(device)
     metadata = {
         "stage": "init",
-        "observation_names": list(DUEL_OBSERVATION_NAMES),
+        "observation_names": list(observation_names),
+        "observation_schema": config.observation_schema,
         "option_names": list(OPTION_NAMES),
         "opponent_profiles": list(OPPONENT_PROFILES),
         "duel_reward": asdict(reward),
@@ -1399,6 +1467,7 @@ def train_option_policy(
         seed=config.seed + 50_000,
         max_time_s=config.max_time_s,
         randomize=config.randomize,
+        observation_schema=config.observation_schema,
     )
     bc_loss = _train_bc(
         policy,
@@ -1424,6 +1493,7 @@ def train_option_policy(
         seed=config.seed + 60_000,
         max_time_s=config.max_time_s,
         randomize=config.randomize,
+        observation_schema=config.observation_schema,
     )
     save_option_checkpoint(
         checkpoint_dir / "post_bc.pt",
@@ -1452,11 +1522,12 @@ def train_option_policy(
             max_time_s=config.max_time_s,
             reward_config=reward,
             safety_supervisor=False,
+            observation_schema=config.observation_schema,
         )
         for index in range(num_envs)
     ]
     observations_now = np.zeros(
-        (num_envs, len(DUEL_OBSERVATION_NAMES)),
+        (num_envs, len(observation_names)),
         dtype=np.float32,
     )
     for index, env in enumerate(envs):
@@ -1489,7 +1560,7 @@ def train_option_policy(
 
     for iteration in range(iterations):
         obs_buf = np.zeros(
-            (config.rollout_steps, num_envs, len(DUEL_OBSERVATION_NAMES)),
+            (config.rollout_steps, num_envs, len(observation_names)),
             dtype=np.float32,
         )
         action_buf = np.zeros(
@@ -1612,6 +1683,7 @@ def train_option_policy(
                 seed=config.seed + completed_steps,
                 max_time_s=config.max_time_s,
                 randomize=config.randomize,
+                observation_schema=config.observation_schema,
             )
             score = _checkpoint_score(latest_eval)
             record.update(
@@ -1649,6 +1721,7 @@ def train_option_policy(
         seed=config.seed + 900_000,
         max_time_s=config.max_time_s,
         randomize=config.randomize,
+        observation_schema=config.observation_schema,
     )
     save_option_checkpoint(
         checkpoint_dir / "latest.pt",
@@ -1706,14 +1779,24 @@ def train_selfplay_option_policy(
     checkpoint_dir = output_path / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     reward = reward_config or OptionDuelRewardConfig()
+    if config.observation_schema not in BVR_DUEL_OBSERVATION_SCHEMAS:
+        raise ValueError(
+            f"Unknown BVR duel observation schema {config.observation_schema!r}"
+        )
+    observation_names = BVR_DUEL_OBSERVATION_SCHEMAS[
+        config.observation_schema
+    ]
     policy = OptionActorCritic(
+        observation_dim=len(observation_names),
         hidden_sizes=config.hidden_sizes,
         exploration_mix=0.04,
+        observation_names=observation_names,
     ).to(device)
     metadata = {
         "stage": "selfplay_init",
         "training_mode": "symmetric_shared_selfplay",
-        "observation_names": list(DUEL_OBSERVATION_NAMES),
+        "observation_names": list(observation_names),
+        "observation_schema": config.observation_schema,
         "option_names": list(OPTION_NAMES),
         "observation_mode": "sensor",
         "policy_observation_uses_ground_truth_target": False,
@@ -1743,6 +1826,7 @@ def train_selfplay_option_policy(
                 max_time_s=config.max_time_s,
                 randomize=config.randomize,
                 learner_index=0,
+                observation_schema=config.observation_schema,
             )
             observations = agreement_obs
             actions = agreement_actions
@@ -1761,6 +1845,7 @@ def train_selfplay_option_policy(
             max_time_s=config.max_time_s,
             randomize=config.randomize,
             learner_index=0,
+            observation_schema=config.observation_schema,
         )
         red_obs, red_actions = _collect_bc_dataset(
             steps=half_bc,
@@ -1768,6 +1853,7 @@ def train_selfplay_option_policy(
             max_time_s=config.max_time_s,
             randomize=config.randomize,
             learner_index=1,
+            observation_schema=config.observation_schema,
         )
         observations = np.concatenate([blue_obs, red_obs], axis=0)
         actions = np.concatenate([blue_actions, red_actions], axis=0)
@@ -1803,6 +1889,7 @@ def train_selfplay_option_policy(
         episodes=eval_episodes,
         seed=config.seed + 60_000,
         max_time_s=config.max_time_s,
+        observation_schema=config.observation_schema,
     )
     save_option_checkpoint(
         checkpoint_dir / "post_bc.pt",
@@ -1841,11 +1928,12 @@ def train_selfplay_option_policy(
             reward_config=reward,
             learner_index=index % 2,
             safety_supervisor=False,
+            observation_schema=config.observation_schema,
         )
         for index in range(num_envs)
     ]
     observations_now = np.zeros(
-        (num_envs, len(DUEL_OBSERVATION_NAMES)),
+        (num_envs, len(observation_names)),
         dtype=np.float32,
     )
     opponent_previous = np.full(
@@ -1883,7 +1971,7 @@ def train_selfplay_option_policy(
 
     for iteration in range(iterations):
         obs_buf = np.zeros(
-            (config.rollout_steps, num_envs, len(DUEL_OBSERVATION_NAMES)),
+            (config.rollout_steps, num_envs, len(observation_names)),
             dtype=np.float32,
         )
         action_buf = np.zeros(
@@ -2009,6 +2097,7 @@ def train_selfplay_option_policy(
                 episodes=eval_episodes,
                 seed=config.seed + completed_steps,
                 max_time_s=config.max_time_s,
+                observation_schema=config.observation_schema,
             )
             score = _selfplay_checkpoint_score(evaluation)
             record.update(
@@ -2055,6 +2144,7 @@ def train_selfplay_option_policy(
         episodes=eval_episodes,
         seed=config.seed + 900_000,
         max_time_s=config.max_time_s,
+        observation_schema=config.observation_schema,
     )
     save_option_checkpoint(
         checkpoint_dir / "latest.pt",
@@ -2104,6 +2194,7 @@ class LeagueConfig:
     final_eval_episodes: int = 96
     max_time_s: float = 210.0
     seed: int = 101
+    observation_schema: str = "bvr_world_v2"
 
 
 def _run_round_robin(
@@ -2222,6 +2313,7 @@ def train_selfplay_league(
                     1.2e-4 if is_scratch_generation else 6e-5
                 ),
                 behavior_coef=0.0,
+                observation_schema=config.observation_schema,
             )
             if progress_callback is not None:
                 progress_callback(
@@ -2293,6 +2385,7 @@ def train_selfplay_league(
         episodes=config.final_eval_episodes,
         seed=config.seed + 900_000,
         max_time_s=config.max_time_s,
+        observation_schema=config.observation_schema,
     )
     vs_initial_king: dict[str, Any] | None = None
     if (

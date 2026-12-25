@@ -9,6 +9,8 @@ import torch
 
 from skyweave.core.bvr import SENSOR_BVR_OBSERVATION_NAMES
 from skyweave.core.bvr_duel import (
+    BVR_DUEL_LOCAL_OBSERVATION_NAMES,
+    BVR_DUEL_OBSERVATION_SCHEMAS,
     DUEL_OBSERVATION_NAMES,
     N_OPTIONS,
     OPTION_BEAM_LEFT,
@@ -69,6 +71,49 @@ def test_duel_observation_is_sensor_only_and_finite() -> None:
         ]
     )
     assert env.observation_space.shape == observation.shape
+
+
+def test_local_bvr_observation_rotates_relative_track_and_removes_heading() -> None:
+    schema = "bvr_local_v1"
+    names = BVR_DUEL_OBSERVATION_SCHEMAS[schema]
+    assert names == BVR_DUEL_LOCAL_OBSERVATION_NAMES
+    assert len(names) == 80
+    assert "sin_yaw" not in names and "cos_yaw" not in names
+    assert "relative_north_norm" not in names
+    assert "relative_east_norm" not in names
+    assert "relative_forward_norm" in names
+    assert "relative_right_norm" in names
+
+    world = BVRDuelEnv(seed=17, randomize=False, max_time_s=20.0)
+    local = BVRDuelEnv(
+        seed=17,
+        randomize=False,
+        max_time_s=20.0,
+        observation_schema=schema,
+    )
+    world.reset(seed=17, options={"opponent_profile": "ace_crank", "opponent_side": -1})
+    local_observation, info = local.reset(
+        seed=17,
+        options={"opponent_profile": "ace_crank", "opponent_side": -1},
+    )
+    assert local_observation.shape == (len(names),)
+    assert local.observation_space.shape == local_observation.shape
+    assert np.isfinite(local_observation).all()
+    assert info["observation_names"] == names
+
+    raw_index = {name: index for index, name in enumerate(SENSOR_BVR_OBSERVATION_NAMES)}
+    raw = world._observation_for(0, OPTION_PRESS_DRY)
+    own = world.env.agents[0]
+    north = float(raw[raw_index["relative_north_norm"]])
+    east = float(raw[raw_index["relative_east_norm"]])
+    cosine, sine = math.cos(own.yaw_rad), math.sin(own.yaw_rad)
+    local_index = {name: index for index, name in enumerate(names)}
+    assert local_observation[local_index["relative_forward_norm"]] == pytest.approx(
+        cosine * north + sine * east, abs=1e-6
+    )
+    assert local_observation[local_index["relative_right_norm"]] == pytest.approx(
+        -sine * north + cosine * east, abs=1e-6
+    )
 
 
 def test_bvr_scenario_mix_builds_lookdown_and_flank_geometries() -> None:
@@ -381,6 +426,17 @@ def test_option_checkpoint_and_ensemble_roundtrip(tmp_path) -> None:
     assert log_prob.shape == (2,)
     assert entropy.shape == (2,)
     assert value.shape == (2,)
+
+    local = OptionActorCritic(
+        observation_dim=len(BVR_DUEL_LOCAL_OBSERVATION_NAMES),
+        observation_names=BVR_DUEL_LOCAL_OBSERVATION_NAMES,
+    )
+    local_path = tmp_path / "local.pt"
+    save_option_checkpoint(local_path, local, {"stage": "local"})
+    loaded_local, local_metadata = load_option_checkpoint(local_path)
+    assert local_metadata["observation_schema"] == "bvr_local_v1"
+    assert loaded_local.observation_dim == 80
+    assert loaded_local.observation_names == BVR_DUEL_LOCAL_OBSERVATION_NAMES
 
 
 def test_option_checkpoint_rejects_changed_names(tmp_path) -> None:

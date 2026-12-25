@@ -40,10 +40,12 @@ def record_duel_episode(
 ) -> BVRReplayEpisode:
     if opponent_profile not in OPPONENT_PROFILES:
         raise ValueError(f"Unknown opponent profile {opponent_profile!r}")
+    policy_schema = getattr(policy, "observation_schema", "bvr_world_v2") or "bvr_world_v2"
     env = BVRDuelEnv(
         seed=seed,
         randomize=True,
         max_time_s=max_time_s,
+        observation_schema=policy_schema,
     )
     observation, _ = env.reset(
         seed=seed,
@@ -55,6 +57,7 @@ def record_duel_episode(
     device = next(policy.parameters()).device
     policy.eval()
     red_policy = opponent_policy or policy
+    red_schema = getattr(red_policy, "observation_schema", "bvr_world_v2") or "bvr_world_v2"
     red_device = next(red_policy.parameters()).device
     red_policy.eval()
     frames: list[BVRReplayStep] = []
@@ -77,7 +80,11 @@ def record_duel_episode(
                 )[0].item()
             )
             if self_play:
-                red_observation = env._observation_for(1, previous_red)
+                red_observation = env._observation_for(
+                    1,
+                    previous_red,
+                    observation_schema=red_schema,
+                )
                 red_option = int(
                     red_policy.act(
                         torch.as_tensor(

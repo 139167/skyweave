@@ -552,6 +552,11 @@ def build_parser() -> argparse.ArgumentParser:
     duel_train.add_argument("--eval-episodes", type=int, default=8)
     duel_train.add_argument("--seed", type=int, default=41)
     duel_train.add_argument("--max-time", type=float, default=210.0)
+    duel_train.add_argument(
+        "--observation-schema",
+        choices=("bvr_world_v2", "bvr_local_v1"),
+        default="bvr_local_v1",
+    )
     duel_train.add_argument("--output", type=str, default="runs/bvr_duel")
 
     selfplay_train = subparsers.add_parser(
@@ -573,6 +578,11 @@ def build_parser() -> argparse.ArgumentParser:
     selfplay_train.add_argument("--eval-episodes", type=int, default=12)
     selfplay_train.add_argument("--seed", type=int, default=73)
     selfplay_train.add_argument("--max-time", type=float, default=210.0)
+    selfplay_train.add_argument(
+        "--observation-schema",
+        choices=("bvr_world_v2", "bvr_local_v1"),
+        default="bvr_local_v1",
+    )
     selfplay_train.add_argument(
         "--frozen-opponent-fraction",
         type=float,
@@ -607,6 +617,11 @@ def build_parser() -> argparse.ArgumentParser:
     league_train.add_argument("--final-eval-episodes", type=int, default=96)
     league_train.add_argument("--seed", type=int, default=101)
     league_train.add_argument("--max-time", type=float, default=210.0)
+    league_train.add_argument(
+        "--observation-schema",
+        choices=("bvr_world_v2", "bvr_local_v1"),
+        default="bvr_local_v1",
+    )
     league_train.add_argument(
         "--output",
         type=str,
@@ -1715,6 +1730,7 @@ def main(argv: list[str] | None = None) -> int:
             eval_episodes_per_profile=args.eval_episodes,
             seed=args.seed,
             max_time_s=args.max_time,
+            observation_schema=args.observation_schema,
         )
 
         def duel_report(row: dict) -> None:
@@ -1773,6 +1789,7 @@ def main(argv: list[str] | None = None) -> int:
             eval_episodes_per_profile=args.eval_episodes,
             seed=args.seed,
             max_time_s=args.max_time,
+            observation_schema=args.observation_schema,
         )
 
         def selfplay_report(row: dict) -> None:
@@ -1819,6 +1836,7 @@ def main(argv: list[str] | None = None) -> int:
             final_eval_episodes=args.final_eval_episodes,
             seed=args.seed,
             max_time_s=args.max_time,
+            observation_schema=args.observation_schema,
         )
 
         def league_report(row: dict) -> None:
@@ -1887,13 +1905,15 @@ def main(argv: list[str] | None = None) -> int:
             load_option_checkpoint,
         )
 
-        policy, _metadata = load_option_checkpoint(args.checkpoint)
+        policy, metadata = load_option_checkpoint(args.checkpoint)
+        observation_schema = metadata.get("observation_schema", "bvr_world_v2")
         if args.self_play:
             report = evaluate_selfplay_policy(
                 policy,
                 episodes=args.episodes_per_profile,
                 seed=args.seed,
                 max_time_s=args.max_time,
+                observation_schema=observation_schema,
             )
         else:
             report = evaluate_option_policy(
@@ -1901,6 +1921,7 @@ def main(argv: list[str] | None = None) -> int:
                 episodes_per_profile=args.episodes_per_profile,
                 seed=args.seed,
                 max_time_s=args.max_time,
+                observation_schema=observation_schema,
             )
         if args.output:
             output = Path(args.output)

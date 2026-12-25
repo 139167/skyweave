@@ -83,6 +83,25 @@ DUEL_OBSERVATION_NAMES: tuple[str, ...] = (
     SENSOR_BVR_OBSERVATION_NAMES + DUEL_FEATURE_NAMES
 )
 
+BVR_LOCAL_SENSOR_OBSERVATION_NAMES: tuple[str, ...] = tuple(
+    (
+        "relative_forward_norm"
+        if name == "relative_north_norm"
+        else "relative_right_norm"
+        if name == "relative_east_norm"
+        else name
+    )
+    for name in SENSOR_BVR_OBSERVATION_NAMES
+    if name not in {"sin_yaw", "cos_yaw"}
+)
+BVR_DUEL_LOCAL_OBSERVATION_NAMES: tuple[str, ...] = (
+    BVR_LOCAL_SENSOR_OBSERVATION_NAMES + DUEL_FEATURE_NAMES
+)
+BVR_DUEL_OBSERVATION_SCHEMAS: dict[str, tuple[str, ...]] = {
+    "bvr_world_v2": DUEL_OBSERVATION_NAMES,
+    "bvr_local_v1": BVR_DUEL_LOCAL_OBSERVATION_NAMES,
+}
+
 OPPONENT_PROFILES: tuple[str, ...] = (
     "ace_crank",
     "aggressive",
@@ -136,6 +155,7 @@ class BVRDuelEnv(gym.Env):
         safety_supervisor: bool = True,
         scenario_mix: bool = False,
         start_kind: str | None = None,
+        observation_schema: str = "bvr_world_v2",
     ) -> None:
         super().__init__()
         if learner_index not in {0, 1}:
@@ -160,6 +180,12 @@ class BVRDuelEnv(gym.Env):
         }
         if start_kind not in valid_kinds:
             raise ValueError(f"Unknown BVR start kind {start_kind!r}")
+        if observation_schema not in BVR_DUEL_OBSERVATION_SCHEMAS:
+            raise ValueError(
+                f"Unknown BVR duel observation schema {observation_schema!r}"
+            )
+        self.observation_schema = observation_schema
+        self.observation_names = BVR_DUEL_OBSERVATION_SCHEMAS[observation_schema]
         self.scenario_mix = bool(scenario_mix)
         self.start_kind = start_kind
         self.env = BVREnv(
@@ -201,7 +227,7 @@ class BVRDuelEnv(gym.Env):
         self.observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
-            shape=(len(DUEL_OBSERVATION_NAMES),),
+            shape=(len(self.observation_names),),
             dtype=np.float32,
         )
         self.opponent_profile = "ace_crank"
@@ -273,7 +299,7 @@ class BVRDuelEnv(gym.Env):
         self._support_steps = {}
         self._chaff_used_age = {0: None, 1: None}
         return self._observation(), {
-            "observation_names": DUEL_OBSERVATION_NAMES,
+            "observation_names": self.observation_names,
             "option_names": OPTION_NAMES,
             "opponent_profile": self.opponent_profile,
             "opponent_side": self.opponent_side,
@@ -939,7 +965,12 @@ class BVRDuelEnv(gym.Env):
         self,
         own_index: int,
         previous_option: int,
+        *,
+        observation_schema: str | None = None,
     ) -> NDArray[np.float32]:
+        schema = observation_schema or self.observation_schema
+        if schema not in BVR_DUEL_OBSERVATION_SCHEMAS:
+            raise ValueError(f"Unknown BVR duel observation schema {schema!r}")
         base = np.asarray(self.env._observation(own_index), dtype=np.float32)
         env = self.env
         metrics = env._sensor_target_metrics(own_index)
@@ -1018,8 +1049,24 @@ class BVRDuelEnv(gym.Env):
             ],
             dtype=np.float32,
         )
+        if schema == "bvr_local_v1":
+            own = env.agents[own_index]
+            source = {
+                name: float(base[index])
+                for index, name in enumerate(SENSOR_BVR_OBSERVATION_NAMES)
+            }
+            north = source["relative_north_norm"]
+            east = source["relative_east_norm"]
+            cosine, sine = math.cos(own.yaw_rad), math.sin(own.yaw_rad)
+            source["relative_forward_norm"] = cosine * north + sine * east
+            source["relative_right_norm"] = -sine * north + cosine * east
+            base = np.asarray(
+                [source[name] for name in BVR_LOCAL_SENSOR_OBSERVATION_NAMES],
+                dtype=np.float32,
+            )
         observation = np.concatenate([base, extra]).astype(np.float32)
-        if observation.shape != self.observation_space.shape:
+        expected_dim = len(BVR_DUEL_OBSERVATION_SCHEMAS[schema])
+        if observation.shape != (expected_dim,):
             raise RuntimeError(
                 f"Duel observation dimension mismatch: {observation.shape}"
             )
