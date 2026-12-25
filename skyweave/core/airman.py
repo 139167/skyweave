@@ -171,6 +171,22 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         kind = "ppo" if selected is not None else "rules"
     if kind == "rules":
         return Airman(_Rules("bvr"), _Rules("wvr"), "rules")
+    if kind == "wvr":
+        from ..training.policy import load_policy_checkpoint
+        from ..training.wvr_bfm import WvrBfmPilot
+
+        wvr_path = directory / "ppo_wvr_bfm_handoff_v2_v1.pt"
+        if not wvr_path.is_file():
+            raise FileNotFoundError("No strongest handoff WVR checkpoint found")
+        wvr, wvr_metadata = load_policy_checkpoint(wvr_path)
+        return Airman(
+            _Rules("bvr"),
+            WvrBfmPilot(
+                wvr,
+                observation_schema=wvr_metadata.get("observation_schema"),
+            ),
+            "wvr_bfm_handoff_v2",
+        )
     if kind in {"bfm", "bfm_v3"}:
         from ..training.bvr_duel import load_option_checkpoint
         from ..training.policy import load_policy_checkpoint
@@ -218,7 +234,7 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
                 )
         raise FileNotFoundError("No continuous WVR BFM checkpoint found")
     if kind != "ppo":
-        raise ValueError("Expected ppo, bfm, bfm_v3, rules or auto")
+        raise ValueError("Expected ppo, bfm, bfm_v3, wvr, rules or auto")
     if selected is None:
         raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
     from ..evaluation.wvr import WvrOptionPilot
