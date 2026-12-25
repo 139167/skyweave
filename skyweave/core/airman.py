@@ -152,6 +152,14 @@ class _BvrPolicy:
 
 def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airman:
     """Choose an entire pair of checkpoints. Never mix trained and fallback experts."""
+    # Continuous pilots in a multi-hundred-second closed loop amplify tiny
+    # threaded floating-point reduction differences into different match
+    # outcomes. Use deterministic single-thread inference for reproducible
+    # deployment and evaluations.
+    import torch
+
+    torch.set_num_threads(1)
+    torch.use_deterministic_algorithms(True)
     pairs = (
         ("ppo_bvr_local_v3.pt", "ppo_wvr_league_v3_king.pt", "ppo_local_v3"),
         ("ppo_bvr_local_v2.pt", "ppo_wvr_league_v3_king.pt", "ppo_local_v2"),
@@ -205,13 +213,14 @@ def make_airman(kind: str = "auto", directory: Path = Path("artifacts")) -> Airm
         else:
             if selected is None:
                 raise FileNotFoundError("No compatible paired BVR/WVR checkpoints found")
-            # The DAgger BVR v3 chain needs handoff-trained WVR to reach its
-            # current 46/19/20/15 result. The highest complete-task score is
-            # still BVR v2 + default WVR v3 (55/25/15/5), so keep `bfm` on
-            # that pair and expose the stronger BVR expert via `bfm_v3`.
+            # Deterministic single-thread evaluation at 2600 m protection:
+            # BVR v2 + handoff-trained WVR v2 scores 44W/27L/15M/14T, while
+            # the older sensor-v3 WVR scores 36W/26L/15M/23T. Prefer the
+            # stronger handoff expert; `bfm_v3` uses its v3 counterpart.
             chain_bvr = directory / "ppo_bvr_local_v2.pt"
             bvr_path = chain_bvr if chain_bvr.is_file() else selected[0]
             wvr_candidates = (
+                ("ppo_wvr_bfm_handoff_v2_v1.pt", "v2_handoff"),
                 ("ppo_wvr_bfm_sensor_v3.pt", "v3"),
                 ("ppo_wvr_bfm_sensor_v2.pt", "v2"),
                 ("ppo_wvr_bfm_sensor_v1.pt", "v1"),
