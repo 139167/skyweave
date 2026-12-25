@@ -69,6 +69,7 @@
 - [x] BVR 实现并跑通 DAgger 续训：从局部 v2 出发，在模型实际访问状态上查询机载教师，两轮各 16384 状态、聚合重训后完成一个保守 PPO 更新。新 `artifacts/ppo_bvr_local_v3.pt` 在独立 288 局取得 88 胜、5 负、101 转 WVR、94 超时（30.6% 直接胜率、1.7% 阵亡、32.5% 命中率）；v2 为 84/10/102/92。aggressive 从 11 胜升到 21 胜，defensive 从 28 降到 21。纯 BVR `make_airman("ppo"/"auto")` 升级 v3；完整 100 架次 v3 只有 34 胜、19 负、20 互毁、27 超时，低于 v2 的 55/25/15/5，因此 `make_airman("bfm")` 继续用 v2 直到 WVR 覆盖 v3 交接分布。
 - [x] 多 BVR 交接状态 WVR 续训取得更强专用权重：`ppo_wvr_bfm_handoff_v3_v1.pt` 在标准 320 局达 189 胜、5 负、45 互毁、81 超时（59.1% 胜、1.6% 阵亡），并把 BVR v3 完整链从 34 胜、27 超时改善到 46 胜、15 超时；但搭配当前 BVR v2 只有 48 胜、10 超时，低于默认 55/5，因此暂不替换 `bfm` 默认。BVR v2+v3 混合交接候选中103状态55胜但标准仅166胜、v2链40胜18超时，拒绝。下一步实现按 BVR 专家自动配对兼容 WVR 专家。
 - [x] 实现显式兼容专家配对并接入全部 CLI：`make_airman("bfm")` 保持 BVR v2 + 默认 WVR v3（完整链 55 胜、5 超时）；新增 `make_airman("bfm_v3")` 加载 DAgger BVR v3 + `ppo_wvr_bfm_handoff_v3_v1.pt`（完整链 46 胜、15 超时，但纯 BVR 与标准 WVR 分别 30.6% 直接胜率和 189 胜最强）。`pilot/pilot-lessons/pilot-video/pilot-bridge` 均支持 `bfm_v3`；四项课程全部蓝胜，种子 0 完整架次 377 s 机炮胜并渲染为 `runs/pilot/videos/09_bfm_v3_handoff_chain_win.mp4`。
+- [x] 从强交接 WVR 候选继续在 BVR v2+v3 混合交接上联合微调：103 个独立状态达到 61 胜、12 负、30 超时，标准 WVR 185 胜、5 负、85 超时；但完整链 BVR v2 43 胜 15 超时、BVR v3 41 胜 19 超时，均不如现有显式配对，拒绝统一替换。当前仍按 `bfm` 55 胜和 `bfm_v3` 46 胜两套兼容配对部署。
 - [x] 临时恢复了可用 CPU Torch 2.7.1（放在 `/private/tmp/skyweave-torch271`，使用 `python -S` 隔离 `.venv` 云端占位文件）；本机无可用 MPS/CUDA。训练/评估脚本可真实读写权重，长期训练仍需恢复正式 GPU/完整环境。
 - [x] 增加 `pilot-video` 连续架次直接渲染 MP4（H.264、无 HTML），并生成四段本地验证视频：WVR 模型对模型、BVR 王国对 v2、规则版 BVR→WVR、真实 PPO 王者对规则 BVR→WVR；均通过 FFmpeg 解码/时长/关键帧检查。
 
