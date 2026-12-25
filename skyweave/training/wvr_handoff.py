@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from ..core.airman import Airman, _BvrPolicy, _Rules
 from ..core.sortie import Sortie
@@ -15,7 +15,7 @@ from .wvr_bfm import WvrBfmConfig, train_wvr_bfm
 
 
 def collect_bvr_handoff_states(
-    bvr_checkpoint: str | Path,
+    bvr_checkpoint: str | Path | Sequence[str | Path],
     *,
     seed_start: int = 1_000,
     episodes: int = 200,
@@ -29,21 +29,29 @@ def collect_bvr_handoff_states(
     """
     if episodes <= 0:
         raise ValueError("episodes must be positive")
-    bvr, _metadata = load_option_checkpoint(bvr_checkpoint)
-    blue = Airman(_BvrPolicy(bvr), _Rules("wvr"), "handoff_bvr_collector")
+    checkpoints = (
+        (bvr_checkpoint,)
+        if isinstance(bvr_checkpoint, (str, Path))
+        else tuple(bvr_checkpoint)
+    )
+    if not checkpoints:
+        raise ValueError("At least one BVR checkpoint is required")
     red = Airman(_Rules("bvr"), _Rules("wvr"), "handoff_rules")
     states: list[tuple[Any, Any]] = []
-    for seed in range(seed_start, seed_start + episodes):
-        sortie = Sortie(blue, red, seed=seed, start="standard")
-        while sortie.result is None and sortie.handoff_s is None:
-            sortie.step()
-        if sortie.handoff_s is not None:
-            states.append(
-                (
-                    sortie.wvr.world.own.copy(),
-                    sortie.wvr.world.target.copy(),
+    for checkpoint in checkpoints:
+        bvr, _metadata = load_option_checkpoint(checkpoint)
+        blue = Airman(_BvrPolicy(bvr), _Rules("wvr"), "handoff_bvr_collector")
+        for seed in range(seed_start, seed_start + episodes):
+            sortie = Sortie(blue, red, seed=seed, start="standard")
+            while sortie.result is None and sortie.handoff_s is None:
+                sortie.step()
+            if sortie.handoff_s is not None:
+                states.append(
+                    (
+                        sortie.wvr.world.own.copy(),
+                        sortie.wvr.world.target.copy(),
+                    )
                 )
-            )
     return states
 
 
@@ -51,7 +59,7 @@ def train_wvr_handoff_candidate(
     config: WvrBfmConfig,
     output_dir: str | Path,
     *,
-    bvr_checkpoint: str | Path,
+    bvr_checkpoint: str | Path | Sequence[str | Path],
     base_checkpoint: str | Path,
     train_seed_start: int = 1_000,
     train_bvr_episodes: int = 200,
@@ -91,8 +99,13 @@ def train_wvr_handoff_candidate(
         handoff_training_states=training_states,
         handoff_evaluation_states=evaluation_states,
     )
+    checkpoints = (
+        (bvr_checkpoint,)
+        if isinstance(bvr_checkpoint, (str, Path))
+        else tuple(bvr_checkpoint)
+    )
     handoff_meta = {
-        "bvr_checkpoint": str(bvr_checkpoint),
+        "bvr_checkpoints": [str(checkpoint) for checkpoint in checkpoints],
         "base_checkpoint": str(base_checkpoint),
         "training_seed_start": train_seed_start,
         "training_bvr_episodes": train_bvr_episodes,
