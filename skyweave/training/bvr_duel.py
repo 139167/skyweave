@@ -29,6 +29,7 @@ from ..core.bvr_duel import (
     OPTION_BEAM_RIGHT,
     OPTION_CRANK_LEFT,
     OPTION_CRANK_RIGHT,
+    OPTION_LAUNCH_INTERCEPT,
     OPTION_NAMES,
     OPTION_NOTCH_LEFT,
     OPTION_NOTCH_RIGHT,
@@ -357,6 +358,7 @@ class DuelPPOConfig:
     bc_batch_size: int = 256
     bc_learning_rate: float = 1e-3
     bc_label_smoothing: float = 0.01
+    bc_launch_weight: float = 1.0
     eval_interval: int = 10_000
     eval_episodes_per_profile: int = 8
     max_time_s: float = 210.0
@@ -1258,7 +1260,10 @@ def _train_bc(
     learning_rate: float,
     label_smoothing: float,
     device: torch.device,
+    launch_weight: float = 1.0,
 ) -> float:
+    if launch_weight <= 0.0:
+        raise ValueError("launch_weight must be positive")
     optimizer = _ManualAdam(list(policy.parameters()), lr=learning_rate)
     obs_tensor = torch.as_tensor(observations, device=device)
     action_tensor = torch.as_tensor(actions, device=device)
@@ -1270,6 +1275,7 @@ def _train_bc(
     class_weights = (
         size / (N_OPTIONS * counts.clamp_min(1.0))
     ).clamp_(0.25, 50.0)
+    class_weights[OPTION_LAUNCH_INTERCEPT] *= float(launch_weight)
     generator = torch.Generator().manual_seed(1234)
     last_loss = 0.0
     for _epoch in range(epochs):
@@ -1478,6 +1484,7 @@ def train_option_policy(
         learning_rate=config.bc_learning_rate,
         label_smoothing=config.bc_label_smoothing,
         device=device,
+        launch_weight=config.bc_launch_weight,
     )
     teacher_accuracy = 0.0
     with torch.no_grad():
@@ -1866,6 +1873,7 @@ def train_selfplay_option_policy(
             learning_rate=config.bc_learning_rate,
             label_smoothing=config.bc_label_smoothing,
             device=device,
+            launch_weight=config.bc_launch_weight,
         )
     if len(observations) > 0:
         with torch.no_grad():

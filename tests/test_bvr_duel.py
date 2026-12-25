@@ -458,6 +458,25 @@ def test_option_checkpoint_rejects_changed_names(tmp_path) -> None:
         load_option_checkpoint(path)
 
 
+def test_bvr_bc_launch_weight_is_configurable_and_validated() -> None:
+    from skyweave.training.bvr_duel import DuelPPOConfig, _train_bc
+
+    assert DuelPPOConfig().bc_launch_weight == 1.0
+    assert DuelPPOConfig(bc_launch_weight=4.0).bc_launch_weight == 4.0
+    with pytest.raises(ValueError, match="launch_weight"):
+        _train_bc(
+            OptionActorCritic(),
+            observations=np.zeros((1, 82), dtype=np.float32),
+            actions=np.zeros((1,), dtype=np.int64),
+            epochs=0,
+            batch_size=1,
+            learning_rate=1e-3,
+            label_smoothing=0.0,
+            device=torch.device("cpu"),
+            launch_weight=0.0,
+        )
+
+
 def test_bvr_selfplay_from_initial_king_skips_static_teacher(tmp_path) -> None:
     from skyweave.training.bvr_duel import (
         DuelPPOConfig,

@@ -545,6 +545,7 @@ def build_parser() -> argparse.ArgumentParser:
     duel_train.add_argument("--rollout-steps", type=int, default=128)
     duel_train.add_argument("--bc-steps", type=int, default=24_000)
     duel_train.add_argument("--bc-epochs", type=int, default=60)
+    duel_train.add_argument("--bc-launch-weight", type=float, default=1.0)
     duel_train.add_argument("--learning-rate", type=float, default=1.2e-4)
     duel_train.add_argument("--behavior-coef", type=float, default=0.25)
     duel_train.add_argument("--entropy-coef", type=float, default=0.001)
@@ -1723,6 +1724,7 @@ def main(argv: list[str] | None = None) -> int:
             rollout_steps=args.rollout_steps,
             bc_steps=args.bc_steps,
             bc_epochs=args.bc_epochs,
+            bc_launch_weight=args.bc_launch_weight,
             learning_rate=args.learning_rate,
             behavior_coef=args.behavior_coef,
             entropy_coef=args.entropy_coef,
