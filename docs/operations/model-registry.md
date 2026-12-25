@@ -10,13 +10,13 @@
 
 | 产物 | 结构 | 独立验证 | 状态 |
 |---|---|---|---|
-| `artifacts/ppo_wvr_bfm_sensor_v3.pt` | 46 维局部战术传感器观测 / 3 维连续动作 | 独立种子 `3000000–3000063` × 混合/ACE/纯追踪/Lead/Yo-Yo 共 320 局：152 胜、48 负、45 互毁、75 超时；胜率 47.5%，阵亡率 15.0%，193 局在 90 s 内解决。混合 64 局 28 胜 12 负 9 互毁 15 超时 | **当前连续 BFM 主候选**，`make_airman("bfm")` 首选。131072 步连续偏置提前量教师示范得到；种子 42 对规则 WVR 143 s 蓝方机炮胜，MP4 见 `runs/pilot/videos/05_bfm_sensor_v3_vs_rules.mp4` |
+| `artifacts/ppo_wvr_bfm_sensor_v3.pt` + 能量包线保护 | 46 维局部战术传感器观测 / 3 维连续动作 / 可部署 Pilot 包线保护 | 标准独立 320 局：159 胜、9 负、45 互毁、107 超时；胜率 49.7%，阵亡率 2.8%。完整 100 架次：55 胜、23 负、15 互毁、7 超时，41 次交接后 WVR 击杀 | **当前连续 WVR / BFM 主候选**，`make_airman("bfm")` 默认启用保护。`--no-energy-guard` 可复现原权重裸策略。种子 42 `pilot-lessons` 四项全部蓝胜，BVR→WVR 227 s 机炮击杀，MP4 见 `runs/pilot/videos/08_full_pilot_bvr_to_wvr_win.mp4` |
 | `artifacts/ppo_wvr_bfm_sensor_v2.pt` | 31 维局部传感器观测 / 3 维连续动作 | 同一 320 局独立口径：115 胜、14 负、45 互毁、146 超时；胜率 35.9%，阵亡率 4.4%，128 局在 90 s 内解决 | 上一代低阵亡/低终结候选，保留作防守型对照；不再由 `make_airman("bfm")` 首选 |
 | `artifacts/ppo_wvr_bfm_sensor_v1.pt` | 同上 | 混合对手 32 局 8 胜 0 负 4 互毁 20 超时；ACE 7 胜 1 负 | 上一代连续候选，保留作对照 |
 | `artifacts/ppo_wvr_bfm_pure_v1.pt` | 同上 | 对纯追踪：32 局 11 胜、0 负、4 互毁、17 超时 | Stage1 课程检查点，作为 Stage2 初始化 |
 | `artifacts/ppo_wvr_bfm_lead_v1.pt` | 同上 | 对 Lead：7 胜、1 负、4 互毁、20 超时（阵亡率 3.1%）；对混合：7 胜、1 负、4 互毁、20 超时 | Stage3 防守专项候选；比主候选更稳但更保守，不替换主候选 |
 
-连续候选由 `wvr-bfm-train` 训练。v3 的对照、失败实验和可复现口径见[偏置提前量连续 BFM](../experiments/0043-lead-offset-bfm.md)，BVR 局部观测结果见 [BVR 局部观测与双侧自博弈](../experiments/0044-local-bvr-duel.md)。这些是 3DoF 仿真和脚本对手成绩，不是《战争雷霆》真人评测。
+连续候选由 `wvr-bfm-train` 训练。v3 的对照、失败实验和可复现口径见[偏置提前量连续 BFM](../experiments/0043-lead-offset-bfm.md)，BVR 局部观测结果见 [BVR 局部观测与双侧自博弈](../experiments/0044-local-bvr-duel.md)，部署包线保护与交接训练见[连续 WVR 能量包线保护](../experiments/0045-wvr-energy-guard.md)。这些是 3DoF 仿真和脚本对手成绩，不是《战争雷霆》真人评测。
 
 ## 0042 JSBSim v3 内环
 

@@ -128,6 +128,7 @@
 .venv/bin/python -m skyweave.cli wvr-bfm-eval \
   --checkpoint artifacts/ppo_wvr_bfm_sensor_v3.pt --episodes 64 \
   --opponent-style mixed --max-time 300 --soft-timeout 90 --soft-timeout-penalty 5
+# 默认启用能量/高度包线保护；加 --no-energy-guard 可复现裸权重。
 
 # 把连续 WVR BFM 与 BVR 王者组合为完整 Pilot
 .venv/bin/python -m skyweave.cli pilot-lessons --policy bfm --opponent rules --weights artifacts --output runs/pilot/bfm_vs_rules
