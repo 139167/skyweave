@@ -849,6 +849,14 @@ def build_parser() -> argparse.ArgumentParser:
     wvr_bfm_train.add_argument("--gun-solution-bonus", type=float, default=0.25)
     wvr_bfm_train.add_argument("--reward-scale", type=float, default=0.02)
     wvr_bfm_train.add_argument(
+        "--training-energy-guard",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+    )
+    wvr_bfm_train.add_argument("--stall-guard-speed", type=float, default=185.0)
+    wvr_bfm_train.add_argument("--stall-heading-scale", type=float, default=0.4)
+    wvr_bfm_train.add_argument("--altitude-guard", type=float, default=2200.0)
+    wvr_bfm_train.add_argument(
         "--observation-schema",
         choices=("continuous_local_v1", "continuous_local_v2"),
         default="continuous_local_v1",
@@ -2114,6 +2122,10 @@ def main(argv: list[str] | None = None) -> int:
             timeout_penalty=args.timeout_penalty,
             gun_solution_bonus_per_step=args.gun_solution_bonus,
             reward_scale=args.reward_scale,
+            training_energy_guard=args.training_energy_guard,
+            stall_guard_speed_mps=args.stall_guard_speed,
+            stall_heading_scale=args.stall_heading_scale,
+            altitude_guard_m=args.altitude_guard,
             opponent_style=args.opponent_style,
             observation_schema=args.observation_schema,
         )

@@ -156,6 +156,10 @@ class WvrBfmEnv:
         reward_scale: float = 1.0,
         observation_schema: str = "continuous_local_v1",
         handoff_states: Sequence[tuple[Any, Any]] | None = None,
+        training_energy_guard: bool = False,
+        stall_guard_speed_mps: float = 185.0,
+        stall_heading_scale: float = 0.4,
+        altitude_guard_m: float = 2200.0,
     ) -> None:
         self.seed_value = int(seed)
         self._episode_seed = int(seed)
@@ -177,6 +181,11 @@ class WvrBfmEnv:
         self.reward_scale = float(reward_scale)
         self.observation_schema = observation_schema
         self.observation_names = CONTINUOUS_OBSERVATION_SCHEMAS[observation_schema]
+        self.training_energy_guard = bool(training_energy_guard)
+        self.stall_guard_speed_mps = float(stall_guard_speed_mps)
+        self.stall_heading_scale = float(stall_heading_scale)
+        self.altitude_guard_m = float(altitude_guard_m)
+        self._last_observation = np.zeros(len(self.observation_names), dtype=np.float32)
         if self.soft_timeout_s <= 0.0 or self.soft_timeout_penalty < 0.0:
             raise ValueError("Expected positive soft timeout and nonnegative penalty")
         self.env = WvrVersusEnv(
@@ -225,12 +234,23 @@ class WvrBfmEnv:
         self._previous_phi = self.env.wt_blue._potential()
         self._next_soft_timeout = self.soft_timeout_s
         self.soft_timeout_count = 0
-        return self._observation(), {}
+        observation = self._observation()
+        self._last_observation = observation
+        return observation, {}
 
     def step(self, action: np.ndarray):
         if self.env.done:
             raise RuntimeError("Reset WvrBfmEnv before stepping")
         continuous = np.clip(np.asarray(action, dtype=np.float32).reshape(3), -1.0, 1.0)
+        if self.training_energy_guard:
+            continuous = apply_bfm_energy_guard(
+                continuous,
+                self._last_observation,
+                self.observation_names,
+                stall_guard_speed_mps=self.stall_guard_speed_mps,
+                stall_heading_scale=self.stall_heading_scale,
+                altitude_guard_m=self.altitude_guard_m,
+            )
         style = self._episode_opponent_style
         if style == "ace":
             requested_option = wvr_ace_option_for_versus(self.env, 1)
@@ -279,8 +299,10 @@ class WvrBfmEnv:
         info["soft_timeout_count"] = self.soft_timeout_count
         info["opponent_style"] = style
         info["blue_reward_unscaled"] = float(reward)
+        observation = self._observation()
+        self._last_observation = observation
         return (
-            self._observation(),
+            observation,
             float(reward * self.reward_scale),
             bool(self.env.done),
             False,
@@ -319,6 +341,10 @@ class WvrBfmConfig:
     timeout_penalty: float = -20.0
     gun_solution_bonus_per_step: float = 0.25
     reward_scale: float = 0.02
+    training_energy_guard: bool = False
+    stall_guard_speed_mps: float = 185.0
+    stall_heading_scale: float = 0.4
+    altitude_guard_m: float = 2200.0
     opponent_style: str = "mixed"
     observation_schema: str = "continuous_local_v1"
     bc_teacher: str = "lead_offset"
@@ -620,6 +646,10 @@ def train_wvr_bfm(
             reward_scale=config.reward_scale,
             observation_schema=config.observation_schema,
             handoff_states=handoff_training_states,
+            training_energy_guard=config.training_energy_guard,
+            stall_guard_speed_mps=config.stall_guard_speed_mps,
+            stall_heading_scale=config.stall_heading_scale,
+            altitude_guard_m=config.altitude_guard_m,
         )
         for index in range(config.num_envs)
     ]
@@ -704,6 +734,10 @@ def train_wvr_bfm(
                 reward_config=reward,
                 reward_scale=config.reward_scale,
                 observation_schema=config.observation_schema,
+                energy_guard=config.training_energy_guard,
+                stall_guard_speed_mps=config.stall_guard_speed_mps,
+                stall_heading_scale=config.stall_heading_scale,
+                altitude_guard_m=config.altitude_guard_m,
             )
         return evaluate_wvr_bfm(
             candidate,
@@ -717,6 +751,10 @@ def train_wvr_bfm(
             reward_config=reward,
             reward_scale=config.reward_scale,
             observation_schema=config.observation_schema,
+            energy_guard=config.training_energy_guard,
+            stall_guard_speed_mps=config.stall_guard_speed_mps,
+            stall_heading_scale=config.stall_heading_scale,
+            altitude_guard_m=config.altitude_guard_m,
         )
     batch_size = config.num_envs * config.rollout_steps
     iterations = max(1, config.total_steps // batch_size)
@@ -738,6 +776,10 @@ def train_wvr_bfm(
             opponent_style=config.opponent_style,
             observation_schema=config.observation_schema,
             handoff_states=handoff_training_states,
+            training_energy_guard=config.training_energy_guard,
+            stall_guard_speed_mps=config.stall_guard_speed_mps,
+            stall_heading_scale=config.stall_heading_scale,
+            altitude_guard_m=config.altitude_guard_m,
         )
         bc_observations, bc_actions = [], []
         obs, _ = teacher_env.reset(seed=config.seed + 20_000)
